@@ -80,11 +80,17 @@ words! {
 #[rustfmt::skip]
 words! {
     SPOKEN ["en" "ar" "ca" "cs" "da" "de" "el" "es" "fi" "fr" "he" "hi" "hr" "hu" "id" "it" "ja" "ko" "nb" "nl" "pl" "pt-BR" "ro" "ru" "sk" "sl" "sv" "th" "tr" "uk" "vi" "zh-Hans" "zh-Hant"]
+    "Account": [
+        "Account" "حساب" "Compte" "Účet" "Konto" "Account" "Λογαριασμός" "Cuenta" "Tili" "Compte" "חשבון" "खाता" "Račun" "Fiók" "Akun" "Account" "アカウント" "계정" "Konto" "Account" "Konto" "Conta" "Cont" "Учетная запись" "Účet" "Račun" "Konto" "บัญชี" "Hesap" "Обліковий запис" "Tài khoản" "账户" "帳號"
+    ]
     "Activate to dismiss pop-up window.": [
         "Activate to dismiss pop-up window." "يجب التنشيط لاستبعاد النافذة المنبثقة." "Activa per tancar la finestra emergent." "Aktivací zavřete vyskakovací okno." "Aktiver for at afvise lokalmenuvindue." "Aktivieren, um das Einblendfenster zu schließen." "Ενεργοποίηση για απόρριψη αναδυόμενη παράθυρου." "Actívalo para cerrar la ventana emergente." "Sulje ponnahdusikkuna aktivoimalla." "Activez pour fermer le pop-up." "יש להפעיל כדי לסגור את החלון הקופצני." "पॉप-अप विंडो ख़ारिज करने के लिए सक्रिय करें।" "Aktivirajte za otpuštanje skočnog prozora." "Aktiválja a felugró ablak bezárásához." "Aktifkan untuk menutup jendela pop-up." "Attiva per chiudere la finestra a comparsa." "ポップアップウインドウを閉じるには、アクティベートします。" "팝업 윈도우를 닫으려면 활성화하십시오." "Aktiver for å lukke popupvinduet." "Activeer om pop‑upvenster te sluiten." "Aktywuj, aby zamknąć okno wyskakujące." "Ative para descartar a janela pop‑up." "Activați pentru a închide fereastra pop‑up." "Активируйте, чтобы закрыть всплывающее окно." "Aktivovaním zrušíte vyskakovacie okno." "Aktivirajte, da opustite pojavno okno." "Aktivera om du vill avfärda popupfönstret." "เลือกเพื่อปิดทิ้งหน้าต่างที่แสดงขึ้น" "Açılır pencereyi kapatmak için etkinleştirin." "Активуйте, щоб прибрати спливне вікно." "Kích hoạt để bỏ qua cửa sổ bật lên." "激活以关闭弹出式窗口。" "啟用來關閉彈出式視窗。"
     ]
     "Add": [
         "Add" "إضافة" "Afegeix" "Přidat" "Tilføj" "Hinzufügen" "Προσθήκη" "Añadir" "Lisää" "Ajouter" "הוספה" "जोड़ें" "Dodaj" "Hozzáadás" "Tambah" "Aggiungi" "追加" "추가" "Legg til" "Voeg toe" "Dodaj" "Adicionar" "Adăugare" "Добавить" "Pridať" "Dodaj" "Lägg till" "เพิ่ม" "Ekle" "Додати" "Thêm" "添加" "加號"
+    ]
+    "Attachments": [
+        "Attachments" "مرفقات" "Adjunts" "Přílohy" "Bilag" "Anhänge" "Συνημμένα" "Archivos adjuntos" "Liitteet" "Pièces jointes" "קבצים מצורפים" "अटैचमेंट" "Privitci" "Mellékletek" "Lampiran" "Allegati" "添付ファイル" "첨부 파일" "Vedlegg" "Bijlagen" "Załączniki" "Anexos" "Fișiere atașate" "Вложения" "Prílohy" "Priloge" "Bilagor" "ไฟล์แนบ" "İlişikler" "Вкладення" "Tệp đính kèm" "附件" "迴紋針"
     ]
     "Back": [
         "Back" "الخلف" "Enrere" "Zpět" "Tilbage" "Zurück" "Πίσω" "Retroceder" "Taaksepäin" "Retour" "אחורה" "वापस" "Natrag" "Vissza" "Kembali" "Indietro" "戻る" "뒤로" "Tilbake" "Vorige" "Wróć" "Voltar" "Înapoi" "Назад" "Späť" "Nazaj" "Tillbaka" "ย้อนกลับ" "Geri" "Назад" "Quay lại" "返回" "返回"
@@ -98,8 +104,23 @@ words! {
     "Calendar": [
         "Calendar" "تقويم" "Calendari" "Kalendář" "Kalender" "Kalender" "Ημερολόγιο" "Calendario" "Kalenteri" "Calendrier" "לוח שנה" "कैलेंडर" "Kalendar" "Naptár" "Kalender" "Calendario" "カレンダー" "캘린더" "Kalender" "Agenda" "Kalendarz" "Calendário" "Calendar" "Календарь" "Kalendár" "Koledar" "Kalender" "ปฏิทิน" "Takvim" "Календар" "Lịch" "日历" "行事曆"
     ]
+    "Call": [
+        "Call" "اتصال" "Truca" "Hovor" "Ring" "Anruf" "Κλήση" "Llamar" "Soita" "Appel" "להתקשר" "कॉल" "Nazovi" "Hívás" "Panggil" "Chiama" "発信" "통화" "Ring" "Bel" "Połącz" "Ligar" "Apelare" "Позвонить" "Hovor" "Pokliči" "Samtal" "โทร" "Telefon et" "Виклик" "Gọi" "通话" "通話"
+    ]
+    "Camera": [
+        "Camera" "كاميرا" "Càmera" "Fotoaparát" "Kamera" "Kamera" "Κάμερα" "Cámara" "Kamera" "Caméra" "מצלמה" "कैमरा" "Kamera" "Fényképezőgép" "Kamera" "Fotocamera" "カメラ" "카메라" "Kamera" "Camera" "Aparat" "Câmera" "Cameră" "Камера" "Kamera" "Kamera" "Kamera" "กล้อง" "Fotoğraf makinesi" "Камера" "Camera" "相机" "相機"
+    ]
+    "Card": [
+        "Card" "بطاقة" "Targeta" "Karta" "Kort" "Karte" "Κάρτα" "Tarjeta" "Kortti" "Carte" "כרטיס" "कार्ड" "Kartica" "Kártya" "Kartu" "Carta" "カード" "카드" "Kort" "Kaart" "Karta" "Cartão" "Card" "Карта" "Karta" "Kartica" "Kort" "บัตรเครดิต" "Kart" "Картка" "Thẻ" "卡片" "卡片"
+    ]
+    "Chart column": [
+        "Chart column" "مخطط عمودي" "Columna del gràfic" "Sloupec grafu" "Diagramkolonne" "Diagrammspalte" "Γράφημα στηλών" "Diagrama de barras" "Pylväskaavio" "Colonne de graphique" "תרשים עמודות" "चार्ट कॉलम" "Stupac grafikona" "Diagramoszlop" "Bagan kolom" "Colonna grafico" "棒グラフ" "막대 차트" "Søylediagram" "Kolomdiagram" "Wykres słupkowy" "Gráfico de coluna" "Coloană din diagramă" "Гистограмма" "Stĺpec grafu" "Stolpčni grafikon" "Diagramkolumn" "แผนภูมิคอลัมน์" "Sütun grafik" "Стовпчик діаграми" "Biểu đồ cột" "图表柱形图" "長條圖"
+    ]
     "Circle": [
         "Circle" "دائرة" "Cercle" "Kruh" "Cirkel" "Kreis" "Κύκλος" "Círculo" "Ympyrä" "Cercle" "עיגול" "वृत्त" "Krug" "Kör" "Lingkaran" "Cerchio" "円" "원" "Sirkel" "Cirkel" "Kółko" "Círculo" "Cerc" "Кружок" "Kruh" "Krog" "Cirkel" "วงกลม" "Daire" "Коло" "Hình tròn" "圆形" "圓形"
+    ]
+    "Clear text": [
+        "Clear text" "مسح النص" "Esborra el text" "Smazat text" "Ryd tekst" "Text löschen" "Διαγραφή κειμένου" "Borrar texto" "Poista teksti" "Effacer le texte" "מחיקת המלל" "टेक्स्ट साफ़ करें" "Očisti tekst" "Szöveg törlése" "Bersihkan teks" "Cancella testo" "テキストを消去" "텍스트 지우기" "Fjern tekst" "Wis tekst" "Wymaż tekst" "Limpar texto" "Ștergeți text" "Очистить текст" "Vymazať text" "Počisti besedilo" "Rensa text" "ล้างข้อความ" "Metni sil" "Прибрати текст" "Xóa văn bản" "清除文本" "清除文字"
     ]
     "Clock": [
         "Clock" "ساعة" "Rellotge" "Hodiny" "Ur" "Uhr" "Ρολόι" "Reloj" "Kello" "Horloge" "שעון" "घड़ी" "Sat" "Óra" "Jam" "Orologio" "時計" "시계" "Klokke" "Klok" "Zegar" "Relógio" "Ceas" "Часы" "Hodiny" "Ura" "Klocka" "นาฬิกา" "Saat" "Годинник" "Đồng hồ" "时钟" "時鐘"
@@ -113,6 +134,9 @@ words! {
     "Copy": [
         "Copy" "نسخ" "Còpia" "Zkopírovat" "Kopi" "Kopieren" "Αντιγραφή" "Copia" "Kopioi" "Copier" "העתקה" "कॉपी" "Kopija" "Másolás" "Salin" "Copia" "コピー" "복사" "Kopiér" "Kopieer" "Kopiuj" "Copiar" "Copiere" "Копия" "Kopírovať" "Kopiraj" "Kopia" "คัดลอก" "Kopyala" "Скопіювати" "Sao chép" "拷贝" "拷貝"
     ]
+    "Counterclockwise curved arrow": [
+        "Counterclockwise curved arrow" "سهم منحنٍ عكس اتجاه عقارب الساعة" "Fletxa corbada en sentit antihorari" "Zahnutá šipka proti směru hodinových ručiček" "Buet pil, der peger mod uret" "Gebogener Pfeil gegen den Uhrzeigersinn" "Αριστερόστροφο καμπυλωτό βέλος" "Flecha curvada en sentido antihorario" "Vastapäivään kaartuva nuoli" "Flèche incurvée dans le sens inverse des aiguilles d’une montre" "חץ מעוקל נגד כיוון השעון" "घड़ी की विपरीत दिशा में घुमावदार ऐरो" "Zakrivljena strelica ulijevo" "Az óramutató járásával ellentétes irányba görbülő nyíl" "Panah melengkung berlawanan arah jarum jam" "Freccia curva in senso antiorario" "反時計回りに曲がった矢印" "반시계 방향의 곡선 화살표" "Buet pil som peker mot klokken" "Linksom gebogen pijl" "Zakrzywiona strzałka skierowana przeciwnie do ruchu wskazówek zegara" "Seta curva no sentido anti-horário" "Săgeată curbată în sens antiorar" "Стрелка, закругляющаяся против часовой стрелки" "Šípka proti smeru hodinových ručičiek" "Ukrivljena puščica v nasprotni smeri urnega kazalca" "Böjd pil moturs" "ลูกศรโค้งทวนเข็มนาฬิกา" "Saat yönünün tersinde kıvrık ok" "Вигнута стрілка, повернута проти годинникової стрілки" "Mũi tên cong xoay ngược chiều kim đồng hồ" "逆时针弯曲箭头" "逆時針彎曲箭頭"
+    ]
     "Day": [
         "Day" "يوم" "Dia" "Den" "Dag" "Tag" "Ημέρα" "Día" "Päivä" "Jour" "יום" "दिन" "Dan" "Nap" "Hari" "Giorno" "日" "일" "Dag" "Dag" "Dzień" "Dia" "Zi" "День" "Deň" "Dan" "Dag" "วัน" "Gün" "День" "Ngày" "天" "天"
     ]
@@ -124,6 +148,9 @@ words! {
     ]
     "Do not disturb": [
         "Do not disturb" "عدم الإزعاج" "No molestar" "Nerušit" "Forstyr ikke" "Nicht stören" "Μην ενοχλείτε" "No molestar" "Älä häiritse" "Ne pas déranger" "נא לא להפריע" "डू नॉट डिस्टर्ब" "Zabrana ometanja" "Ne zavarjanak" "Jangan ganggu" "Non disturbare" "おやすみモード" "방해금지 모드" "Ikke forstyrr" "Niet storen" "Nie przeszkadzać" "Não perturbe" "Nu deranjați" "Не беспокоить" "Nerušiť" "Ne moti" "Stör ej" "ห้ามรบกวน" "Rahatsız etme" "Не турбувати" "Không làm phiền" "勿扰模式" "勿擾模式"
+    ]
+    "Document": [
+        "Document" "مستند" "Document" "Dokument" "Dokument" "Dokument" "Έγγραφο" "Documento" "Dokumentti" "Document" "מסמך" "दस्तावेज़" "Dokument" "Dokumentum" "Dokumen" "Documento" "書類" "문서" "Dokument" "Document" "Dokument" "Documento" "Document" "Документ" "Dokument" "Dokument" "Dokument" "เอกสาร" "Belge" "Документ" "Tài liệu" "文稿" "文件"
     ]
     "Double tap to collapse the sheet.": [
         "Double tap to collapse the sheet." "اضغط مرتين لطي الورقة." "Fes dos tocs per contreure el full." "Poklepáním list sbalíte." "Dobbelttryk for at skjule arket." "Doppeltippe, um das Blatt zu reduzieren." "Αγγίξτε δύο φορές για σύμπτυξη του φύλλου." "Toca dos veces para contraer la hoja." "Pienennä sivu kaksoisnapauttamalla." "Touchez deux fois pour condenser la feuille." "יש להקיש פעמיים כדי לכווץ את הגיליון." "शीट को संक्षिप्त करने के लिए डबल टैप करें।" "Dodirnite dvaput za sažimanje lista." "Koppintson duplán a lap összecsukásához." "Ketuk dua kali untuk menciutkan lembar." "Tocca due volte per contrarre il pannello." "シートを折りたたむには、ダブルタップします。" "시트를 접으려면 두 번 탭하십시오." "Dobbelttrykk for å minimere arket." "Tik dubbel om het werkblad samen te vouwen." "Stuknij dwukrotnie, aby zwinąć arkusz." "Toque duas vezes para contrair a folha." "Apăsați dublu pentru a restrânge foaia." "Коснитесь дважды, чтобы свернуть лист." "Dvojitým klepnutím zbalíte hárok." "Dvotapnite, da strnete list." "Tryck snabbt två gånger för att förminska bladet." "แตะสองครั้งเพื่อยุบแผ่นงาน" "Sayfa içeriğini gizlemek için çift dokunun." "Торкніть двічі, щоб згорнути аркуш." "Chạm hai lần để thu gọn bảng." "轻点两下折叠表单。" "點兩下來收合表單。"
@@ -137,11 +164,17 @@ words! {
     "Down": [
         "Down" "أسفل" "Avall" "Dolů" "Ned" "Nach unten" "Κάτω" "Abajo" "Alas" "Vers le bas" "למטה" "नीचे" "Dolje" "Le" "Bawah" "Giù" "下" "아래쪽" "Ned" "Omlaag" "W dół" "Para Baixo" "Jos" "Вниз" "Nadol" "Dol" "Nedåt" "ลูกศรชี้ลง" "Aşağı" "Униз" "Xuống" "向下" "向下"
     ]
+    "Download": [
+        "Download" "تنزيل" "Descarrega" "Stáhnout" "Hent" "Download" "Λήψη" "Descargar" "Lataa" "Télécharger" "הורדה" "डाउनलोड करें" "Preuzmi" "Letöltés" "Unduh" "Download" "ダウンロード" "다운로드" "Last ned" "Download" "Pobierz" "Baixar" "Descărcare" "Загрузить" "Stiahnuť" "Prenesi" "Hämta" "ดาวน์โหลด" "Indir" "Викачати" "Tải về" "下载" "下載"
+    ]
     "Drag": [
         "Drag" "سحب" "Arrossega" "Přetáhnout" "Træk" "Bewegen" "Μεταφορά" "Arrastrar" "Vedä" "Faire glisser" "גרירה" "ड्रैग करें" "Povlačenje" "Húzás" "Seret" "Trascina" "ドラッグ" "드래그" "Dra" "Sleep" "Przeciągaj" "Arrastar" "Tragere" "Перетянуть" "Potiahnuť" "Povleci" "Dra" "ลาก" "Sürükle" "Тягнути" "Kéo" "拖移" "拖移"
     ]
     "Edit": [
         "Edit" "تعديل" "Edita" "Upravit" "Rediger" "Bearbeiten" "Επεξεργασία" "Editar" "Muokkaa" "Modifier" "עריכה" "संपादित करें" "Uredi" "Szerkesztés" "Edit" "Modifica" "編集" "편집" "Rediger" "Bewerk" "Edycja" "Editar" "Editare" "Изменить" "Upraviť" "Uredi" "Redigera" "แก้ไข" "Düzenle" "Редагувати" "Sửa" "编辑" "編輯"
+    ]
+    "Error": [
+        "Error" "خطأ" "Error" "Chyba" "Fejl" "Fehler" "Σφάλμα" "Error" "Virhe" "Erreur" "שגיאה" "एरर" "Greška" "Hiba" "Kesalahan" "Errore" "エラー" "오류" "Feil" "Fout" "Błąd" "Erro" "Eroare" "Ошибка" "Chyba" "Napaka" "Fel" "ข้อผิดพลาด" "Hata" "Помилка" "Lỗi" "错误" "錯誤"
     ]
     "Expanded": [
         "Expanded" "موسع" "Expandit" "Rozbaleno" "Vist" "Erweitert" "Αναπτύχθηκε" "Expandida" "Laajennettu" "Étendue" "מורחב" "विस्तारित" "Prošireno" "Kibontva" "Diperluas" "Espanso" "拡げられました" "확장됨" "Utvidet" "Uitgevouwen" "Rozwinięty" "Expandido" "Extins" "Развернуто" "Rozbalené" "Razširjeno" "Utvidgad" "ขยายแล้ว" "İçerik gösteriliyor" "Розгорнуто" "Được mở rộng" "已展开" "已展開"
@@ -164,6 +197,9 @@ words! {
     "Get mail": [
         "Get mail" "إحضار البريد" "Rep el correu" "Přijmout poštu" "Hent post" "E-Mail empfangen" "Λήψη email" "Recibir correo" "Hae viestit" "Relever" "טעינת דואר" "मेल प्राप्त करें" "Učitaj poštu" "Levelek letöltése" "Dapatkan mail" "Ricevi mail" "受信" "메일 가져오기" "Hent post" "Haal op" "Pobierz pocztę" "Receber" "Preia e-mailurile" "Получить почту" "Stiahnuť emaily" "Pridobi pošto" "Hämta e-post" "รับเมล" "Postayı al" "Отримати пошту" "Nhận thư" "收取邮件" "收取郵件"
     ]
+    "Gift": [
+        "Gift" "هدية" "Regal" "Dárek" "Gave" "Geschenk" "Δώρο" "Regalo" "Lahja" "Cadeau" "מתנה" "उपहार" "Dar" "Ajándék" "Kado" "Regalo" "ギフト" "선물" "Gave" "Cadeau" "Podaruj" "Presente" "Cadou" "Подарок" "Darček" "Darilo" "Present" "ของขวัญ" "Hediye" "Подарунок" "Quà tặng" "礼物" "禮物"
+    ]
     "Go down": [
         "Go down" "الانتقال لأسفل" "Ves avall" "Dolů" "Gå ned" "Runter" "Μετάβαση κάτω" "Bajar" "Siirry alas" "Descendre" "למטה" "नीचे जाएँ" "Prijelaz dolje" "Ugrás lefelé" "Ke bawah" "Vai giù" "下に移動" "아래로 이동" "Gå ned" "Omlaag" "Na dół" "Ir para baixo" "Deplasare în jos" "Перейти вниз" "Prejsť nadol" "Pojdi dol" "Gå nedåt" "ลง" "Aşağı git" "Униз" "Đi xuống" "向下移动" "往下"
     ]
@@ -178,6 +214,9 @@ words! {
     ]
     "Half screen": [
         "Half screen" "نصف الشاشة" "Mitja pantalla" "Půl obrazovky" "Halv skærm" "Halber Bildschirm" "Μισή οθόνη" "Media pantalla" "Puolikas näyttö" "Fiche sur la moitié de l’écran" "חצי מסך" "आधी स्‍क्रीन" "Pola zaslona" "Fél képernyő" "Layar setengah" "A schermo dimezzato" "ハーフスクリーン" "절반 화면" "Halv skjerm" "Half scherm" "Połowa ekranu" "Metade da tela" "Jumătate de ecran" "На пол-экрана" "Polovičná obrazovka" "Polovica zaslona" "Halv skärm" "ครึ่งหน้าจอ" "Yarım ekran" "Половина екрана" "Nửa màn hình" "半屏" "一半螢幕"
+    ]
+    "Hide": [
+        "Hide" "إخفاء" "Oculta" "Skrýt" "Skjul" "Ausblenden" "Απόκρυψη" "Ocultar" "Kätke" "Masquer" "הסתרה" "छिपाएँ" "Sakrij" "Elrejtés" "Sembunyikan" "Nascondi" "非表示" "가리기" "Skjul" "Verberg" "Ukryj" "Ocultar" "Ascundere" "Скрыть" "Skryť" "Skrij" "Göm" "ซ่อน" "Gizle" "Сховати" "Ẩn" "隐藏" "隱藏"
     ]
     "Home": [
         "Home" "منزل" "Inici" "Dům" "Hjem" "Zuhause" "Αφετηρία" "Casa" "Koti" "Accueil" "בית" "घर" "Dom" "Otthon" "Utama" "Casa" "ホーム" "집" "Hjem" "Huis" "Dom" "Casa" "Acasă" "Дом" "Dom" "Dom" "Hem" "ที่อยู่เริ่มต้น" "Ev" "Home" "Nhà" "主页" "住家"
@@ -197,8 +236,14 @@ words! {
     "Left": [
         "Left" "اليسار" "Esquerra" "Doleva" "Venstre" "Links" "Αριστερά" "Izquierda" "Vasemmalle" "Gauche" "שמאל" "बायाँ" "Lijevo" "Bal" "Kiri" "Sinistra" "左" "왼쪽" "Venstre" "Links" "W lewo" "Esquerda" "Stânga" "Влево" "Doľava" "Levo" "Vänster" "ลูกศรชี้ซ้าย" "Sol" "Ліворуч" "Bên trái" "向左" "向左"
     ]
+    "Link": [
+        "Link" "رابط" "Enllaç" "Odkaz" "Link" "Link" "Σύνδεσμος" "Enlace" "Linkki" "Lien" "קישור" "लिंक" "Link" "Link" "Tautan" "Link" "リンク" "링크" "Lenke" "Link" "Łącze" "Link" "Link" "Ссылка" "Odkaz" "Povezava" "Länk" "ลิงก์" "Bağlantı" "Посилання" "Liên kết" "链接" "連結"
+    ]
     "List": [
         "List" "قائمة" "Llista" "Seznam" "Liste" "Liste" "Λίστα" "Lista" "Luettelo" "Liste" "רשימה" "सूची" "Popis" "Lista" "Daftar" "Elenco" "リスト" "목록" "Liste" "Lijst" "Lista" "Lista" "Listă" "Список" "Zoznam" "Seznam" "Lista" "ลิสต์" "Liste" "Список" "Danh sách" "列表" "列表"
+    ]
+    "Location services": [
+        "Location services" "خدمات الموقع" "Localització" "Polohové služby" "Lokalitetstjenester" "Ortungsdienste" "Υπηρεσίες τοποθεσίας" "Localización" "Sijaintipalvelut" "Service de localisation" "שירותי מיקום" "स्थान सेवा" "Lokacijske usluge" "Helymeghatározás" "Layanan lokasi" "Localizzazione" "位置情報サービス" "위치 서비스" "Stedstjenester" "Locatievoorzieningen" "Usługi lokalizacji" "Serviços de localização" "Servicii de localizare" "Службы геолокации" "Lokalizačné služby" "Lokacijske storitve" "Platstjänster" "บริการหาตำแหน่งที่ตั้ง" "Konum servisleri" "Служби локації" "Dịch vụ định vị" "定位服务" "定位服務"
     ]
     "Lock": [
         "Lock" "قفل" "Bloqueja" "Zamknout" "Lås" "Schloss" "Κλείδωμα" "Bloqueo" "Lukko" "Verrouiller" "נעילה" "लॉक" "Zaključaj" "Lakat" "Kunci" "Blocca" "ロック" "잠금" "Lås" "Vergrendel" "Blokada" "Bloquear" "Blocare" "Замок" "Zamknúť" "Zakleni" "Lås" "ล็อค" "Kilitle" "Замкнути" "Khóa" "锁定" "鎖頭"
@@ -209,6 +254,9 @@ words! {
     "Message": [
         "Message" "رسالة" "Missatge" "Zpráva" "Besked" "Nachricht" "Μήνυμα" "Mensaje" "Viesti" "Message" "הודעה" "संदेश" "Poruka" "Üzenet" "Pesan" "Messaggio" "メッセージ" "메시지" "Melding" "Bericht" "Wiadomość" "Mensagem" "Mesaj" "Сообщение" "Správa" "Sporočilo" "Meddelande" "ข้อความ" "Mesaj" "Повідомлення" "Tin nhắn" "信息" "訊息"
     ]
+    "Microphone": [
+        "Microphone" "ميكروفون" "Micròfon" "Mikrofon" "Mikrofon" "Mikrofon" "Μικρόφωνο" "Micrófono" "Mikrofoni" "Micro" "מיקרופון" "माइक्रोफ़ोन" "Mikrofon" "Mikrofon" "Mikrofon" "Microfono" "マイク" "마이크" "Mikrofon" "Microfoon" "Mikrofon" "Microfone" "Microfon" "Микрофон" "Mikrofón" "Mikrofon" "Mikrofon" "ไมโครโฟน" "Mikrofon" "Мікрофон" "Micrô" "麦克风" "麥克風"
+    ]
     "Minute": [
         "Minute" "دقيقة" "Minut" "Minuta" "Minut" "Minute" "Λεπτό" "Minuto" "Minuutti" "Minute" "‏דקה" "मिनट" "Minuta" "Perc" "Menit" "Minuto" "分" "분" "Minutt" "Minuut" "Minuta" "Minuto" "Minut" "Минута" "Minúta" "Minuta" "Minut" "นาที" "Dakika" "Хвилина" "Phút" "分钟" "分鐘"
     ]
@@ -217,6 +265,9 @@ words! {
     ]
     "More": [
         "More" "المزيد" "Més" "Více" "Mere" "Weitere" "Περισσότερα" "Más" "Enemmän" "Plus" "עוד" "अधिक" "Više" "Továbbiak" "Lainnya" "Altro" "さらに表示" "더 보기" "Mer" "Meer" "Więcej" "Mais" "Mai multe" "Еще" "Viac" "Več" "Mer" "เพิ่มเติม" "Daha Fazla" "Ще" "Thêm" "更多" "更多"
+    ]
+    "Mostly cloudy": [
+        "Mostly cloudy" "غائم أغلب الوقت" "Força núvols" "Převážně zataženo" "Mest skyet" "Meist bewölkt" "Συννεφιά κυρίως" "Mayormente nublado" "Lähinnä pilvistä" "Ciel couvert" "מעונן לרוב" "ज़्यादातर बादल" "Većinom oblačno" "Többnyire felhős idő" "Berawan tebal" "Prevalentemente nuvoloso" "曇り時々晴れ" "대체로 흐림" "Stort sett overskyet" "Halfbewolkt" "Głównie chmury" "Nublado" "Predominant înnorat" "Преимущественно облачно" "Prevažne zamračené" "Pretežno oblačno" "Mest molnigt" "เมฆเป็นส่วนมาก" "Çok bulutlu" "Переважно хмарно" "Trời nhiều mây" "大部多云" "多雲時陰"
     ]
     "Move": [
         "Move" "نقل" "Trasllada" "Přesunout" "Flyt" "Bewegen" "Μετακίνηση" "Trasladar" "Siirrä" "Déplacer" "העברה" "मूव करें" "Premjesti" "Áthelyezés" "Pindahkan" "Sposta" "移動" "이동" "Flytt" "Verplaats" "Przenieś" "Mover" "Mutare" "Переместить" "Presunúť" "Premakni" "Flytta" "ย้าย" "Taşı" "Перемістити" "Di chuyển" "移动" "搬移"
@@ -245,8 +296,14 @@ words! {
     "Photo": [
         "Photo" "صورة" "Foto" "Fotka" "Foto" "Foto" "Φωτογραφία" "Foto" "Kuva" "Photo" "תמונה" "तस्वीर" "Fotografija" "Fotó" "Foto" "Foto" "写真" "사진" "Bilde" "Foto" "Zdjęcie" "Foto" "Poză" "Фото" "Fotka" "Fotografija" "Bild" "รูปภาพ" "Fotoğraf" "Фотографія" "Ảnh" "照片" "照片"
     ]
+    "Plain text document": [
+        "Plain text document" "مستند نص عادي" "Document de text sense format" "Prostý textový dokument" "Almindeligt tekstdokument" "Reines Textdokument" "Έγγραφο απλού κειμένου" "Documento de texto sin formato" "Pelkkä teksti -dokumentti" "Document format texte" "מסמך מלל פשוט" "प्लेन टेक्स्ट दस्तावेज़" "Dokument običnog teksta" "Egyszerű szöveges dokumentum" "Dokumen teks biasa" "Documento di solo testo" "標準テキスト書類" "일반 텍스트 문서" "Dokument med ren tekst" "Platte-tekstdocument" "Dokument tekstowy zwykły" "Documento de texto simples" "Document text simplu" "Документ простого текста" "Dokument s obyčajným textom" "Dokument z navadnim besedilom" "Rent textdokument" "เอกสารข้อความธรรมดา" "Düz metin belgesi" "Простий текстовий документ" "Tài liệu văn bản thuần túy" "纯文本文稿" "純文字文件"
+    ]
     "Play": [
         "Play" "تشغيل" "Reprodueix" "Přehrát" "Afspil" "Wiedergeben" "Αναπαραγωγή" "Reproducir" "Toista" "Lire" "הפעלה" "चलाएँ" "Reproduciraj" "Lejátszás" "Putar" "Riproduci" "再生" "재생" "Spill av" "Speel af" "Odtwarzaj" "Reproduzir" "Redare" "Воспроизвести" "Prehrať" "Predvajaj" "Spela upp" "เล่น" "Oynat" "Відтворити" "Phát" "播放" "播放"
+    ]
+    "Question mark in a circle": [
+        "Question mark in a circle" "علامة استفهام داخل دائرة" "Signe d’interrogació dins d’un cercle" "Otazník v kroužku" "Spørgsmålstegn i en cirkel" "Fragezeichen in einem Kreis" "Ερωτηματικό σε κύκλο" "Signo de interrogación dentro de un círculo" "Kysymysmerkki ympyrässä" "Point d’interrogation dans un cercle" "סימן שאלה בתוך עיגול" "वृत्त में प्रश्न चिह्न" "Upitnik u krugu" "Kérdőjel egy körben" "Tanda tanya dalam lingkaran" "Punto interrogativo in un cerchio" "円の中の疑問符" "원 안의 물음표" "Spørsmålstegn i en sirkel" "Vraagteken in een cirkel" "Znak zapytania w kółku" "Ponto de interrogação em um círculo" "Semn de întrebare într‑un cerc" "Вопросительный знак в круге" "Otáznik v kruhu" "Vprašaj v krogu" "Frågetecken i en cirkel" "เครื่องหมายคำถามในวงกลม" "Daire içinde soru işareti" "Знак питання в колі" "Dấu chấm hỏi trong hình tròn" "圆圈中包含问号" "圓圈中的問號"
     ]
     "Refresh": [
         "Refresh" "تحديث" "Actualitza" "Aktualizovat" "Opdater" "Aktualisieren" "Ανανέωση" "Actualizar" "Päivitä" "Actualiser" "ריענון" "रीफ़्रेश करें" "Osvježi" "Frissítés" "Segarkan" "Aggiorna" "更新" "새로 고침" "Oppdater" "Vernieuw" "Odśwież" "Atualizar" "Reîmprospătați" "Обновить" "Osviežiť" "Osveži" "Uppdatera" "ดึงข้อมูลใหม่" "Yenile" "Оновити" "Làm mới" "刷新" "重新整理"
@@ -266,6 +323,9 @@ words! {
     "Selected": [
         "Selected" "محدد" "Marcat" "Vybráno" "Valgt" "Ausgewählt" "Επιλέχθηκε" "Seleccionado" "Valittu" "Sélectionné" "נבחר" "चयनित" "Odabrano" "Kijelölve" "Dipilih" "Selezionato" "選択済み" "선택됨" "Markert" "Geselecteerd" "Zaznaczone" "Selecionado" "Selectat" "Выбрано" "Označené" "Izbrano" "Markerat" "เลือกอยู่" "Seçili" "Вибрано" "Đã chọn" "已选择" "已選取"
     ]
+    "Send": [
+        "Send" "إرسال" "Envia" "Odeslat" "Send" "Senden" "Αποστολή" "Enviar" "Lähetä" "Envoyer" "שליחה" "भेजें" "Šalji" "Küldés" "Kirim" "Invia" "送信" "보내기" "Send" "Verstuur" "Wyślij" "Enviar" "Trimitere" "Отправить" "Odoslať" "Pošlji" "Skicka" "ส่ง" "Gönder" "Надіслати" "Gửi" "发送" "傳送"
+    ]
     "Share": [
         "Share" "مشاركة" "Comparteix" "Sdílet" "Del" "Teilen" "Κοινή χρήση" "Compartir" "Jaa" "Partager" "שיתוף" "शेयर करें" "Dijeli" "Megosztás" "Bagikan" "Condividi" "共有" "공유" "Del" "Deel" "Udostępnij" "Compartilhar" "Partajare" "Поделиться" "Zdieľať" "Deli" "Dela" "แชร์" "Paylaş" "Поширити" "Chia sẻ" "共享" "分享"
     ]
@@ -275,8 +335,14 @@ words! {
     "Shopping cart": [
         "Shopping cart" "عربة تسوق" "Carretó d’anar a comprar" "Nákupní vozík" "Indkøbsvogn" "Einkaufswagen" "Καρότσι αγορών" "Carrito de la compra" "Ostoskärry" "Panier d’achats" "עגלת קניות" "शॉपिंग कार्ट" "Kolica za kupovinu" "Bevásárlókocsi" "Keranjang belanja" "Carrello della spesa" "ショッピングカート" "쇼핑 카트" "Handlevogn" "Winkelwagen" "Koszyk" "Carrinho de compras" "Cărucior de cumpărături" "Корзина для\u{a0}покупок" "Nákupný vozík" "Nakupovalni voziček" "Kundvagn" "รถเข็นช้อปปิ้ง" "Alışveriş sepeti" "Магазинний візок" "Giỏ hàng" "购物车" "購物車"
     ]
+    "Show": [
+        "Show" "إظهار" "Mostra" "Zobrazit" "Udsendelse" "Anzeigen" "Εμφάνιση" "Mostrar" "Näytä" "Afficher" "הצגה" "दिखाएँ" "Prikaži" "Megjelenítés" "Acara" "Mostra" "表示" "보기" "Vis" "Toon" "Pokaż" "Mostrar" "Afișare" "Показать" "Zobraziť" "Prikaži" "Visa" "แสดง" "Göster" "Показати" "Hiển thị" "显示" "顯示"
+    ]
     "Show context menu": [
         "Show context menu" "إظهار قائمة السياق" "Mostra el menú contextual" "Zobrazit kontextovou nabídku" "Vis genvejsmenu" "Kontextmenü einblenden" "Εμφάνιση θεματικού μενού" "Mostrar menú contextual" "Näytä kontekstivalikko" "Afficher le menu contextuel" "הצגת התפריט ההקשרי" "प्रासंगिक मेन्यू दिखाएँ" "Prikaži kontekstni izbornik" "Környezetfüggő menü megjelenítése" "Tampilkan menu konteks" "Mostra menu contestuale" "コンテクストメニューを表示" "빠른 메뉴 보기" "Vis kontekstmeny" "Toon contextmenu" "Pokaż menu kontekstowe" "Mostrar menu contextual" "Afișați meniul contextual" "Показать контекстное меню" "Zobraziť kontextové menu" "Prikaži kontekstni meni" "Visa kontextmeny" "แสดงเมนูตามบริบท" "Bağlamsal menüyü göster" "Показати контекстне меню" "Hiển thị menu ngữ cảnh" "显示关联菜单" "顯示特色選單"
+    ]
+    "Show map": [
+        "Show map" "إظهار الخريطة" "Mostra el mapa" "Zobrazit mapu" "Vis kort" "Karte einblenden" "Εμφάνιση χάρτη" "Mostrar mapa" "Näytä kartta" "Afficher sur le plan" "הצגת מפה" "नक़्शा दिखाएँ" "Prikaži kartu" "Térkép megjelenítése" "Tampilkan peta" "Mostra mappa" "地図を表示" "지도 보기" "Vis kart" "Toon kaart" "Pokaż mapę" "Mostrar mapa" "Afișare hartă" "Показать карту" "Zobraziť mapu" "Prikaži zemljevid" "Visa karta" "แสดงแผนที่" "Haritayı göster" "Показати карту" "Hiển thị bản đồ" "显示地图" "顯示地圖"
     ]
     "Song": [
         "Song" "أغنية" "Cançó" "Skladba" "Sang" "Titel" "Τραγούδι" "Canción" "Kappale" "Morceau" "שיר" "गीत" "Pjesma" "Dal" "Lagu" "Brano" "曲" "노래" "Sang" "Nummer" "Utwór" "Música" "Melodie" "Песня" "Skladba" "Skladba" "Låt" "เพลง" "Parça" "Композиція" "Bài hát" "歌曲" "歌曲"
@@ -286,6 +352,12 @@ words! {
     ]
     "Square": [
         "Square" "مربع" "Quadrat" "Čtverec" "Kvadrat" "Quadrat" "Τετράγωνο" "Cuadrado" "Neliö" "Carré" "ריבוע" "वर्ग" "Kvadrat" "Négyzet" "Persegi" "Quadrato" "正方形" "정사각형" "Kvadrat" "Vierkant" "Kwadrat" "Quadrado" "Pătrat" "Квадрат" "Štvorec" "Kvadrat" "Kvadrat" "สี่เหลี่ยมจัตุรัส" "Kare" "Квадрат" "Hình vuông" "正方形" "正方形"
+    ]
+    "Stop": [
+        "Stop" "إيقاف" "Atura" "Zastavit" "Stop" "Stoppen" "Στοπ" "Detener" "Lopeta" "Arrêter" "עצירה" "रोकें" "Zaustavi" "Leállítás" "Hentikan" "Interrompi" "停止" "중단" "Stopp" "Stop" "Zatrzymaj" "Parar" "Oprire" "Остановить" "Zastaviť" "Ustavi" "Stopp" "หยุด" "Durdur" "Зупинити" "Dừng" "停止" "停止"
+    ]
+    "Tag": [
+        "Tag" "علامة" "Etiqueta" "Značka" "Mærke" "Tag" "Ετικέτα" "Etiqueta" "Tunniste" "Étiquette" "תג" "टैग" "Tag" "Címke" "Label" "Contrassegno" "タグ" "태그" "Etikett" "Tag" "Tag" "Etiqueta" "Etichetă" "Тег" "Značka" "Oznaka" "Tagg" "แท็ก" "Etiket" "Мітка" "Thẻ" "标记" "標籤"
     ]
     "Trash": [
         "Trash" "سلة المهملات" "Paperera" "Koš" "Papirkurv" "Papierkorb" "Κάδος" "Papelera" "Roskakori" "Corbeille" "פח" "रद्दी" "Smeće" "Kuka" "Tong sampah" "Cestino" "ゴミ箱" "휴지통" "Papirkurv" "Prullenmand" "Kosz" "Lixo" "Coș" "Корзина" "Kôš" "Smeti" "Papperskorg" "ถังขยะ" "Çöp sepeti" "Смітник" "Xóa" "删除" "垃圾桶"
@@ -299,8 +371,23 @@ words! {
     "Up and down Chevrons": [
         "Up and down Chevrons" "شارة رتبة لأعلى وأسفل" "Claudàtors angulars cap amunt i cap avall" "Šipky nahoru a\u{a0}dolů" "Chevroner op og ned" "Auf- und abwärtszeigende Chevrons" "Διάσημα πάνω (Λ) και κάτω (V)" "Corchetes angulares hacia arriba y abajo" "Nuolet ylös ja alas" "Chevrons vers le haut et vers le bas" "סמלי שברון למעלה ולמטה" "ऊपर और नीचे शेवरॉन" "Strelice prema gore i dolje" "Felfelé és lefelé mutató másodlagos idézőjel" "Tanda Pangkat ke atas dan ke bawah" "Frecce verso l’alto e verso il basso" "上向きおよび下向きシェブロン" "V자형 위/아래" "Chevron opp og ned" "Chevron omhoog en omlaag" "Szewrony w górę i w dół" "Chevrons para cima e para baixo" "Vârfuri de săgeată în sus și în jos" "Шевроны вверх и вниз" "Strieška nahor a\u{a0}nadol" "Škarnice, usmerjene gor in dol" "Chevron-symboler uppåt och nedåt" "สัญลักษณ์รูปตัว V ขึ้นกับลง" "Yukarı ve aşağı köşeli ayraç" "Шеврони зі стрілками вгору та вниз" "Dấu chữ V lên và xuống" "V形向上和向下符号" "上下山形符號"
     ]
+    "Up-right diagonal arrow": [
+        "Up-right diagonal arrow" "سهم قطري لأعلى اليمين" "Fletxa cap amunt i cap a la dreta" "Úhlopříčná šipka doprava nahoru" "Diagonal pil opad og til højre" "Diagonaler Pfeil nach oben rechts" "Πάνω-δεξί διαγώνιο βέλος" "Flecha diagonal hacia arriba a la derecha" "Ylös oikealle osoittava viistonuoli" "Flèche en diagonale pointant vers le haut à droite" "חץ אלכסוני למעלה וימינה" "ऊपर-दायाँ तिरछा ऐरो" "Dijagonalna strelica prema gore i udesno" "Felfelé és jobbra mutató átlós nyíl" "Panah diagonal kanan atas" "Freccia diagonale verso l’alto a destra" "右上向きの斜めの矢印" "오른쪽 위를 향한 대각선 화살표" "Diagonal pil opp til høyre" "Diagonale pijl naar rechtsboven" "Ukośna strzałka skierowana w prawy górny róg" "Seta diagonal para cima e para a direita" "Săgeată diagonală spre dreapta sus" "Диагональная стрелка, указывающая вправо вверх" "Diagonálna šípka nahor a doprava" "Diagonalna puščica navzgor in v desno" "Diagonal pil snett uppåt till höger" "ลูกศรทแยงชี้ขึ้นไปทางขวา" "Sağ üste çapraz ok" "Діагональна стрілка вгору та вправо" "Mũi tên chéo hướng lên bên phải" "右上对角箭头" "向右上對角線箭頭"
+    ]
+    "Video": [
+        "Video" "فيديو" "Vídeo" "Video" "Video" "Video" "Βίντεο" "Vídeo" "Video" "Vidéo" "סרטון" "वीडियो" "Videozapis" "Videó" "Video" "Video" "ビデオ" "비디오" "Video" "Video" "Wideo" "Vídeo" "Video" "Видео" "Video" "Video" "Video" "วิดีโอ" "Video" "Відео" "Video" "视频" "影片"
+    ]
+    "Volume high": [
+        "Volume high" "مستوى صوت مرتفع" "Volum alt" "Vysoká hlasitost" "Lydstyrke høj" "Laut" "Υψηλή ένταση ήχου" "Volumen alto" "Äänenvoimakkuus suuri" "Volume fort" "עוצמה גבוהה" "वॉल्यूम अधिक" "Visoka glasnoća" "Magas hangerő" "Volume tinggi" "Volume alto" "音量 - 大" "음량 높게" "Høyt volum" "Volume hoog" "Głośność wysoka" "Volume alto" "Volum mare" "Большая громкость" "Vysoká hlasitosť" "Visoka glasnost" "Hög volym" "ระดับเสียงดัง" "Ses yüksek" "Висока гучність" "Âm lượng cao" "高音量" "高音量"
+    ]
     "Warning": [
         "Warning" "تحذير" "Avís" "Varování" "Advarsel" "Warnung" "Προειδοποίηση" "Advertencia" "Varoitus" "Avertissement" "אזהרה" "चेतावनी" "Upozorenje" "Figyelmeztetés" "Peringatan" "Avviso" "警告" "경고" "Advarsel" "Waarschuwing" "Ostrzeżenie" "Aviso" "Avertisment" "Предупреждение" "Upozornenie" "Opozorilo" "Varning" "คำเตือน" "Uyarı" "Застереження" "Cảnh báo" "警告" "警告"
+    ]
+    "Water drop": [
+        "Water drop" "قطرة ماء" "Gota d’aigua" "Kapka vody" "Vanddråbe" "Wassertropfen" "Σταγόνα νερού" "Gota de agua" "Vesipisara" "Goutte d’eau" "טיפת מים" "पानी की बूँद" "Kap vode" "Vízcsepp" "Tetesan air" "Goccia d’acqua" "水滴" "물방울" "Vanndråpe" "Waterdruppel" "Kropla wody" "Gota de água" "Picătură de apă" "Капля воды" "Kvapka vody" "Vodna kaplja" "Vattendroppe" "หยดน้ำ" "Su damlası" "Крапля води" "Giọt nước" "水滴" "水滴"
+    ]
+    "Water droplet": [
+        "Water droplet" "قطرة ماء" "Gota d’aigua" "Kapka vody" "Vanddråbe" "Wassertropfen" "Σταγόνα νερού" "Gota de agua" "Vesipisara" "Goutte d’eau" "טיפת מים" "पानी की बूँद" "Kapljica vode" "Vízcsepp" "Tetesan air" "Goccia d’acqua" "水滴" "물방울" "Vanndråpe" "Waterdruppel" "Kropla wody" "Gota de água" "Picătură de apă" "Капля воды" "Kvapka vody" "Vodna kapljica" "Vattendroppe" "หยดน้ำ" "Su damlası" "Крапелька води" "Giọt nước" "水滴" "水滴"
     ]
     "Wi-Fi": [
         "Wi-Fi" "Wi-Fi" "Wi‑Fi" "Wi‑Fi" "Wi-Fi" "WLAN" "Wi-Fi" "Wi-Fi" "Wi-Fi" "Wi-Fi" "רשת אלחוטית" "वाई-फ़ाई" "Wi‑Fi" "Wi-Fi" "Wi-Fi" "Wi-Fi" "Wi-Fi" "Wi-Fi" "Wi‑Fi" "Wifi" "Wi‑Fi" "Wi-Fi" "Wi-Fi" "Wi‑Fi" "Wi‑Fi" "Wi-Fi" "Wi-Fi" "Wi‑Fi" "Wi‑Fi" "Wi‑Fi" "Wi-Fi" "Wi-Fi" "Wi-Fi"

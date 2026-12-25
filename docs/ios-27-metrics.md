@@ -95,6 +95,51 @@ Núm và vùng chọn là hình đặc khi để yên, thành thấu kính trong
 | Nhấn giữ | Con trỏ theo ngón tay tới từng chữ cái; thả ra không mở menu |
 | Cuộn | Không ẩn bàn phím nếu không có `.scrollDismissesKeyboard` |
 
+## Văn bản
+
+Đo trên iPhone Duo (iOS 27.3).
+
+| Mục | Số đo |
+|---|---|
+| `.lineSpacing` | Chiều cao = n × dòng + (n − 1) × khoảng cách; không thêm gì trên dòng đầu và dưới dòng cuối |
+| `.kerning`, `.tracking` | Cộng sau mọi ký tự, kể cả ký tự cuối |
+| `.baselineOffset(±10)` | Dòng cao thêm 10 |
+| Kiểu serif, rounded, monospaced | Chiều cao dòng như font thường |
+| Font tùy chỉnh | Dòng cao theo font (Pacifico 17 → 30); lớn theo tỉ lệ chiều cao dòng của kiểu chữ trong `relativeTo:` |
+| Gạch chân | Cách đường cơ sở 0,12 × cỡ, dày cỡ / 17 (ít nhất 1), chừa chỗ cho nét móc xuống |
+| Gạch ngang | Tâm cao hơn đường cơ sở 0,255 × cỡ |
+| Kiểu nét (đơn vị là độ dày) | `dot` 3-3 · `dash` 10-5 · `dashDot` 10-3-3-3 · `dashDotDot` 10-3-3-3-3-3 |
+| Link | Màu nhấn, không gạch chân; URL, email và `www.` viết trần cũng thành link |
+| Markdown | Chỉ có kiểu trong dòng; `#`, `-` và `1.` hiện nguyên |
+| `.textSelection` | Nhấn giữ thì chọn một từ, có tay cầm và menu |
+| `TextField(value:format:)` | Giá trị đổi ở mỗi phím đọc được, bỏ qua phần thừa phía sau; chữ và giá trị chỉnh gọn khi rời ô (9,505 → 9,5) |
+| Tiền | Làm tròn nửa về số chẵn (12,345 → 12,34) |
+
+## Tìm kiếm và nhóm mở được
+
+| Mục | Số đo |
+|---|---|
+| Gợi ý | Thay cho trang bằng danh sách phẳng, hàng màu nhấn; chọn xong thì ẩn tới khi chữ đổi |
+| Phạm vi tìm | Thanh kính cao 36, ô chọn màu xám; hiện khi gõ ký tự đầu, hoặc ngay lập tức với `.onSearchPresentation` |
+| Nút xóa chữ | `xmark.circle.fill` màu đen |
+| `DisclosureGroup` trong danh sách | Hàng 54, mũi tên 10,3 × 14 semibold màu chữ, thụt 20 mỗi cấp |
+| `DisclosureGroup` bên ngoài | Tiêu đề cao 30,3 màu nhấn, nội dung ngay bên dưới, canh giữa |
+| `Section(isExpanded:)` | Kiểu `insetGrouped` không có mũi tên |
+
+## Biểu đồ
+
+| Mục | Số đo |
+|---|---|
+| Lưới | 0,5 pt, #C6C6C8 (tối #38383A); vạch dọc nét đứt 2-2, kéo qua khỏi nhãn |
+| Nhãn trục | `caption2`, màu phụ. Trục y ở bên phải, cách 4. Số trên trục x nằm bên phải vạch, bỏ số cuối |
+| Bước chia | Nhiều nhất 5 bước, là 1, 2 hoặc 5 × lũy thừa của 10 |
+| Cột | Rộng 70% phần của nó, bo 2 ở đầu tự do; đặt cạnh nhau thì 70% của mỗi nửa |
+| Đường, điểm | Đường dày 2; điểm đường kính 8; ký hiệu trên đường là vòng rỗng |
+| Chú giải | Chấm 8, cách chữ 5, cách nhau 8 |
+| Thứ tự màu | Xanh dương, xanh lá, cam, tím, đỏ, lục lam, vàng |
+| Cột ngang | Tên nằm trong biểu đồ, góc trên bên trái. iOS 27.3 vẽ tên đè lên vạch lưới; ở đây đặt dưới vạch |
+| Chọn | Bắt đầu sau khi giữ một chút hoặc kéo ngang; nhấc tay thì về `nil` |
+
 ## Trợ năng
 
 Đo trên iPhone Duo (466 × 678 khi gập), iOS 27.3.

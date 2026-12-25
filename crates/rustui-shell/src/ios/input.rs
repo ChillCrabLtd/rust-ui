@@ -263,6 +263,12 @@ define_class!(
         fn can_become_first_responder(&self) -> bool {
             true
         }
+        /// Text that is only selected takes no keyboard: nothing is in its place.
+        #[unsafe(method_id(inputView))]
+        fn input_view(&self) -> Option<Retained<UIView>> {
+            // SAFETY: a view without a size.
+            (!self.input_traits().editable).then(|| unsafe { msg_send![UIView::class(), new] })
+        }
         /// UIKit also calls this itself, for the key that hides the keyboard.
         #[unsafe(method(resignFirstResponder))]
         fn resign_first_responder(&self) -> bool {

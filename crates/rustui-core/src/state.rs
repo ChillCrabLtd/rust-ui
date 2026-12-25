@@ -8,6 +8,7 @@
 
 use crate::animation::Animation;
 use crate::element::Id;
+pub use crate::storage::{AppStorage, AppStorageValue};
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -140,14 +141,52 @@ pub(crate) fn tracking<R>(scope: Scope, f: impl FnOnce() -> R) -> (R, Vec<Rc<Rea
     (result, READS.replace(reads))
 }
 
+/// Tells whether two values are equal.
+#[doc(hidden)]
+pub type Same<T> = Option<fn(&T, &T) -> bool>;
+/// Finds `==` for the type of a field, if it has one. Rust picks the first of the
+/// traits below that fits, as it needs one reference less. This only works where
+/// the type is written out, which is why the macros do it.
+#[doc(hidden)]
+pub struct Equality<T>(pub PhantomData<fn(T)>);
+#[doc(hidden)]
+pub trait HasEquality<T> {
+    fn same(&self) -> Same<T>;
+}
+impl<T: PartialEq> HasEquality<T> for &Equality<T> {
+    fn same(&self) -> Same<T> {
+        Some(T::eq)
+    }
+}
+#[doc(hidden)]
+pub trait HasNoEquality<T> {
+    fn same(&self) -> Same<T>;
+}
+impl<T> HasNoEquality<T> for Equality<T> {
+    fn same(&self) -> Same<T> {
+        None
+    }
+}
+
 /// A value that knows who read it.
 struct Tracked<T> {
     value: RefCell<T>,
     readers: Rc<Readers>,
+    same: Same<T>,
 }
 impl<T> Tracked<T> {
-    fn new(value: T) -> Self {
-        Tracked { value: RefCell::new(value), readers: Rc::default() }
+    fn new(value: T, same: Same<T>) -> Self {
+        Tracked { value: RefCell::new(value), readers: Rc::default(), same }
+    }
+    /// Puts another value in place. As in SwiftUI, nothing runs again for one
+    /// that is equal.
+    fn replace(&self, value: T) {
+        let equal = self.same.is_some_and(|same| same(&self.value.borrow(), &value));
+        // The old value is dropped after the update, as it may touch others.
+        let _old = self.value.replace(value);
+        if !equal {
+            self.readers.changed();
+        }
     }
     fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.readers.track();
@@ -170,7 +209,11 @@ impl<T> Clone for Observed<T> {
 }
 impl<T: 'static> Observed<T> {
     pub fn new(value: T) -> Self {
-        Observed(Rc::new(Tracked::new(value)))
+        Self::comparing(value, None)
+    }
+    #[doc(hidden)]
+    pub fn comparing(value: T, same: Same<T>) -> Self {
+        Observed(Rc::new(Tracked::new(value, same)))
     }
     /// Reads the value in place.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
@@ -180,11 +223,10 @@ impl<T: 'static> Observed<T> {
     pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         self.0.update(f)
     }
-    /// Replaces the value, and runs the views that read it again.
+    /// Replaces the value, and runs the views that read it again unless it is
+    /// equal to the last one.
     pub fn set(&self, value: impl Into<T>) {
-        let value = value.into();
-        // The old value is dropped after the update, as it may touch others.
-        _ = self.update(|v| std::mem::replace(v, value));
+        self.0.replace(value.into());
     }
     /// Reads without being told about changes.
     pub(crate) fn peek<R>(&self, f: impl FnOnce(&T) -> R) -> R {
@@ -382,7 +424,11 @@ impl<T> Copy for State<T> {}
 
 impl<T: 'static> State<T> {
     pub fn new(value: T) -> Self {
-        State { id: alloc(Rc::new(Tracked::new(value))), marker: PhantomData }
+        Self::comparing(value, None)
+    }
+    #[doc(hidden)]
+    pub fn comparing(value: T, same: Same<T>) -> Self {
+        State { id: alloc(Rc::new(Tracked::new(value, same))), marker: PhantomData }
     }
 
     fn cell(&self) -> Option<Rc<Tracked<T>>> {
@@ -405,10 +451,13 @@ impl<T: 'static> State<T> {
         Some(self.cell()?.update(f))
     }
 
-    /// Replaces the value, and runs the views that read it again.
+    /// Replaces the value, and runs the views that read it again. For a state
+    /// declared with `#[state]` whose type has `==`, nothing runs again if the
+    /// new value is equal to the last one.
     pub fn set(&self, value: impl Into<T>) {
-        let value = value.into();
-        self.update(|v| std::mem::replace(v, value));
+        if let Some(cell) = self.cell() {
+            cell.replace(value.into());
+        }
     }
 
     pub(crate) fn same_source(&self, other: &Self) -> bool {
@@ -461,31 +510,34 @@ impl State<bool> {
     }
 }
 
+/// Any type at all, where the macros below want a trait.
+trait Anything {}
+impl<T> Anything for T {}
 macro_rules! like_its_value {
-    ($($ty:ident),*) => {$(
-        impl<T: fmt::Display + 'static> fmt::Display for $ty<T> {
+    ($($ty:ident: $value:ident),*) => {$(
+        impl<T: fmt::Display + $value + 'static> fmt::Display for $ty<T> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 self.with(|v| v.fmt(f))
             }
         }
-        impl<T: fmt::Debug + 'static> fmt::Debug for $ty<T> {
+        impl<T: fmt::Debug + $value + 'static> fmt::Debug for $ty<T> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 self.with(|v| v.fmt(f))
             }
         }
-        impl<T: PartialEq + 'static> PartialEq<T> for $ty<T> {
+        impl<T: PartialEq + $value + 'static> PartialEq<T> for $ty<T> {
             fn eq(&self, other: &T) -> bool {
                 self.with(|v| v == other)
             }
         }
-        impl<T: PartialOrd + 'static> PartialOrd<T> for $ty<T> {
+        impl<T: PartialOrd + $value + 'static> PartialOrd<T> for $ty<T> {
             fn partial_cmp(&self, other: &T) -> Option<std::cmp::Ordering> {
                 self.with(|v| v.partial_cmp(other))
             }
         }
     )*};
 }
-like_its_value!(State, Observed);
+like_its_value!(State: Anything, Observed: Anything, AppStorage: AppStorageValue);
 /// Text can be compared with literals.
 macro_rules! like_text {
     ($($ty:ident),*) => {$(impl PartialEq<&str> for $ty<String> {
@@ -494,13 +546,16 @@ macro_rules! like_text {
         }
     })*};
 }
-like_text!(State, Observed);
+like_text!(State, Observed, AppStorage);
 macro_rules! assign_op {
     ($($trait:ident $method:ident $op:tt),*) => {$(
         impl<T: $trait<R>, R> $trait<R> for State<T> {
             fn $method(&mut self, rhs: R) { self.update(|v| *v $op rhs); }
         }
         impl<T: $trait<R> + Clone, R> $trait<R> for Binding<T> {
+            fn $method(&mut self, rhs: R) { self.update(|v| *v $op rhs); }
+        }
+        impl<T: $trait<R> + AppStorageValue, R> $trait<R> for AppStorage<T> {
             fn $method(&mut self, rhs: R) { self.update(|v| *v $op rhs); }
         }
     )*};
@@ -530,6 +585,10 @@ impl<T> Clone for Binding<T> {
 impl<T: 'static> Binding<T> {
     pub fn new(get: impl Fn() -> T + 'static, set: impl Fn(T) + 'static) -> Self {
         Binding { get: Rc::new(get), set: Rc::new(set), source: None }
+    }
+    /// The same, known to lead to the value that `source` names.
+    pub(crate) fn leading_to(self, source: &impl Hash) -> Self {
+        Binding { source: Some(fingerprint(source)), ..self }
     }
     pub fn get(&self) -> T {
         (self.get)()

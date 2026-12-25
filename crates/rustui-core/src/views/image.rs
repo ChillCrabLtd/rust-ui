@@ -7,33 +7,71 @@ use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::element::*;
 use crate::env::{Env, MakeBody, Rows};
 use crate::geometry::*;
-use crate::resource::{self, ImageResource, Locale};
+use crate::picture::{self, Picture, VectorImage};
+use crate::resource::{self, ImageResource, Loaded};
 use crate::scene::DrawOp;
 use crate::style::{Color, ColorScheme, Font, FontWeight, LayoutDirection};
 use crate::view::{AnyView, IntoLabel, View, primitive};
 use kurbo::{Cap, Join, Stroke, StrokeOpts};
-use peniko::ImageData;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+
+/// An icon by the name of an SF Symbol, or one of the app's own from
+/// `resources/icons`.
+#[derive(Clone, Debug, PartialEq, Hash)]
+pub enum Symbol {
+    System(String),
+    Own(ImageResource),
+}
+impl<S: Into<String>> From<S> for Symbol {
+    fn from(name: S) -> Self {
+        Symbol::System(name.into())
+    }
+}
+impl From<ImageResource> for Symbol {
+    fn from(icon: ImageResource) -> Self {
+        Symbol::Own(icon)
+    }
+}
 
 #[derive(Clone)]
 enum Source {
-    Icon(String),
-    Bitmap(ImageData),
-    Resource(ImageResource),
+    Symbol(Symbol),
+    /// With its pixels per point.
+    Picture(Rc<Picture>, f64),
+}
+impl PartialEq for Source {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Source::Symbol(a), Source::Symbol(b)) => a == b,
+            (Source::Picture(a, s), Source::Picture(b, t)) => Rc::ptr_eq(a, b) && s == t,
+            _ => false,
+        }
+    }
 }
 
 /// A picture, or a named icon that behaves like text.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Image {
     source: Source,
     resizable: bool,
     decorative: bool,
 }
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.source {
+            Source::Symbol(s) => write!(f, "Image({s:?})"),
+            Source::Picture(p, _) => write!(f, "Image({} × {})", p.natural.0, p.natural.1),
+        }
+    }
+}
 /// A picture from the app's `resources/images`, in the version for the appearance and
-/// screen it is shown on: `Image(ImageResource::LOGO)`.
+/// screen it is shown on: `Image(ImageResource::LOGO)`. Those from `resources/icons`
+/// have the size and the colour of text.
 #[allow(non_snake_case)]
 pub fn Image(resource: ImageResource) -> Image {
-    Image::from(Source::Resource(resource))
+    Image::from(Source::Symbol(Symbol::Own(resource)))
 }
 impl Image {
     fn from(source: Source) -> Self {
@@ -46,11 +84,16 @@ impl Image {
     /// An icon from the built-in set, named after the matching SF Symbol.
     /// See [`ICON_NAMES`].
     pub fn system(name: impl Into<String>) -> Self {
-        Self::from(Source::Icon(name.into()))
+        Self::from(Source::Symbol(Symbol::System(name.into())))
     }
-    /// Decodes PNG or JPEG data.
+    pub(crate) fn symbol(symbol: Symbol) -> Self {
+        Self::from(Source::Symbol(symbol))
+    }
+    /// Reads PNG, JPEG, WebP or GIF data, and what else the system can decode,
+    /// such as HEIC on Apple's. GIFs move. Large pictures are decoded in the
+    /// background, at about the size they are shown.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        Ok(Self::from(Source::Bitmap(resource::decode(bytes)?)))
+        Ok(Self::picture(Picture::from_bytes(bytes)?, 1.0))
     }
     /// Uses 8-bit RGBA pixels with straight alpha.
     ///
@@ -58,14 +101,104 @@ impl Image {
     /// If `pixels` does not hold `width * height` pixels.
     pub fn from_rgba(pixels: Vec<u8>, width: u32, height: u32) -> Self {
         assert_eq!(pixels.len(), width as usize * height as usize * 4, "pixel buffer does not match the image size");
-        Self::from(Source::Bitmap(resource::from_rgba(pixels, width, height)))
+        Self::picture(Picture::from_pixels(picture::pixels(pixels, (width, height), false)), 1.0)
+    }
+    pub(crate) fn picture(picture: Rc<Picture>, scale: f64) -> Self {
+        Self::from(Source::Picture(picture, scale))
     }
     /// Lets the image take the size it is offered instead of its own.
     pub fn resizable(mut self) -> Self {
         self.resizable = true;
         self
     }
+
+    /// What to draw here for text in this font.
+    pub(crate) fn art(&self, env: &Env, font: Font) -> Art {
+        let picture = |picture: &Rc<Picture>, scale: f64, label: String| {
+            let size = Size::new(f64::from(picture.natural.0) / scale, f64::from(picture.natural.1) / scale);
+            Art { kind: ArtKind::Picture(picture.clone()), size, baseline: size.height, label, name: String::new() }
+        };
+        let height = font.size * if env.in_bar { 1.45 } else { 1.18 };
+        match &self.source {
+            Source::Picture(p, scale) => picture(p, *scale, String::new()),
+            Source::Symbol(Symbol::System(name)) => {
+                let icon = icon(directional(name, env.direction));
+                debug_assert!(icon.is_some(), "no icon named {name:?}; see ICON_NAMES");
+                let outlines = icon.map(|i| i.outline(font.weight.0)).into_iter().map(|o| (o, 1.0)).collect();
+                let label = resource::spoken(&icon_words(name), &env.locale, &[]);
+                let kind = ArtKind::Icon(outlines, Size::new(24.0, 24.0));
+                Art { kind, size: Size::new(height, height), baseline: height * ICON_BASELINE, label, name: name.clone() }
+            }
+            Source::Symbol(Symbol::Own(own)) => {
+                let label = own.name().replace('_', " ");
+                match own.load(env.scheme == ColorScheme::Dark, env.display_scale) {
+                    Loaded::Picture(p, scale) => picture(&p, scale, label),
+                    Loaded::Drawing(d) => {
+                        let size = Size::new(d.width, d.height);
+                        Art { kind: ArtKind::Drawing(d), size, baseline: size.height, label, name: String::new() }
+                    }
+                    Loaded::Icon(d) => {
+                        let outlines = picture::outlines(d, Some(font.weight.0));
+                        let outlines = outlines.iter().map(|(path, _, opacity)| (Rc::new(path.clone()), *opacity)).collect();
+                        let size = Size::new(height * d.width / d.height.max(1e-6), height);
+                        Art { kind: ArtKind::Icon(outlines, Size::new(d.width, d.height)), size, baseline: height * ICON_BASELINE, label, name: String::new() }
+                    }
+                }
+            }
+        }
+    }
 }
+/// Where the baseline of the text around an icon is, from its top.
+const ICON_BASELINE: f64 = 0.81;
+
+/// A picture or an icon for one place, by itself or among words.
+pub(crate) struct Art {
+    kind: ArtKind,
+    pub size: Size,
+    /// How far the baseline of text is from the top.
+    pub baseline: f64,
+    pub label: String,
+    /// The name of a built-in icon.
+    name: String,
+}
+enum ArtKind {
+    /// Outlines on a grid, with their opacities. They have the colour of text.
+    Icon(Vec<(Rc<BezPath>, f32)>, Size),
+    Drawing(&'static VectorImage),
+    Picture(Rc<Picture>),
+}
+impl Art {
+    pub fn is_icon(&self) -> bool {
+        matches!(self.kind, ArtKind::Icon(..))
+    }
+    pub fn paint(&self, rect: Rect, color: [f32; 4], moves: bool, cx: &mut PaintCx) {
+        let into = |grid: Size| Affine::translate(rect.origin().to_vec2()) * Affine::scale_non_uniform(rect.width() / grid.width, rect.height() / grid.height);
+        match &self.kind {
+            ArtKind::Icon(outlines, grid) => cx.with_transform(into(*grid), |cx| {
+                for (path, opacity) in outlines {
+                    cx.fill((**path).clone(), super::shapes::solid([color[0], color[1], color[2], color[3] * opacity]));
+                }
+            }),
+            ArtKind::Drawing(d) => cx.with_transform(into(Size::new(d.width, d.height)), |cx| {
+                for (path, brush, _) in picture::outlines(d, None).iter() {
+                    cx.fill(path.clone(), brush.clone());
+                }
+            }),
+            ArtKind::Picture(p) => {
+                let c = cx.transform.as_coeffs();
+                let grown = c[0].hypot(c[1]).max(c[2].hypot(c[3]));
+                let pixels = rect.width().max(rect.height()) * grown * cx.display_scale;
+                if let Some((image, left)) = p.image(pixels, now(), moves) {
+                    cx.scene.ops.push(DrawOp::Image { image, rect, transform: cx.transform });
+                    if let Some(left) = left {
+                        cx.wake_at(now() + left);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The icon to draw where text starts on either side. Those with "left" and
 /// "right" in their name are the same everywhere.
 fn directional(name: &str, direction: LayoutDirection) -> &str {
@@ -80,29 +213,17 @@ fn directional(name: &str, direction: LayoutDirection) -> &str {
     }
 }
 /// The filled version of an icon, if the set has one.
-pub(crate) fn filled(name: &str) -> String {
-    let fill = format!("{name}.fill");
-    if ICON_NAMES.contains(&&fill[..]) { fill } else { name.to_string() }
+pub(crate) fn filled(symbol: &Symbol) -> Symbol {
+    match symbol {
+        Symbol::System(name) if ICON_NAMES.contains(&&format!("{name}.fill")[..]) => Symbol::System(format!("{name}.fill")),
+        same => same.clone(),
+    }
 }
 impl Image {
     pub(crate) fn element(self, env: &Env) -> Rc<dyn Element> {
-        let (speaks, resizable) = (!self.decorative, self.resizable);
-        match self.source {
-            Source::Bitmap(image) => Rc::new(BitmapEl { image, scale: 1.0, resizable, name: speaks.then_some("") }),
-            Source::Resource(resource) => {
-                let (image, scale) = resource.load(env.scheme == ColorScheme::Dark, env.display_scale);
-                Rc::new(BitmapEl { image, scale, resizable, name: speaks.then_some(resource.name()) })
-            }
-            Source::Icon(name) => {
-                let drawn = directional(&name, env.direction);
-                let font = env.resolved_font();
-                let color = env.foreground.unwrap_or(Color::PRIMARY).resolve(env.look());
-                let icon = icon(drawn);
-                debug_assert!(icon.is_some(), "no icon named {name:?}; see ICON_NAMES");
-                let size = font.size * if env.in_bar { 1.45 } else { 1.18 };
-                Rc::new(IconEl { icon, name, locale: env.locale.clone(), size, weight: font.weight.0, resizable, color })
-            }
-        }
+        let art = self.art(env, env.resolved_font());
+        let color = env.foreground.unwrap_or(Color::PRIMARY).resolve(env.look());
+        Rc::new(ArtEl { art, resizable: self.resizable, speaks: !self.decorative, moves: !env.settings.reduce_motion, color })
     }
 }
 primitive!([] Image, |this, cx| {
@@ -110,26 +231,48 @@ primitive!([] Image, |this, cx| {
     cx.out.push(Node::shared(cx.id, el, vec![]));
 });
 
-struct BitmapEl {
-    image: ImageData,
-    /// Pixels per point.
-    scale: f64,
+struct ArtEl {
+    art: Art,
     resizable: bool,
-    /// Spoken, unless the picture is only decoration.
-    name: Option<&'static str>,
+    /// Whether it is more than decoration.
+    speaks: bool,
+    /// Whether pictures that can move do.
+    moves: bool,
+    color: [f32; 4],
 }
-impl Element for BitmapEl {
+impl Element for ArtEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
-        let own = Size::new(self.image.width as f64 / self.scale, self.image.height as f64 / self.scale);
-        if self.resizable { Size::new(p.width.unwrap_or(own.width), p.height.unwrap_or(own.height)) } else { own }
+        let own = self.art.size;
+        match (p.width, p.height) {
+            _ if !self.resizable => own,
+            // Icons keep their proportions.
+            (Some(w), Some(h)) if self.art.is_icon() => own * (w / own.width).min(h / own.height),
+            (Some(w), None) if self.art.is_icon() => own * (w / own.width),
+            (None, Some(h)) if self.art.is_icon() => own * (h / own.height),
+            (w, h) => Size::new(w.unwrap_or(own.width), h.unwrap_or(own.height)),
+        }
+    }
+    fn first_baseline(&self, _: &Node, size: Size, _: &mut LayoutCx) -> f64 {
+        size.height * self.art.baseline / self.art.size.height.max(1e-6)
+    }
+    fn last_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
+        self.first_baseline(n, size, cx)
+    }
+    fn animatable(&self, out: &mut Vec<f64>) {
+        if self.art.is_icon() {
+            out.extend(self.color.map(f64::from));
+        }
     }
     fn paint(&self, _: &Node, cx: &mut PaintCx) {
-        cx.scene.ops.push(DrawOp::Image { image: self.image.clone(), rect: cx.bounds(), transform: cx.transform });
+        let mut color = [0.0; 4];
+        color.iter_mut().zip(&cx.data).for_each(|(c, v)| *c = *v as f32);
+        self.art.paint(cx.bounds(), color, self.moves, cx);
     }
     fn access(&self, n: &Node, cx: &mut AccessCx) {
-        if let Some(name) = self.name {
+        if self.speaks {
             let mut e = cx.element(n);
-            e.label = name.replace('_', " ");
+            e.label.clone_from(&self.art.label);
+            e.identifier.clone_from(&self.art.name);
             e.traits.insert(AccessibilityTraits::IS_IMAGE);
             cx.push(e);
         }
@@ -145,61 +288,23 @@ struct Icon {
     stroke: &'static str,
     fill: &'static str,
 }
-
-struct IconEl {
-    icon: Option<Icon>,
-    name: String,
-    locale: Locale,
-    size: f64,
-    weight: u16,
-    resizable: bool,
-    color: [f32; 4],
-}
-impl Element for IconEl {
-    fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
-        if self.resizable {
-            let s = match (p.width, p.height) {
-                (Some(w), Some(h)) => w.min(h),
-                (Some(v), None) | (None, Some(v)) => v,
-                _ => self.size,
-            };
-            return Size::new(s, s);
+impl Icon {
+    /// Merged into a single path so translucent colours do not double up.
+    fn outline(self, weight: u16) -> Rc<BezPath> {
+        type Known = HashMap<(&'static str, &'static str, u16), Rc<BezPath>>;
+        thread_local! {
+            static KNOWN: RefCell<Known> = RefCell::default();
         }
-        Size::new(self.size, self.size)
-    }
-    fn first_baseline(&self, _: &Node, size: Size, _: &mut LayoutCx) -> f64 {
-        size.height * 0.81
-    }
-    fn animatable(&self, out: &mut Vec<f64>) {
-        out.extend(self.color.map(f64::from));
-    }
-    fn paint(&self, _: &Node, cx: &mut PaintCx) {
-        let Some(icon) = self.icon else { return };
-        let mut color = [0.0; 4];
-        color.iter_mut().zip(&cx.data).for_each(|(c, v)| *c = *v as f32);
-        let brush = super::shapes::solid(color);
-        let scale = Affine::scale_non_uniform(cx.size.width / 24.0, cx.size.height / 24.0);
-        cx.with_transform(scale, |cx| {
-            // Merged into a single path so translucent colours do not double up.
-            let mut path = BezPath::from_svg(icon.fill).expect("icon data is valid");
-            if !icon.stroke.is_empty() {
-                let width = 1.0 + self.weight as f64 / 500.0;
-                let style = Stroke::new(width).with_caps(Cap::Round).with_join(Join::Round);
-                let line = BezPath::from_svg(icon.stroke).expect("icon data is valid");
+        let make = || {
+            let mut path = BezPath::from_svg(self.fill).expect("icon data is valid");
+            if !self.stroke.is_empty() {
+                let style = Stroke::new(picture::line_width(weight)).with_caps(Cap::Round).with_join(Join::Round);
+                let line = BezPath::from_svg(self.stroke).expect("icon data is valid");
                 path.extend(kurbo::stroke(line.elements().iter().copied(), &style, &StrokeOpts::default(), 0.02));
             }
-            cx.fill(path, brush);
-        });
-    }
-    fn access(&self, n: &Node, cx: &mut AccessCx) {
-        let mut e = cx.element(n);
-        e.label = resource::spoken(&icon_words(&self.name), &self.locale, &[]);
-        e.identifier.clone_from(&self.name);
-        e.traits.insert(AccessibilityTraits::IS_IMAGE);
-        cx.push(e);
-    }
-    fn is_opaque(&self) -> bool {
-        true
+            Rc::new(path)
+        };
+        KNOWN.with_borrow_mut(|k| k.entry((self.stroke, self.fill, weight)).or_insert_with(make).clone())
     }
 }
 
@@ -232,7 +337,17 @@ const BOOKMARK: &str = "M6.5 3.8H17.5V20.5L12 16L6.5 20.5Z";
 const PLAY: &str = "M7.5 4.8L19 12L7.5 19.2Z";
 const LOCK: &str = "M6 11H18V20H6Z";
 const BUBBLE: &str = "M12 4C7 4 3 7.2 3 11.2C3 13.6 4.4 15.7 6.6 17L6 20.5L10.2 18.3C10.8 18.4 11.4 18.4 12 18.4C17 18.4 21 15.2 21 11.2C21 7.2 17 4 12 4Z";
+const PHONE: &str = "M6.2 3.5L9 3.8L10.3 8L8.3 9.8C9.3 12.1 11.9 14.7 14.2 15.7L16 13.7L20.2 15L20.5 17.8C20.3 19.6 19 20.7 17.3 20.5C10 19.7 4.3 14 3.5 6.7C3.3 5 4.4 3.7 6.2 3.5Z";
+const LOCATION: &str = "M20.5 3.5L3.5 11.2L11.2 12.8L12.8 20.5Z";
+const CLOUD: &str = "M7 18.5A4.3 4.3 0 0 1 6.6 10A5.6 5.6 0 0 1 17.3 9.2A4.7 4.7 0 0 1 17 18.5Z";
+const DROP: &str = "M12 3C15 7 18 10.5 18 14.2A6 6 0 0 1 6 14.2C6 10.5 9 7 12 3Z";
 
+/// A filled circle with a shape left out of it, which goes the other way round.
+macro_rules! concat_filled {
+    ($hole:literal) => {
+        concat!("M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z", $hole)
+    };
+}
 icons! {
     "plus": "M12 4.5V19.5M4.5 12H19.5", "";
     "minus": "M4.5 12H19.5", "";
@@ -257,6 +372,7 @@ icons! {
     "checkmark.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM8 12.5L11 15.5L16.2 9", "";
     "plus.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 8V16M8 12H16", "";
     "xmark.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM9 9L15 15M15 9L9 15", "";
+    "xmark.circle.fill": "", concat_filled!("M8.2 9.3L10.9 12L8.2 14.7L9.3 15.8L12 13.1L14.7 15.8L15.8 14.7L13.1 12L15.8 9.3L14.7 8.2L12 10.9L9.3 8.2Z");
     "info.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 11V16.5M12 7.8V7.9", "";
     "exclamationmark.triangle": "M12 4L21.5 19.5H2.5ZM12 10V14M12 16.8V16.9", "";
     "square": "M5 4H19Q20 4 20 5V19Q20 20 19 20H5Q4 20 4 19V5Q4 4 5 4Z", "";
@@ -315,6 +431,56 @@ icons! {
     "archivebox": "M3.5 4.5H20.5V8.5H3.5ZM5 8.5V18Q5 19.8 6.8 19.8H17.2Q19 19.8 19 18V8.5M9.5 12H14.5", "";
     "globe": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM3.2 12H20.8M12 3C14.7 5.4 16 8.5 16 12C16 15.5 14.7 18.6 12 21C9.3 18.6 8 15.5 8 12C8 8.5 9.3 5.4 12 3Z", "";
     "square.and.arrow.up": "M12 15V3.5M7.8 7.5L12 3.5L16.2 7.5M8 10.5H5V20.5H19V10.5H16", "";
+    "checkmark.circle.fill": "", concat_filled!("M8.5 11.4L7.4 12.5L11 16.2L16.9 9.2L15.6 8.2L10.9 13.9Z");
+    "plus.circle.fill": "", concat_filled!("M11.2 7.5V11.2H7.5V12.8H11.2V16.5H12.8V12.8H16.5V11.2H12.8V7.5Z");
+    "minus.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM8 12H16", "";
+    "minus.circle.fill": "", concat_filled!("M7.5 11.2V12.8H16.5V11.2Z");
+    "questionmark.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM9.4 9.6A2.6 2.6 0 1 1 13.2 11.9Q12 12.6 12 13.8M12 16.6V16.61", "";
+    "exclamationmark.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 7.3V13M12 16.4V16.41", "";
+    "person.crop.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM14.8 9.6A2.8 2.8 0 1 1 9.2 9.6A2.8 2.8 0 1 1 14.8 9.6ZM6 18.3C7 16 9.2 14.7 12 14.7C14.8 14.7 17 16 18 18.3", "";
+    "clock.fill": "", concat_filled!("M11.2 6.5V12.5L15.2 14.8L16 13.4L12.8 11.6V6.5Z");
+    "doc": "M6 4.7Q6 3 7.7 3H13.5L18.5 8V19.3Q18.5 21 16.8 21H7.7Q6 21 6 19.3ZM13.3 3.2V8.2H18.3", "";
+    "doc.text": "M6 4.7Q6 3 7.7 3H13.5L18.5 8V19.3Q18.5 21 16.8 21H7.7Q6 21 6 19.3ZM13.3 3.2V8.2H18.3M9 12.5H15.5M9 16H15.5", "";
+    "eye": "M2.5 12C5 8 8.2 6 12 6C15.8 6 19 8 21.5 12C19 16 15.8 18 12 18C8.2 18 5 16 2.5 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z", "";
+    "eye.slash": "M2.5 12C5 8 8.2 6 12 6C15.8 6 19 8 21.5 12C19 16 15.8 18 12 18C8.2 18 5 16 2.5 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12ZM4.5 4L19.5 20", "";
+    "link": "M10.2 13.8A4 4 0 0 0 15.9 13.8L19 10.7A4 4 0 0 0 13.3 5L11.8 6.5M13.8 10.2A4 4 0 0 0 8.1 10.2L5 13.3A4 4 0 0 0 10.7 19L12.2 17.5", "";
+    "paperclip": "M19 11.5L11.8 18.7A4.6 4.6 0 0 1 5.3 12.2L13 4.5A3 3 0 0 1 17.3 8.8L9.7 16.4A1.5 1.5 0 0 1 7.5 14.2L14.2 7.5", "";
+    "camera": "M3 9.2Q3 7.5 4.7 7.5H7.5L9 5H15L16.5 7.5H19.3Q21 7.5 21 9.2V17.3Q21 19 19.3 19H4.7Q3 19 3 17.3ZM15.5 13A3.5 3.5 0 1 1 8.5 13A3.5 3.5 0 1 1 15.5 13Z", "";
+    "camera.fill": "", "M3 9.2Q3 7.5 4.7 7.5H7.5L9 5H15L16.5 7.5H19.3Q21 7.5 21 9.2V17.3Q21 19 19.3 19H4.7Q3 19 3 17.3ZM15.5 13A3.5 3.5 0 1 0 8.5 13A3.5 3.5 0 1 0 15.5 13Z";
+    "phone": PHONE, "";
+    "phone.fill": "", PHONE;
+    "video": "M3 8Q3 6.3 4.7 6.3H13.8Q15.5 6.3 15.5 8V16Q15.5 17.7 13.8 17.7H4.7Q3 17.7 3 16ZM15.5 10.7L21 7.5V16.5L15.5 13.3", "";
+    "video.fill": "", "M3 8Q3 6.3 4.7 6.3H13.8Q15.5 6.3 15.5 8V16Q15.5 17.7 13.8 17.7H4.7Q3 17.7 3 16ZM16.8 10.6L21.3 7.5V16.5L16.8 13.4Z";
+    "map": "M3 6.2L9 4L15 6.2L21 4V17.8L15 20L9 17.8L3 20ZM9 4V17.8M15 6.2V20", "";
+    "location": LOCATION, "";
+    "location.fill": "", LOCATION;
+    "paperplane": "M21 3L3 10.2L10 14L13.8 21ZM21 3L10 14", "";
+    "paperplane.fill": "", "M21 3L13.8 21L10.6 14.6L15.5 8.5L9.4 13.4L3 10.2Z";
+    "tag": "M12.3 3.5H19Q20.5 3.5 20.5 5V11.7L12 20.2Q11 21.2 10 20.2L3.8 14Q2.8 13 3.8 12ZM16.6 7.4V7.41", "";
+    "tag.fill": "", "M12.3 3.5H19Q20.5 3.5 20.5 5V11.7L12 20.2Q11 21.2 10 20.2L3.8 14Q2.8 13 3.8 12ZM17.8 7.4A1.2 1.2 0 1 0 15.4 7.4A1.2 1.2 0 1 0 17.8 7.4Z";
+    "gift": "M4.5 12H19.5V20.5H4.5ZM3 8H21V12H3ZM12 8V20.5M12 8C9 8 7 7 7 5.2C7 3.2 10.5 2.6 12 8C13.5 2.6 17 3.2 17 5.2C17 7 15 8 12 8Z", "";
+    "creditcard": "M3 7Q3 5.3 4.7 5.3H19.3Q21 5.3 21 7V17Q21 18.7 19.3 18.7H4.7Q3 18.7 3 17ZM3 9.7H21M6.5 14.8H10", "";
+    "chart.bar": "M4 13H7.5V20H4ZM10.2 4H13.8V20H10.2ZM16.5 9H20V20H16.5Z", "";
+    "chart.bar.fill": "", "M3.2 12.5H8V20.8H3.2ZM9.6 3.2H14.4V20.8H9.6ZM16 8.2H20.8V20.8H16Z";
+    "cloud": CLOUD, "";
+    "cloud.fill": "", CLOUD;
+    "book": "M12 6.2C9.5 4.5 6.3 4.2 3 5V18.5C6.3 17.7 9.5 18 12 19.7C14.5 18 17.7 17.7 21 18.5V5C17.7 4.2 14.5 4.5 12 6.2ZM12 6.2V19.7", "";
+    "play": "M7.5 4.8L19 12L7.5 19.2Z", "";
+    "pause": "M7.3 5.5H9.9V18.5H7.3ZM14.1 5.5H16.7V18.5H14.1Z", "";
+    "stop.fill": "", "M6.5 5H17.5Q19 5 19 6.5V17.5Q19 19 17.5 19H6.5Q5 19 5 17.5V6.5Q5 5 6.5 5Z";
+    "backward.fill": "", "M21 6V18L12 12ZM12 6V18L3 12Z";
+    "forward.fill": "", "M3 6L12 12L3 18ZM12 6L21 12L12 18Z";
+    "speaker.wave.2": "M4 9.5H7.5L12 5.5V18.5L7.5 14.5H4ZM15 9.2A4 4 0 0 1 15 14.8M17.8 6.5A8 8 0 0 1 17.8 17.5", "";
+    "mic": "M9 6.5A3 3 0 0 1 15 6.5V11.5A3 3 0 0 1 9 11.5ZM5.5 11.5A6.5 6.5 0 0 0 18.5 11.5M12 18V21M8.5 21H15.5", "";
+    "mic.fill": "M5.5 11.5A6.5 6.5 0 0 0 18.5 11.5M12 18V21M8.5 21H15.5", "M9 6.5A3 3 0 0 1 15 6.5V11.5A3 3 0 0 1 9 11.5Z";
+    "drop": DROP, "";
+    "drop.fill": "", DROP;
+    "sun.max.fill": "M12 2.5V4.6M12 19.4V21.5M2.5 12H4.6M19.4 12H21.5M5.3 5.3L6.8 6.8M17.2 17.2L18.7 18.7M5.3 18.7L6.8 17.2M17.2 6.8L18.7 5.3", "M16.8 12A4.8 4.8 0 1 1 7.2 12A4.8 4.8 0 1 1 16.8 12Z";
+    "cart.fill": CART, "M5.9 7H20.4L18.2 15.5H7.6ZM10 19A1.5 1.5 0 1 1 7 19A1.5 1.5 0 1 1 10 19ZM18.5 19A1.5 1.5 0 1 1 15.5 19A1.5 1.5 0 1 1 18.5 19Z";
+    "envelope.fill": "", "M3.3 7.6L12 14.2L20.7 7.6V17.3Q20.7 19 19 19H5Q3.3 19 3.3 17.3ZM4.2 5.5H19.8L12 11.5Z";
+    "square.and.arrow.down": "M12 3.5V15M7.8 11L12 15L16.2 11M8 9.5H5V20.5H19V9.5H16", "";
+    "arrow.up.right": "M6.5 17.5L17.5 6.5M8.5 6.5H17.5V15.5", "";
+    "arrow.counterclockwise": "M4.5 12A7.5 7.5 0 1 0 7.2 6.2M6.7 2.8V6.7H10.6", "";
 }
 
 /// The parts of a label a custom style arranges.
@@ -343,21 +509,22 @@ impl LabelStyle {
     }
 }
 
-/// An icon next to a title.
+/// An icon next to a title. In `ui!`: `Label("Rain", systemImage: "cloud")`, or
+/// `Label("Crab", image: .crab)` with an icon of the app.
 #[allow(non_snake_case)]
-pub fn Label(title: impl IntoLabel, system_image: impl Into<String>) -> impl View {
-    LabelView { title: title.into_label(), icon: system_image.into() }
+pub fn Label(title: impl IntoLabel, icon: impl Into<Symbol>) -> impl View {
+    LabelView { title: title.into_label(), icon: icon.into() }
 }
 #[derive(Clone)]
 struct LabelView<T> {
     title: T,
-    icon: String,
+    icon: Symbol,
 }
 primitive!([T: View] LabelView<T>, |this, cx| {
     use super::{Frame, HStack, VStack};
     // The title says it all.
     let name = this.icon.clone();
-    let icon = Image::system(this.icon).accessibility_hidden(true);
+    let icon = Image::symbol(this.icon).accessibility_hidden(true);
     let style = cx.env.label_style.clone();
     match (&cx.env.rows, style) {
         (_, LabelStyle::Custom(make)) => make.0(LabelStyleConfiguration { title: AnyView::new(this.title), icon: AnyView::new(icon) }).build(cx),
@@ -368,7 +535,7 @@ primitive!([T: View] LabelView<T>, |this, cx| {
             let title = this.title.font(Font::CAPTION.weight(FontWeight::MEDIUM)).line_limit(1);
             VStack((icon.font(Font::system(17)).frame(Frame::new().height(24)), title)).spacing(4.0).build(cx);
         }
-        (Rows::Swipe(_), _) => super::rows::swipe_label(Image::system(filled(&name)), this.title, cx),
+        (Rows::Swipe(_), _) => super::rows::swipe_label(Image::symbol(filled(&name)), this.title, cx),
         (_, LabelStyle::IconOnly) => icon.overlay(super::ZStack(this.title).element(Unseen)).build(cx),
         (_, LabelStyle::Automatic) if cx.env.in_bar => {
             // Alone on its glass, an icon makes a circle.

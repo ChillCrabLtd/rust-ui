@@ -52,7 +52,9 @@ Put a `resources` folder next to `Cargo.toml`. Everything in it is a plain file 
 ```text
 resources/
   colors.toml            brand = { light = "#FF6600", dark = "#FF8A5B" }
-  images/                logo.png  logo@2x.png  logo.dark.png
+  images/                logo.png  logo@2x.png  logo.dark.png  map.svg  ball.gif
+  icons/                 crab.svg
+  fonts/                 Pacifico-Regular.ttf
   strings/en.toml        greeting = "Hello"
   strings/vi.toml        greeting = "Xin chào"
                          "{count} guests" = { other = "{count} khách" }
@@ -62,11 +64,13 @@ Add `rustui::resources!();` to the app, and all of it has names that the compile
 
 ```rust
 Image(.logo)
+Label("Crab", image: .crab)
+Text("Hello").font(.custom("Pacifico", size: 28))
 Text(.greeting).foregroundStyle(.brand)
 Text("{self.count} guests")
 ```
 
-Images and colours follow light and dark mode, and text follows the user's language, without any code. A `&str` is translated if there is a translation for it; a `String`, such as something the user typed, never is. `.environment(Locale("vi"))` sets the language of one view or of the whole app.
+Images and colours follow light and dark mode, icons take the size, weight and colour of the text around them, and text follows the user's language, without any code. A `&str` is translated if there is a translation for it; a `String`, such as something the user typed, never is. `.environment(Locale("vi"))` sets the language of one view or of the whole app.
 
 ## Start an app
 
@@ -93,13 +97,17 @@ The [showcase](examples/showcase) app shows what RustUI can do so far. In a copy
 
 - **State:** `#[state]`, bindings and shared `#[observable]` models; a change runs only the views that read it
 - **Layout:** stacks, grids, scroll views that snap and scroll to a view, safe areas, layouts of your own, and lazy stacks, grids and lists with rows of any height
+- **Storage:** `#[app_storage("name", "")]` and `#[scene_storage("draft", "")]` keep values between launches on iOS and on computers
+- **Text:** Markdown, links, `AttributedString`, pictures between words, fonts of your own, line and letter spacing, text that shrinks or can be selected
 - **Async:** `.task { }` that ends with its view, and works with Tokio
 - **Controls:** buttons, toggles, sliders, steppers, pickers, date and colour pickers, gauges, progress views, with styles of your own
 - **Lists:** several styles, swipe actions, pull to refresh, deleting, moving and selecting rows, headers that stay in sight
-- **Text input:** fields and editors with selection, an edit menu, undo, `#[focus_state]`, and the system's keyboards on iOS, including those that compose text
-- **Screens:** navigation by links or values, tabs with badges, toolbars, search, sheets with several heights, full-screen covers, alerts, nested menus, popovers
-- **Resources:** colours, images and translations with plurals, in plain files
-- **Look:** Liquid Glass, blurred materials, light and dark mode, shapes, gradients, shadows, masks, blend modes, colour effects, drawing with `Canvas`, images, about 60 icons
+- **Text input:** fields and editors with selection, fields for numbers, prices and dates, an edit menu, undo, `#[focus_state]`, and the system's keyboards on iOS, including those that compose text
+- **Screens:** navigation by links or values, tabs with badges, toolbars, search with suggestions and scopes, sheets with several heights, full-screen covers, alerts, nested menus, popovers, groups that open
+- **Charts:** bars, lines, areas, points, rules and pies in the style of Swift Charts, which animate and say what is under the finger
+- **Resources:** colours, images, SVG icons, fonts and translations with plurals, in plain files
+- **Pictures:** `AsyncImage` with placeholders and a cache; PNG, JPEG, WebP, animated GIF and SVG, and on Apple systems HEIC; decoded in the background at about the size they are shown
+- **Look:** Liquid Glass, blurred materials, light and dark mode, shapes, gradients, shadows, masks, blend modes, colour effects, drawing with `Canvas`, over 100 icons
 - **Gestures:** tap, long press, drag, pinch and turn, alone or combined, `#[gesture_state]`, pictures that zoom, drag and drop, haptic feedback on iOS
 - **Motion:** springs that keep their speed, transitions, phases and keyframes, rolling digits, `#[animatable]` shapes and views, matched geometry, pages that grow out of a card
 - **Accessibility:** VoiceOver on iOS, text sizes, bold text, contrast, less motion and transparency, right-to-left languages, numbers and dates as each language writes them
@@ -110,6 +118,7 @@ The [showcase](examples/showcase) app shows what RustUI can do so far. In a copy
 RustUI is at version 0.1 and not ready for production. It runs on the iOS simulator, the Android emulator and macOS, but has not been tested on physical phones, so its speed there is unknown. The main gaps:
 
 - **Text input on Android:** keyboards that compose text, such as Vietnamese Telex, Chinese, Japanese and Korean, do not work properly, and copied text stays inside the app. On iOS some Chinese characters are missing, because the system's font for them cannot be drawn yet.
+- **Storage and `AsyncImage` on Android:** values are forgotten when the app ends, and pictures from the network need a loader of the app's own (`rustui::platform::set_fetch`); the same goes for pictures on Linux and Windows.
 - **Accessibility on Android:** TalkBack and the system's text size are not supported yet. On iOS, VoiceOver has only been tried in the simulator.
 - **Release builds:** signing for iPhones, the App Store and Google Play is not included.
 - **Android versions:** safe areas and keyboard height need Android 11 or later.

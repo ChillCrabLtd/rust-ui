@@ -13,3 +13,6 @@ proc-macro2 = "1"
 quote = "1"
 syn = { version = "3", features = ["full"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+# Reads SVG files while an app is compiled; nothing of it ends up in the app.
+usvg = { version = "0.51.0", default-features = false }
+kurbo.workspace = true

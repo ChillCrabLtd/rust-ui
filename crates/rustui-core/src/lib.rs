@@ -11,6 +11,7 @@
 
 pub mod accessibility;
 pub mod animation;
+pub mod attributed;
 pub mod audit;
 mod built_in;
 mod component;
@@ -23,10 +24,12 @@ pub mod format;
 pub mod geometry;
 pub mod gesture;
 pub mod host;
+pub mod picture;
 pub mod platform;
 pub mod resource;
 pub mod scene;
 pub mod state;
+pub mod storage;
 pub mod style;
 pub mod task;
 pub mod text;
@@ -39,6 +42,6 @@ mod tests;
 mod tests_access;
 
 pub use element::{BindCx, BuildCx, DragValue};
-pub use env::{AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey};
+pub use env::{AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey, ScenePhase};
 pub use kurbo;
 pub use peniko;

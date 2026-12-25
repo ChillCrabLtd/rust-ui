@@ -106,6 +106,14 @@ impl BuildCx<'_> {
     pub(crate) fn tell(&mut self, key: Option<u64>, message: impl Fn(&mut Store) + 'static) {
         self.tell_container(Env::same_containers, key, message);
     }
+    /// The same for the tab view around it, however many pages are in between.
+    pub(crate) fn tell_tabs(&mut self, key: Option<u64>, message: impl Fn(&mut Store) + 'static) {
+        self.tell_container(Env::same_tabs, key, message);
+    }
+    /// The same for the chart that a mark is in.
+    pub(crate) fn tell_chart(&mut self, message: impl Fn(&mut Store) + 'static) {
+        self.tell_container(Env::same_chart, None, message);
+    }
     /// The same for the row of a list that this view is in.
     pub(crate) fn tell_row(&mut self, message: impl Fn(&mut Store) + 'static) {
         self.tell_container(Env::same_row, None, message);

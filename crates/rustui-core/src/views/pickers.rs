@@ -13,7 +13,7 @@ use crate::geometry::*;
 use crate::resource::{LocalizedStringResource, spoken};
 use crate::state::Binding;
 use crate::style::*;
-use crate::text::ShapedSpan;
+use crate::text::{Paragraph, ShapedSpan};
 use crate::view::{AnyView, ForEachBy, View, component};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,6 +25,9 @@ pub enum PickerStyle {
     #[default]
     Automatic,
     Segmented,
+    /// Segments on glass, for the scopes of a search.
+    #[doc(hidden)]
+    Scopes,
     /// One row per option with a checkmark, for use in lists.
     Inline,
     /// The choice as a button that opens a menu.
@@ -139,7 +142,7 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
     };
     let options = Options { views, selected, choose: Rc::new(choose) };
     let tint = cx.env.tint;
-    let name = this.title.resolve(&cx.env.locale);
+    let name = this.title.plain(&cx.env.locale);
     let title = (!name.is_empty()).then(|| Text(this.title.clone()));
     let in_menu = matches!(cx.env.rows, Choices::Menu(_));
     let style = match cx.env.picker_style {
@@ -189,7 +192,7 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
             let band = BandEl(band_color(cx));
             cx.push(band, vec![wheel]);
         }
-        PickerStyle::Segmented => {
+        PickerStyle::Segmented | PickerStyle::Scopes => {
             let count = options.views.len();
             let titles = cx.with_env(|e| (e.font, e.in_list) = (Font::FOOTNOTE.fixed(), false), |cx| {
                 cx.collect("segments", |cx| {
@@ -204,8 +207,11 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
                 slide.rest_at(i as f64);
             }
             let scheme = cx.env.look();
-            let pill = Color::light_dark(Color::WHITE, Color::hex(0x69696F)).resolve(scheme);
-            let track = Color::TERTIARY_FILL.resolve(scheme);
+            let (pill, track) = match style {
+                PickerStyle::Scopes => (Color::TERTIARY_FILL, Color::CLEAR),
+                _ => (Color::light_dark(Color::WHITE, Color::hex(0x69696F)), Color::TERTIARY_FILL),
+            };
+            let (pill, track) = (pill.resolve(scheme), track.resolve(scheme));
             let choice = Choice { count, choose: options.choose, tap: None };
             let (still, disabled) = (scheme.reduce_motion, cx.env.disabled);
             cx.push(SegmentsEl { name, still, disabled, selected: options.selected, choice, slide, pill, track }, titles);
@@ -398,7 +404,7 @@ impl WheelEl {
             }
             WheelContent::Text(text) => {
                 let font = Font::system(if magnified { WHEEL_FONT * MAGNIFIED } else { WHEEL_FONT }).monospaced_digit();
-                let layout = cx.text.layout(&[ShapedSpan { text: text(self.state.first.get() + row), font }], None, 1, TextAlignment::Leading);
+                let layout = cx.text.layout(&[ShapedSpan::new(text(self.state.first.get() + row), font)], None, &Paragraph::new(1, TextAlignment::Leading));
                 let side = if n.rtl { 1.0 - self.look.alignment.0 } else { self.look.alignment.0 };
                 let x = (cx.size.width - 12.0 - layout.size.width) * side + 6.0 - cx.size.width / 2.0;
                 let mut color = self.look.color;

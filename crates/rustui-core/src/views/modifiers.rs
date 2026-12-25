@@ -6,6 +6,7 @@ use super::shapes::{Paint, on_screen};
 use super::*;
 use crate::accessibility::AccessCx;
 use crate::animation::{Animation, Transition};
+use crate::attributed::LineStyle;
 use crate::editing::{FocusLink, KeyboardType, SubmitLabel, TextContentType, TextInputAutocapitalization};
 use crate::element::*;
 use crate::env::{Env, EnvironmentKey, Keyed};
@@ -689,6 +690,19 @@ impl BuildCx<'_> {
             });
         }
     }
+    /// Tells the tab bar whether the page this view is on hides it.
+    fn tell_tab_bar(&mut self, hidden: bool) {
+        let depth = self.env.nav.as_ref().map_or(0, |n| n.depth);
+        if let Some(items) = self.env.tab_items.clone() {
+            self.tell_tabs(Some(hash(&(depth, hidden))), move |_| items.1.borrow_mut().push((items.0.borrow().len(), depth, hidden)));
+        }
+    }
+    /// Tells it how many pages are on the one at the start of this tab.
+    pub(crate) fn tell_depth(&mut self, depth: usize) {
+        if let Some(items) = self.env.tab_items.clone() {
+            self.tell_tabs(Some(hash(&depth)), move |_| items.2.borrow_mut().push((items.0.borrow().len(), depth)));
+        }
+    }
     /// Tells the sheet this view is in what it asks for.
     fn tell_sheet(&mut self, message: impl Fn(&presentation::SheetState) + 'static) {
         if let Some(sheet) = self.env.sheet.clone() {
@@ -740,6 +754,17 @@ primitive!([V: View, T: PartialEq + 'static] Given<V, T>, |this, cx| {
     }
     cx.with_env(|e| e.insert(given, key), |cx| this.content.build(cx));
 });
+
+/// Whether text can be selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextSelectability {
+    Enabled,
+    Disabled,
+}
+impl TextSelectability {
+    pub const ENABLED: Self = Self::Enabled;
+    pub const DISABLED: Self = Self::Disabled;
+}
 
 /// Building blocks of the modifiers below.
 pub(crate) trait ElementExt: View {
@@ -987,7 +1012,38 @@ pub trait ViewExt: View {
         /// The most lines of text to show, or a range such as `2..=5`, whose
         /// start is space that is taken even by shorter text.
         line_limit(lines: impl IntoLineLimit) |e| (e.min_lines, e.line_limit) = lines.into_line_limit();
+        /// The same, taking the space of all lines if `reserves_space` is true. In
+        /// `ui!`: `.lineLimit(3, reservesSpace: true)`.
+        line_limit_reserving(lines: usize, reserves_space: bool) |e| (e.min_lines, e.line_limit) = (if reserves_space { lines } else { 1 }, Some(lines));
         multiline_text_alignment(alignment: TextAlignment) |e| e.text_alignment = alignment;
+        /// Other letters than those of the default font: with serifs, rounded, or
+        /// all as wide as each other.
+        font_design(design: FontDesign) |e| e.text.attributes.font_design = Some(design);
+        font_width(width: FontWidth) |e| e.text.attributes.font_width = Some(width);
+        monospaced() |e| e.text.attributes.font_design = Some(FontDesign::Monospaced);
+        monospaced_digit() |e| e.text.attributes.monospaced_digit = Some(true);
+        /// Adds space between lines.
+        line_spacing(spacing: impl Into<f64> + Clone + 'static) |e| e.text.line_spacing = spacing.into();
+        /// Adds space after every character.
+        kerning(space: impl Into<f64> + Clone + 'static) |e| e.text.attributes.kerning = Some(space.into());
+        /// The same, without joining letters such as f and i. It goes before kerning.
+        tracking(space: impl Into<f64> + Clone + 'static) |e| e.text.attributes.tracking = Some(space.into());
+        /// Moves text up, or down if below zero.
+        baseline_offset(offset: impl Into<f64> + Clone + 'static) |e| e.text.attributes.baseline_offset = Some(offset.into());
+        underline() |e| e.text.attributes.underline_style = Some(Some(LineStyle::SINGLE));
+        /// The same with a pattern and a colour, or `None` for no line. In `ui!`:
+        /// `.underline(pattern: .dot, color: .red)`.
+        underline_style(line: impl Into<Option<LineStyle>> + Clone + 'static) |e| e.text.attributes.underline_style = Some(line.into());
+        strikethrough() |e| e.text.attributes.strikethrough_style = Some(Some(LineStyle::SINGLE));
+        strikethrough_style(line: impl Into<Option<LineStyle>> + Clone + 'static) |e| e.text.attributes.strikethrough_style = Some(line.into());
+        /// Lets text get smaller to fit its space, down to this part of its size.
+        minimum_scale_factor(factor: impl Into<f64> + Clone + 'static) |e| e.text.minimum_scale = Some(factor.into());
+        /// Where the dots go in text that has to be cut.
+        truncation_mode(mode: TruncationMode) |e| e.text.truncation = mode;
+        /// Shows text in capitals or small letters; `None` leaves it as it is.
+        text_case(case: impl Into<Option<TextCase>> + Clone + 'static) |e| e.text.case = case.into();
+        /// Lets people select text by holding it, to copy it.
+        text_selection(selectability: TextSelectability) |e| e.text.selectable = selectability == TextSelectability::Enabled;
         button_style(style: ButtonStyle) |e| e.button_style = style;
         picker_style(style: PickerStyle) |e| e.picker_style = style;
         control_size(size: ControlSize) |e| e.control_size = size;
@@ -1007,6 +1063,37 @@ pub trait ViewExt: View {
         content_transition(transition: ContentTransition) |e| e.content_transition = transition;
         /// Overrides the appearance for this view and what it contains.
         color_scheme(scheme: ColorScheme) |e| e.scheme = scheme;
+    }
+
+    // Charts
+
+    env_modifiers! {
+        /// `.chartXAxis(.hidden)` leaves out the lines and what is written there.
+        chart_x_axis(visibility: Visibility) |e| Rc::make_mut(&mut e.chart).axis_hidden[0] = visibility == Visibility::Hidden;
+        chart_y_axis(visibility: Visibility) |e| Rc::make_mut(&mut e.chart).axis_hidden[1] = visibility == Visibility::Hidden;
+        chart_legend(visibility: Visibility) |e| Rc::make_mut(&mut e.chart).legend_hidden = visibility == Visibility::Hidden;
+        /// What an axis stands for, written at its end.
+        chart_x_axis_label(label: impl Into<LocalizedStringResource> + Clone + 'static) |e| Rc::make_mut(&mut e.chart).labels[0] = Some(label.into());
+        chart_y_axis_label(label: impl Into<LocalizedStringResource> + Clone + 'static) |e| Rc::make_mut(&mut e.chart).labels[1] = Some(label.into());
+        /// The first and the last number on an axis. In `ui!`: `.chartYScale(domain: 0..=100)`.
+        chart_x_scale(domain: std::ops::RangeInclusive<impl Into<f64> + Copy + 'static>) |e| Rc::make_mut(&mut e.chart).domains[0] = Some(((*domain.start()).into(), (*domain.end()).into()));
+        chart_y_scale(domain: std::ops::RangeInclusive<impl Into<f64> + Copy + 'static>) |e| Rc::make_mut(&mut e.chart).domains[1] = Some(((*domain.start()).into(), (*domain.end()).into()));
+    }
+    /// The colours of values by their names: `.chartForegroundStyleScale([("Tea", Color::GREEN)])`.
+    fn chart_foreground_style_scale<S: Into<String>>(self, colors: impl IntoIterator<Item = (S, Color)>) -> impl View {
+        let colors: Vec<(String, Color)> = colors.into_iter().map(|(name, c)| (name.into(), c)).collect();
+        EnvModified { content: self, change: move |e: &mut Env| Rc::make_mut(&mut e.chart).colors = colors }
+    }
+    /// Keeps the value under a finger that rests on a chart or moves across it,
+    /// and `None` once it lifts. In `ui!`: `.chartXSelection(value: $day)`.
+    fn chart_x_selection<T: Plottable + PartialEq + Clone + 'static>(self, value: impl Into<Binding<Option<T>>>) -> impl View {
+        let selection = charts::ChartSelection::new(value.into());
+        EnvModified { content: self, change: move |e: &mut Env| Rc::make_mut(&mut e.chart).selection = Some(selection) }
+    }
+    /// The same for the slices of a pie: the sum of what is before the finger.
+    fn chart_angle_selection<T: Plottable + PartialEq + Clone + 'static>(self, value: impl Into<Binding<Option<T>>>) -> impl View {
+        let selection = charts::ChartSelection::new(value.into());
+        EnvModified { content: self, change: move |e: &mut Env| Rc::make_mut(&mut e.chart).angle_selection = Some(selection) }
     }
     /// Supplies a value to `#[environment]` fields of the same type below. When
     /// it changes, only the views with such a field run again.
@@ -1373,7 +1460,7 @@ pub trait ViewExt: View {
     fn navigation_title(self, title: impl Into<LocalizedStringResource>) -> impl View {
         let title = title.into();
         self.hook(move |cx| {
-            let title = title.resolve(&cx.env.locale);
+            let title = title.plain(&cx.env.locale);
             cx.tell_page(Some(hash(&title)), move |nav| title.clone_into(&mut nav.title.borrow_mut()));
         })
     }
@@ -1395,19 +1482,66 @@ pub trait ViewExt: View {
     }
     /// Adds a search field to the page, at the bottom of the screen.
     fn searchable(self, text: impl Into<Binding<String>>, prompt: impl Into<LocalizedStringResource>) -> impl View {
-        let search = toolbar::Search { text: text.into(), prompt: prompt.into() };
-        self.hook(move |cx| cx.tell_page(None, move |nav| *nav.search.borrow_mut() = Some(search.clone())))
+        searched(self, toolbar::Search { text: text.into(), prompt: prompt.into(), presented: None })
+    }
+    /// The same, with a value that says whether the user is searching. Setting it
+    /// begins and ends the search. In `ui!`: `.searchable(text: $query, isPresented: $searching)`.
+    fn searchable_presented(
+        self,
+        text: impl Into<Binding<String>>,
+        is_presented: impl Into<Binding<bool>>,
+        prompt: impl Into<LocalizedStringResource>,
+    ) -> impl View {
+        searched(self, toolbar::Search { text: text.into(), prompt: prompt.into(), presented: Some(is_presented.into()) })
+    }
+    /// Shows views in place of the page while the user is searching, until one
+    /// with `.search_completion(..)` is tapped. No views show the page.
+    fn search_suggestions(self, suggestions: impl View) -> impl View {
+        self.hook(move |cx| cx.tell_page(None, move |nav| *nav.suggestions.borrow_mut() = Some(AnyView::new(suggestions.clone()))))
+    }
+    /// Has a tap on this suggestion put `text` into the search field.
+    fn search_completion(self, text: impl Into<String>) -> impl View {
+        toolbar::Completion(self, text.into())
+    }
+    /// Lets the user narrow a search down to a part, chosen from views with a
+    /// `.tag(..)` each.
+    fn search_scopes<T: PartialEq + Clone + 'static>(self, scope: impl Into<Binding<T>>, scopes: impl View) -> impl View {
+        self.search_scopes_activation(scope, SearchScopeActivation::Automatic, scopes)
+    }
+    /// The same, with when they show. In `ui!`:
+    /// `.searchScopes($scope, activation: .onSearchPresentation) { .. }`.
+    fn search_scopes_activation<T: PartialEq + Clone + 'static>(
+        self,
+        scope: impl Into<Binding<T>>,
+        activation: SearchScopeActivation,
+        scopes: impl View,
+    ) -> impl View {
+        let scopes = toolbar::Scopes { picker: AnyView::new(Picker("Scope", scope, scopes).labels_hidden()), activation };
+        self.hook(move |cx| cx.tell_page(None, move |nav| *nav.scopes.borrow_mut() = Some(scopes.clone())))
     }
     /// Fills the page's bars. Items go to the trailing end of the navigation
     /// bar unless a [`ToolbarItem`] says otherwise.
     fn toolbar(self, items: impl View) -> impl View {
         self.hook(move |cx| cx.tell_page(None, move |nav| *nav.toolbar.borrow_mut() = Some(AnyView::new(items.clone()))))
     }
+    /// Hides a bar while this page shows, or brings it back. In `ui!`:
+    /// `.toolbar(.hidden, for: .tabBar)`.
+    fn toolbar_visibility(self, visibility: Visibility, bar: ToolbarPlacement) -> impl View {
+        let hidden = visibility == Visibility::Hidden;
+        self.hook(move |cx| match bar {
+            ToolbarPlacement::NavigationBar => cx.tell_page(Some(hash(&hidden)), move |nav| nav.hides_bar.set(hidden)),
+            ToolbarPlacement::TabBar => cx.tell_tab_bar(hidden),
+        })
+    }
+    /// Leaves out the button that goes back. Swiping from the edge still does.
+    fn navigation_bar_back_button_hidden(self, hidden: bool) -> impl View {
+        self.hook(move |cx| cx.tell_page(Some(hash(&hidden)), move |nav| nav.hides_back.set(hidden)))
+    }
     /// Names this child of a [`TabView`](super::TabView) in its tab bar.
-    fn tab_item(self, title: impl Into<LocalizedStringResource>, system_image: impl Into<String>) -> impl View {
-        let (title, icon) = (title.into(), system_image.into());
+    fn tab_item(self, title: impl Into<LocalizedStringResource>, icon: impl Into<Symbol>) -> impl View {
+        let (title, icon) = (title.into(), icon.into());
         self.hook(move |cx| {
-            let title = title.resolve(&cx.env.locale);
+            let title = title.plain(&cx.env.locale);
             cx.tell_tab(TabItem { title, icon, searches: false, badge: None });
         })
     }
@@ -1548,6 +1682,9 @@ pub trait ViewExt: View {
 }
 impl<V: View> ViewExt for V {}
 
+fn searched(page: impl View, search: toolbar::Search) -> impl View {
+    page.hook(move |cx| cx.tell_page(None, move |nav| *nav.search.borrow_mut() = Some(search.clone())))
+}
 fn presented<V: View>(on: impl View, cover: bool, shown: Binding<bool>, on_dismiss: Rc<dyn Fn()>, content: impl Fn() -> V + 'static) -> impl View {
     on.presenter(move |cx| presentation::build_sheet(cx, cover, shown.clone(), Some(on_dismiss.clone()), || AnyView::new(content())))
 }

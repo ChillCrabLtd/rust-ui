@@ -25,6 +25,8 @@ pub(crate) fn page_margin(width: f64) -> f64 {
 /// Space above the bar's items in a sheet.
 const SHEET_LEAD: f64 = 16.0;
 const LARGE: f64 = 52.0;
+/// Height of the scopes of a search.
+const SCOPES: f64 = 36.0;
 const PUSH: Animation = Animation::spring(0.3, 1.0);
 /// How a page grows out of a view, and shrinks back into it.
 const ZOOM_IN: Animation = Animation::spring(0.35, 1.0);
@@ -53,6 +55,11 @@ pub(crate) struct NavInfo {
     pub inline: Cell<bool>,
     pub toolbar: RefCell<Option<AnyView>>,
     pub search: RefCell<Option<Search>>,
+    pub scopes: RefCell<Option<Scopes>>,
+    pub suggestions: RefCell<Option<AnyView>>,
+    /// Whether the page wants no bar at the top, or no button in it to go back.
+    pub hides_bar: Cell<bool>,
+    pub hides_back: Cell<bool>,
     /// Offset of the page's scroll view.
     pub scroll: Cell<f64>,
     /// What the page scrolls over.
@@ -130,6 +137,8 @@ impl Element for TransitionSourceEl {
 #[derive(Clone)]
 pub(crate) struct NavContext {
     pub info: Rc<NavInfo>,
+    /// How many pages are below this one.
+    pub depth: usize,
     controller: Rc<Controller>,
 }
 
@@ -345,9 +354,8 @@ impl Controller {
             gone
         };
         self.animate_to(0.0);
-        if hurried || gone.len() > 1 {
-            self.owner.refresh();
-        }
+        // The page below may want other bars.
+        self.owner.refresh();
         // The app is told at once, as it may want to go somewhere else.
         let values = self.pages.borrow()[..count].iter().filter(|p| matches!(p.origin, Origin::Value(_))).count();
         let path = self.path.borrow().clone();
@@ -447,13 +455,14 @@ component!([C: View] NavigationStack<C>, |this, cx| {
     controller.destinations.borrow_mut().clear();
     let mut pages = Vec::new();
     let mut infos = Vec::new();
-    cx.scope(("page", 0u64), |cx| pages.push(page(cx, &controller, this.root, false, &mut infos)));
+    cx.scope(("page", 0u64), |cx| pages.push(page(cx, &controller, this.root, 0, &mut infos)));
     // Pages can say what to show for the values after them.
     let pushed = controller.pages.borrow().clone();
-    for p in pushed {
+    for (i, p) in pushed.iter().enumerate() {
         let content = controller.view(&p.origin);
-        cx.scope(("page", p.key), |cx| pages.push(page(cx, &controller, content, true, &mut infos)));
+        cx.scope(("page", p.key), |cx| pages.push(page(cx, &controller, content, i + 1, &mut infos)));
     }
+    cx.tell_depth(controller.count());
     let tab = cx.env.tab_top.clone();
     cx.push(StackEl { controller, tab, infos, still: cx.env.settings.reduce_motion, bleed: Cell::new(Insets::ZERO) }, pages);
 });
@@ -500,17 +509,22 @@ pub(crate) fn bound_destination(cx: &mut BuildCx, shown: Binding<bool>, content:
     }
 }
 
-/// Builds a page and its bar. `back` is true for pages that were pushed.
-fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back: bool, infos: &mut Vec<Rc<NavInfo>>) -> Node {
+/// Builds a page and its bar. `depth` is 0 for the page that was not pushed.
+fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth: usize, infos: &mut Vec<Rc<NavInfo>>) -> Node {
+    let back = depth > 0;
     let info: Rc<NavInfo> = (*cx.local(|| Rc::new(NavInfo::default()))).clone();
     info.title.take();
     info.toolbar.take();
     info.search.take();
+    info.scopes.take();
+    info.suggestions.take();
+    info.hides_bar.set(false);
+    info.hides_back.set(false);
     info.inline.set(false);
     info.scroll.set(0.0);
     info.zoom.set(None);
     infos.push(info.clone());
-    let context = NavContext { info: info.clone(), controller: controller.clone() };
+    let context = NavContext { info: info.clone(), depth, controller: controller.clone() };
     let popper = controller.clone();
     let inside = context.clone();
     // Every page has rows to edit or not, unless the app decides itself.
@@ -522,9 +536,11 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
         |cx| cx.collect("content", |cx| super::VStack(content).build(cx)),
     );
     let title = info.title.borrow().clone();
-    let searching = cx.scope("searching", |cx| cx.state(false));
     let search = info.search.take();
-    let hidden = search.is_some() && searching.get();
+    let own = cx.scope("searching", |cx| cx.state(false));
+    let searching = search.as_ref().and_then(|s| s.presented.clone()).unwrap_or_else(|| own.binding());
+    let is_searching = search.is_some() && searching.get();
+    let hidden = is_searching || info.hides_bar.get();
     let large = !info.inline.get() && !title.is_empty() && !hidden;
     info.large.set(if large { LARGE } else { 0.0 });
     let mut part = |cx: &mut BuildCx, key: &str, v: AnyView| children.append(&mut cx.collect(key, |cx| v.build(cx)));
@@ -534,7 +550,7 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
     };
     part(cx, "title", heading(Text(&title).font(Font::HEADLINE)));
     part(cx, "large", heading(Text(if large { title } else { String::new() }).font(Font::LARGE_TITLE.bold())));
-    let button = back.then(|| {
+    let button = (back && !info.hides_back.get()).then(|| {
         let controller = controller.clone();
         let chevron = Image::system("chevron.backward").font(Font::system(20).weight(FontWeight::MEDIUM)).foreground_style(Color::PRIMARY);
         let label = chevron.frame(Frame::new().width(ITEM).height(ITEM)).glass_effect(Glass::REGULAR.interactive(), Circle());
@@ -560,10 +576,10 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
         };
         to.push(item);
     }
-    if let Some(search) = search {
-        let field = super::toolbar::search_field(search, searching.binding()).dynamic_type_size(..=DynamicTypeSize::XxxLarge);
+    if let Some(search) = search.clone() {
+        let field = super::toolbar::search_field(search, searching).dynamic_type_size(..=DynamicTypeSize::XxxLarge);
         let mut field = cx.collect("search", |cx| field.build(cx));
-        if hidden { bottom = field } else { bottom.append(&mut field) }
+        if is_searching { bottom = field } else { bottom.append(&mut field) }
     }
     info.searching.set(hidden);
     let has_bottom = !bottom.is_empty();
@@ -574,12 +590,36 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
         let touch = cx.scope(key, |cx| (*cx.local(|| Rc::new(Touch::default()))).clone());
         children.push(Node::new(cx.id.child(key), ToolbarEl { look: Look::new(Glass::REGULAR, scheme), touch, height }, items));
     }
+    let (mut scopes, mut suggested) = (false, Vec::new());
+    if let Some(search) = search.filter(|_| is_searching) {
+        let query = search.text.get();
+        let chosen = cx.scope("chosen", |cx| cx.state(None::<String>));
+        let wanted = info.scopes.take().filter(|s| !query.is_empty() || s.activation == SearchScopeActivation::OnSearchPresentation);
+        // Gone once one was chosen, until something else is typed.
+        let asked = info.suggestions.take().filter(|_| chosen.get().as_ref() != Some(&query));
+        let text = search.text;
+        let choose = move |s: &str| {
+            text.set(s);
+            chosen.set(Some(s.to_string()));
+        };
+        suggested = asked.and_then(|v| super::toolbar::suggestions(v, Rc::new(choose), cx)).unwrap_or_default();
+        if let Some(s) = wanted {
+            let bar = s.picker.picker_style(PickerStyle::Scopes).padding(2.0).glass_effect(Glass::REGULAR, Capsule());
+            children.append(&mut cx.collect("scopes", |cx| ZStack(bar).build(cx)));
+            scopes = true;
+        }
+    }
+    // They are in front of the page, which stays as it is.
+    let covered = !suggested.is_empty();
+    suggested.insert(0, children.remove(0));
+    children.insert(0, Node::new(cx.id.child("covered"), CoveredEl(covered), suggested));
     let backdrop = cx.env.backdrop.resolve(scheme);
     info.backdrop.set(backdrop);
     let el = PageEl {
         info,
         large,
         hidden,
+        scopes,
         has_bottom,
         in_tabs: cx.env.in_tabs,
         lead: if cx.env.in_sheet { SHEET_LEAD } else { 0.0 },
@@ -619,12 +659,13 @@ fn screen_edge(cx: &mut PaintCx, rect: Rect, (style, bottom): (ScrollEdgeEffectS
 }
 
 /// Children: content, inline title, large title, back button, then the items
-/// at the trailing, leading and bottom edges.
+/// at the trailing, leading and bottom edges, and perhaps the scopes of a search.
 struct PageEl {
     info: Rc<NavInfo>,
     large: bool,
-    /// Whether a search has taken the place of the navigation bar.
+    /// Whether there is no navigation bar, as during a search.
     hidden: bool,
+    scopes: bool,
     has_bottom: bool,
     in_tabs: bool,
     /// Space above the bar's items.
@@ -644,8 +685,14 @@ impl Element for PageEl {
         let o = cx.overflow(size, Edge::ALL);
         self.bleed.set(if cx.rtl { Insets { x0: o.x1, x1: o.x0, ..o } } else { o });
         let top = self.lead;
-        let bar = if self.hidden { 0.0 } else { top + BAR + if self.large { LARGE } else { 0.0 } };
-        let [content, inline, large, back, toolbar, leading, bottom] = &mut n.children[..] else { return };
+        let bar = if self.scopes {
+            SCOPES
+        } else if self.hidden {
+            0.0
+        } else {
+            top + BAR + if self.large { LARGE } else { 0.0 }
+        };
+        let [content, inline, large, back, toolbar, leading, bottom, scopes @ ..] = &mut n.children[..] else { return };
         let margin = page_margin(size.width);
         // Below: at the edge of the screen, on the keyboard, or on a tab bar.
         let inset = if self.in_tabs { 0.0 } else { self.bleed.get().y1 - cx.keyboard };
@@ -661,6 +708,9 @@ impl Element for PageEl {
             let s = content.measure(p, cx);
             content.place(Alignment::CENTER.offset(area, s) + Vec2::new(0.0, bar), p, cx);
         });
+        for c in scopes {
+            c.place(Point::new(margin, 0.0), Proposal::exact(Size::new(size.width - 2.0 * margin, SCOPES)), cx);
+        }
         let p = Proposal::new(None, ITEM);
         let tools = toolbar.measure(p, cx);
         toolbar.place(Point::new(size.width - margin - tools.width, top), p, cx);
@@ -679,7 +729,7 @@ impl Element for PageEl {
         large.place(Point::new(margin, top + BAR + (LARGE - s.height) / 2.0), q, cx);
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        let [content, inline, large, back, toolbar, leading, bottom] = &n.children[..] else { return };
+        let [content, inline, large, back, toolbar, leading, bottom, scopes @ ..] = &n.children[..] else { return };
         let o = self.bleed.get();
         let [r, g, b, a] = self.background;
         let a = a * self.sheet.as_ref().map_or(1.0, |s| s.solidity()) as f32;
@@ -731,10 +781,11 @@ impl Element for PageEl {
             leading.paint(cx);
             toolbar.paint(cx);
         }
+        scopes.iter().for_each(|c| c.paint(cx));
         bottom.paint(cx);
     }
     fn child_visible(&self, _: &Node, index: usize) -> bool {
-        !self.hidden || index == 0 || index == 6
+        !self.hidden || !(1..6).contains(&index)
     }
     /// The bar goes before the content, with the title that is showing.
     fn access(&self, n: &Node, cx: &mut AccessCx) {
@@ -742,7 +793,8 @@ impl Element for PageEl {
         let scroll = self.info.scroll.get();
         let is_large = self.large && scroll < LARGE * 0.85;
         if self.hidden {
-            return n.access_some([0, 6], cx);
+            // From top to bottom.
+            return n.access_some((7..n.children.len()).chain([0, 6]), cx);
         }
         n.access_some([3, 5], cx);
         if is_large {
@@ -755,6 +807,20 @@ impl Element for PageEl {
     }
     fn is_opaque(&self) -> bool {
         true
+    }
+}
+
+/// A page, and what is in front of it while the user is searching.
+struct CoveredEl(bool);
+impl Element for CoveredEl {
+    fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
+        for c in &mut n.children {
+            let s = c.measure(p, cx);
+            c.place(Alignment::CENTER.offset(size, s), p, cx);
+        }
+    }
+    fn child_visible(&self, _: &Node, index: usize) -> bool {
+        (index > 0) == self.0
     }
 }
 

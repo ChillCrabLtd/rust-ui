@@ -6,14 +6,18 @@
 
 pub mod accessibility;
 pub mod input;
+pub mod storage;
 
 use objc2::rc::{Allocated, Retained};
-use objc2::runtime::{AnyObject, NSObject};
-use objc2::{ClassType, DefinedClass, class, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, NSObject, Sel};
+use objc2::{ClassType, DefinedClass, class, define_class, msg_send};
 use objc2_core_foundation::CGRect;
+use rustui_core::ScenePhase;
+use rustui_core::host::Host;
 use rustui_core::platform::{ImpactWeight, SensoryFeedback};
 use rustui_core::style::ColorScheme;
 use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
@@ -59,7 +63,8 @@ define_class!(
             let this = this.set_ivars(Ivars { window: RefCell::new(None) });
             let this: Option<Retained<Self>> = unsafe { msg_send![super(this), init] };
             if let Some(this) = &this {
-                this.observe_keyboard();
+                this.observe("keyboardWillChangeFrame", unsafe { UIKeyboardWillChangeFrameNotification });
+                this.observe("memoryIsShort", unsafe { UIApplicationDidReceiveMemoryWarningNotification });
             }
             this
         }
@@ -79,6 +84,36 @@ define_class!(
                 let bounds: CGRect = msg_send![screen, bounds];
                 KEYBOARD.set((bounds.size.height - frame.origin.y).max(0.0));
             }
+        }
+    }
+
+    // The life of the app's only scene.
+    impl SceneDelegate {
+        #[unsafe(method(sceneDidBecomeActive:))]
+        fn did_become_active(&self, _: &AnyObject) {
+            // Settings may have been changed in the system's app for them.
+            rustui_core::storage::reload();
+            enter(ScenePhase::Active);
+        }
+        #[unsafe(method(sceneWillResignActive:))]
+        fn will_resign_active(&self, _: &AnyObject) {
+            enter(ScenePhase::Inactive);
+        }
+        #[unsafe(method(sceneWillEnterForeground:))]
+        fn will_enter_foreground(&self, _: &AnyObject) {
+            enter(ScenePhase::Inactive);
+        }
+        #[unsafe(method(sceneDidEnterBackground:))]
+        fn did_enter_background(&self, _: &AnyObject) {
+            enter(ScenePhase::Background);
+        }
+        #[unsafe(method_id(stateRestorationActivityForScene:))]
+        fn state_restoration(&self, _: &AnyObject) -> Option<Retained<AnyObject>> {
+            storage::scene_activity()
+        }
+        #[unsafe(method(memoryIsShort:))]
+        fn memory_is_short(&self, _: &AnyObject) {
+            rustui_core::views::forget_unused_images();
         }
     }
 
@@ -115,19 +150,37 @@ define_class!(
 unsafe extern "C" {
     static UIKeyboardWillChangeFrameNotification: *const AnyObject;
     static UIKeyboardFrameEndUserInfoKey: *const AnyObject;
+    static UIApplicationDidReceiveMemoryWarningNotification: *const AnyObject;
+}
+
+thread_local! {
+    static HOST: RefCell<Weak<RefCell<Host>>> = const { RefCell::new(Weak::new()) };
+}
+/// Tells the host about the life of the app's scene.
+pub fn watch_scene(host: &Rc<RefCell<Host>>) {
+    HOST.set(Rc::downgrade(host));
+}
+fn enter(phase: ScenePhase) {
+    let host = HOST.with_borrow(Weak::upgrade);
+    // UIKit calls this between events, when nothing else uses the host.
+    if let Some(mut host) = host.as_ref().and_then(|h| h.try_borrow_mut().ok()) {
+        host.set_scene_phase(phase);
+    }
 }
 
 impl SceneDelegate {
-    fn observe_keyboard(&self) {
-        // SAFETY: the selector exists on this class with the right signature,
+    /// Has a method with this name called for a notification.
+    fn observe(&self, method: &str, name: *const AnyObject) {
+        let method = std::ffi::CString::new(format!("{method}:")).expect("names have no zeros");
+        // SAFETY: the callers name methods of this class that take a notification,
         // and the delegate lives as long as the app's only scene.
         unsafe {
             let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
             let _: () = msg_send![
                 center,
                 addObserver: self,
-                selector: sel!(keyboardWillChangeFrame:),
-                name: UIKeyboardWillChangeFrameNotification,
+                selector: Sel::register(&method),
+                name: name,
                 object: std::ptr::null::<AnyObject>()
             ];
         }
@@ -148,6 +201,7 @@ pub fn attach_to_scene(window: &Window) {
         let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
         let scenes: *mut AnyObject = msg_send![app, connectedScenes];
         let scene: *mut AnyObject = msg_send![scenes, anyObject];
+        storage::restore_scene(scene);
         if !ui_window.is_null() && !scene.is_null() {
             let _: () = msg_send![ui_window, setWindowScene: scene];
         }

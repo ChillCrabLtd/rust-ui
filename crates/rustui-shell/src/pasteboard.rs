@@ -17,7 +17,7 @@ pub fn string(text: &str) -> Option<Retained<AnyObject>> {
         Retained::from_raw(new)
     }
 }
-fn text(string: *mut AnyObject) -> Option<String> {
+pub fn text(string: *mut AnyObject) -> Option<String> {
     // SAFETY: called with an NSString or null, whose UTF8String is copied while
     // the string is alive.
     unsafe {

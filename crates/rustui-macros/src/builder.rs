@@ -172,7 +172,15 @@ fn view(p: &mut Parser) -> Result<TokenStream> {
         return postfix(p, start);
     }
     let start = primary(p)?;
-    postfix(p, start)
+    let mut out = postfix(p, start)?;
+    // `Text("a") + Text("b")`.
+    while is_punct(p.peek(), '+') {
+        p.at += 1;
+        let next = primary(p)?;
+        let next = postfix(p, next)?;
+        out = quote!(#out + #next);
+    }
+    Ok(out)
 }
 
 fn brace(p: &mut Parser, what: &str) -> Result<Group> {
@@ -292,6 +300,9 @@ fn static_member(ty: &Ident, p: &mut Parser) -> Result<Option<TokenStream>> {
         "Edge",
         "Alignment",
         "FontWeight",
+        "FontDesign",
+        "FontWidth",
+        "CachePolicy",
         "Axis",
         "Transition",
         "ImageResource",
@@ -316,11 +327,19 @@ fn member(ty: TokenStream, name: &Ident, args: Option<Group>) -> Result<TokenStr
     if let Some(ts) = named_by_labels(&ty, &f, &args)? {
         return Ok(ts);
     }
-    // `Font.system(size:weight:)` has no direct counterpart.
-    let (own, rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| !(f == "system" && a.label("weight")));
-    let own = own.iter().map(|a| a.value("", "")).collect::<Result<Vec<_>>>()?;
-    let rest = rest.iter().map(|a| a.value("weight", "")).collect::<Result<Vec<_>>>()?;
-    Ok(quote!(#ty::#f(#(#own),*)#(.weight(#rest))*))
+    // `Font.system(size:weight:design:)` has no direct counterpart.
+    let is_look = |a: &Arg| f == "system" && (a.label("weight") || a.label("design"));
+    let (rest, own): (Vec<_>, Vec<_>) = args.into_iter().partition(is_look);
+    let f = match (f.to_string().as_str(), own.iter().map(Arg::name).find(|l| l.contains("fixed") || l.contains("relative")).as_deref()) {
+        ("custom", Some("fixed_size")) => format_ident!("custom_fixed"),
+        ("custom", Some(_)) => format_ident!("custom_relative_to"),
+        // `.system(.body, design: .serif)`
+        ("system", None) if own.first().is_some_and(|a| a.value.to_string().starts_with('.')) => format_ident!("from"),
+        _ => f,
+    };
+    let own = own.iter().map(|a| a.value(if a.label.is_none() && f == "from" { "font" } else { "" }, "")).collect::<Result<Vec<_>>>()?;
+    let (names, looks) = (rest.iter().map(|a| format_ident!("{}", a.name())), rest.iter().map(|a| a.value("", "")).collect::<Result<Vec<_>>>()?);
+    Ok(quote!(#ty::#f(#(#own),*)#(.#names(#looks))*))
 }
 
 /// Constructors that Swift tells apart by the labels of their arguments.
@@ -416,6 +435,12 @@ const TEXT: &str = "LocalizedStringResource";
 
 /// The type `.name` stands for, given the callee and the argument's label.
 fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
+    match label {
+        "inner_radius" | "outer_radius" | "width" if is_mark(callee) => return Some("MarkDimension"),
+        "by" => return Some("PlottableValue"),
+        _ if is_mark(callee) => return Some("PlottableValue"),
+        _ => {}
+    }
     Some(match (callee, label) {
         ("accessibility_label" | "accessibility_value" | "accessibility_hint", "") | ("accessibility_action", "named") => TEXT,
         ("accessibility_element", _) => "AccessibilityChildBehavior",
@@ -438,7 +463,11 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         (_, "properties") => "MatchedGeometryProperties",
         ("ToolbarSpacer", _) => "SpacerSizing",
         ("tab_bar_minimize_behavior", _) => "TabBarMinimizeBehavior",
-        ("Text" | "Button" | "Toggle" | "Stepper" | "TextField" | "SecureField" | "Section" | "Label" | "NavigationLink" | "Menu" | "Tab", "") => TEXT,
+        (
+            "Text" | "Button" | "Toggle" | "Stepper" | "TextField" | "SecureField" | "Section" | "DisclosureGroup" | "Label" | "NavigationLink" | "Menu"
+            | "Tab",
+            "",
+        ) => TEXT,
         ("Picker" | "DatePicker" | "ColorPicker" | "LabeledContent" | "GroupBox" | "ContentUnavailableView" | "Link" | "ShareLink" | "ProgressView", "") => {
             TEXT
         }
@@ -469,6 +498,24 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         (_, "date") => "DateStyle",
         (_, "time") => "TimeStyle",
         (_, "alignment" | "anchor" | "start_point" | "end_point" | "center") => "Alignment",
+        ("font_design", _) | (_, "design") => "FontDesign",
+        ("symbol", "") => "ChartSymbol",
+        ("interpolation_method", _) => "InterpolationMethod",
+        ("annotation", _) => "Alignment",
+        ("chart_x_axis" | "chart_y_axis" | "chart_legend", _) => "Visibility",
+        ("chart_x_axis_label" | "chart_y_axis_label", _) => TEXT,
+        ("font_width", _) => "FontWidth",
+        (_, "relative_to") => "Font",
+        ("text_case", _) => "TextCase",
+        ("toolbar" | "toolbar_visibility", "") => "Visibility",
+        ("toolbar" | "toolbar_visibility", "for") => "ToolbarPlacement",
+        ("search_scopes", "activation") => "SearchScopeActivation",
+        ("truncation_mode", _) => "TruncationMode",
+        ("text_selection", _) => "TextSelectability",
+        (_, "pattern") => "LinePattern",
+        (_, "transaction") => "Animation",
+        (_, "cache_policy") => "CachePolicy",
+        (_, "image") => "ImageResource",
         (_, "color" | "colors") => "Color",
         (_, "edges") | ("padding" | "content_margins", _) => "Edge",
         (_, "content_mode") | ("aspect_ratio", _) => "ContentMode",
@@ -500,8 +547,16 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
     })
 }
 
+/// `BarMark` and the like.
+fn is_mark(callee: &str) -> bool {
+    ["BarMark", "LineMark", "AreaMark", "PointMark", "RuleMark", "SectorMark"].contains(&callee)
+}
 /// Labels that are set with a method after construction.
 fn is_setter(callee: &str, label: &str) -> bool {
+    // All that a mark of a chart has is named.
+    if is_mark(callee) {
+        return true;
+    }
     matches!(label, "alignment" | "spacing" | "min_length" | "shows_indicators" | "step" | "footer" | "placement" | "axis")
         || matches!(label, "minimum_value_label" | "maximum_value_label" | "current_value_label" | "on_editing_changed" | "displayed_components")
         || matches!(label, "horizontal_spacing" | "vertical_spacing" | "supports_opacity" | "total")
@@ -510,6 +565,8 @@ fn is_setter(callee: &str, label: &str) -> bool {
         || matches!((callee, label), ("TapGesture" | "SpatialTapGesture", "count") | ("SpringKeyframe", "spring"))
         || matches!((callee, label), ("AngularGradient", "start_angle" | "end_angle" | "angle"))
         || callee == "UnevenRoundedRectangle" && label.ends_with("_radius")
+        || matches!((callee, label), ("AsyncImage", "scale" | "transaction") | ("UrlRequest", "cache_policy"))
+        || matches!((callee, label), ("DisclosureGroup" | "Section", "is_expanded"))
         || matches!((callee, label), ("TabView" | "List", "selection") | ("NavigationStack", "path") | ("ContentUnavailableView", "description" | "actions"))
 }
 
@@ -530,12 +587,21 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
                 let v = argument(a.value.clone(), Some("ImageResource"))?;
                 return Ok(quote!(#path::decorative(#v)));
             }
+            ("AttributedString", "markdown") => {
+                let v = a.value(name, "")?;
+                return Ok(quote!(#path::markdown(#v)));
+            }
             ("Text", "format") => {
                 let (value, style) = (positional.remove(0), a.value(name, "")?);
                 positional.push(quote!(LocalizedStringResource::formatted(#value, #style)));
             }
             // A field of the value, which is not an argument by itself.
             ("KeyframeTrack", "") => {}
+            ("TextField", "format") => {
+                let v = a.value("Text", "format")?;
+                positional.push(v);
+                path = quote!(::rustui::views_api::FormattedField);
+            }
             ("Tab", "role") => {
                 positional.extend([quote!("Search"), quote!("magnifyingglass")]);
                 setters.extend(quote!(.searches()));
@@ -571,8 +637,10 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
     }
     let mut label = None;
     let mut header = None;
+    let mut placeholder = None;
     for (l, block) in blocks {
         match l.as_str() {
+            "placeholder" => placeholder = Some(views(block)?),
             "label" => label = Some(views(block)?),
             "header" => header = Some(views(block)?),
             l => {
@@ -654,7 +722,7 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             }
             Ok(quote!(#path(#(#positional),*)))
         }
-        ("List", Some(body)) if !positional.is_empty() => {
+        ("List", Some(body)) if !positional.is_empty() && !has("children") => {
             let f = view_closure(body)?;
             let each = if has("id") { quote!(ForEachBy) } else { quote!(ForEach) };
             Ok(quote!(#path(::rustui::views_api::#each(#(#positional,)* #f))#setters))
@@ -679,6 +747,37 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             positional.splice(0..0, label);
             let f = view_closure(body)?;
             Ok(quote!(#path(#(#positional,)* #f)#setters))
+        }
+        ("AsyncImage", Some(body)) => {
+            let f = view_closure(body)?;
+            Ok(match placeholder {
+                Some(placeholder) => quote!(#path::content(#(#positional,)* #f, #placeholder)#setters),
+                None => quote!(#path::phases(#(#positional,)* #f)#setters),
+            })
+        }
+        // Data goes by its order: two sales can be equal.
+        ("Chart", Some(body)) if !positional.is_empty() => {
+            let (params, marks) = parameters(body);
+            let f = closure(quote!(|(_, #params)|), views(marks)?);
+            Ok(quote!(#path(::rustui::views_api::ForEachBy(
+                ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#(#positional),*)),
+                |(i, _)| *i,
+                #f
+            ))#setters))
+        }
+        ("OutlineGroup", Some(body)) => {
+            let f = view_closure(body)?;
+            Ok(quote!(#path(#(#positional,)* #f)#setters))
+        }
+        // `DisclosureGroup { content } label: { .. }`
+        ("DisclosureGroup", Some(body)) => {
+            let content = views(body)?;
+            positional.splice(0..0, label);
+            Ok(quote!(#path(#(#positional,)* #content)#setters))
+        }
+        ("List", Some(body)) if has("children") => {
+            let f = view_closure(body)?;
+            Ok(quote!(#path(::rustui::views_api::OutlineGroup(#(#positional,)* #f))#setters))
         }
         ("ForEach" | "GeometryReader" | "ScrollViewReader", Some(body)) => {
             let f = view_closure(body)?;
@@ -767,6 +866,19 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let message = views(message.map(|g| g.stream()).unwrap_or_default())?;
             let f = if name == "alert" { format_ident!("alert_with") } else { f.clone() };
             quote!(#out.#f(#(#shown,)* #actions, #message))
+        }
+        // `.underline(self.on, pattern: .dot, color: .red)`
+        "underline" | "strikethrough" if !args.is_empty() => {
+            let pick = |l: &str| args.iter().find(|a| a.name() == l).map(|a| a.value(&name, "")).transpose();
+            let on = pick("")?.unwrap_or(quote!(true));
+            let pattern = pick("pattern")?.unwrap_or(quote!(LinePattern::SOLID));
+            let color = pick("color")?.map_or(quote!(::core::option::Option::None), |c| quote!(::core::option::Option::Some(#c)));
+            let f = format_ident!("{}_style", name);
+            quote!(#out.#f((#on).then(|| LineStyle(#pattern, #color))))
+        }
+        "line_limit" if args.len() == 2 => {
+            let v = values()?;
+            quote!(#out.line_limit_reserving(#(#v),*))
         }
         "glass_effect" => {
             let pick = |outline: bool| args.iter().find(|a| a.label("in") == outline).map(|a| a.value(&name, "")).transpose();
@@ -1022,11 +1134,35 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let (enabled, accessory) = (args[0].value(&name, "")?, views(body.unwrap_or_default())?);
             quote!(#out.tab_view_bottom_accessory_if(#enabled, #accessory))
         }
+        // `.foregroundStyle(by: .value("Kind", s.kind))` of a mark in a chart.
+        "foreground_style" | "symbol" | "position" if args.len() == 1 && args[0].label("by") => {
+            let (f, v) = (format_ident!("{}_by", name), args[0].value(&name, "")?);
+            quote!(#out.#f(#v))
+        }
+        "annotation" => {
+            let pick = |l: &str| args.iter().find(|a| a.label(l)).map_or(Ok(quote!(Alignment::CENTER)), |a| a.value(&name, ""));
+            let (position, alignment, content) = (pick("position")?, pick("alignment")?, views(body.unwrap_or_default())?);
+            quote!(#out.#f(#position, #alignment, #content))
+        }
+        // `.toolbar(.hidden, for: .tabBar)`
+        "toolbar" if body.is_none() => {
+            let bars = args[1..].iter().map(|a| a.value(&name, "for")).collect::<Result<Vec<_>>>()?;
+            let shown = args[0].value(&name, "")?;
+            quote!(#out #(.toolbar_visibility(#shown, #bars))*)
+        }
+        "navigation_bar_back_button_hidden" if args.is_empty() => quote!(#out.#f(true)),
+        "search_scopes" if args.len() == 2 => {
+            let (v, scopes) = (values()?, views(body.unwrap_or_default())?);
+            quote!(#out.search_scopes_activation(#(#v,)* #scopes))
+        }
         "searchable" => {
             let pick = |l: &str| args.iter().find(|a| a.label(l)).map(|a| a.value(&name, "")).transpose();
             let text = pick("text")?.ok_or_else(|| Error::new(f.span(), "`.searchable` needs `text: $text`"))?;
             let prompt = pick("prompt")?.unwrap_or(quote!("Search"));
-            quote!(#out.#f(#text, #prompt))
+            match pick("is_presented")? {
+                Some(presented) => quote!(#out.searchable_presented(#text, #presented, #prompt)),
+                None => quote!(#out.#f(#text, #prompt)),
+            }
         }
         "on_tap_gesture" if args.iter().any(|a| a.label("count")) => {
             let (count, run) = (args[0].value(&name, "")?, action(body.unwrap_or_default(), "")?);
@@ -1297,7 +1433,8 @@ fn interpolate(l: &Literal, translate: bool) -> Result<TokenStream> {
                 if value.is_empty() {
                     return Err(Error::new(l.span(), "put a value between the braces"));
                 }
-                values.push(rust(respan(value, l.span()))?);
+                // Mostly plain Rust, but also `{Image(systemName: \"star\")}`.
+                values.push(argument(respan(value, l.span()), None)?);
                 specs.push(format!("{{{spec}}}"));
                 format.push_str(&format!("{{{spec}}}"));
                 key.push_str("{}");

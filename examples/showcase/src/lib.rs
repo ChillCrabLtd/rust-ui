@@ -1,6 +1,7 @@
 //! A tour of rustui, and the app used to check it on devices.
 
 pub mod access;
+pub mod content;
 pub mod data;
 mod glass;
 pub mod motion;
@@ -98,6 +99,10 @@ fn parts_topic() -> Topic {
     Topic { title: "Parts", subtitle: "Lists, sheets, dates, grids and more", icon: "square.grid.2x2.fill", color: Color::PINK }
 }
 
+fn content_topic() -> Topic {
+    Topic { title: "Content", subtitle: "Styled text, pictures, charts and search", icon: "doc.text", color: Color::TEAL }
+}
+
 #[view]
 struct HomeScreen {}
 
@@ -118,6 +123,8 @@ impl View for HomeScreen {
                         NavigationLink(TopicCard(data_topic())) { data::DataTour() }
                             .buttonStyle(.plain)
                         NavigationLink(TopicCard(parts_topic())) { parts::PartsTour() }
+                            .buttonStyle(.plain)
+                        NavigationLink(TopicCard(content_topic())) { content::ContentTour() }
                             .buttonStyle(.plain)
                         CounterCard("Counter")
                     }

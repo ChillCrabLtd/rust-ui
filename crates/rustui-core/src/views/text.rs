@@ -1,110 +1,192 @@
 //! Read-only text.
 
+use super::field::Selecting;
+use super::image::Art;
 use super::motion::{ContentTransition, NumericDirection};
+use super::*;
 use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::animation::Animation;
+use crate::attributed::{AttributeContainer, LineStyle};
 use crate::element::*;
 use crate::env::Env;
 use crate::geometry::*;
-use crate::resource::LocalizedStringResource;
+use crate::resource::{Content, Locale, LocalizedStringResource, Part};
 use crate::scene::DrawOp;
 use crate::style::*;
-use crate::text::{GlyphRun, ShapedSpan, TextLayout, TextSystem};
-use crate::view::primitive;
+use crate::text::{GlyphRun, PICTURE, Paragraph, ShapedSpan, TextLayout, TextSystem};
+use crate::view::{component, primitive};
+use std::cell::RefCell;
 use std::rc::Rc;
-
-#[derive(Clone)]
-struct Span {
-    text: LocalizedStringResource,
-    font: Option<Font>,
-    weight: Option<FontWeight>,
-    italic: bool,
-    color: Option<Color>,
-    underline: bool,
-    strikethrough: bool,
-}
 
 /// One or more lines of read-only text.
 ///
-/// A `&str` is translated if the app has a translation for it, and a `String` is
-/// shown as it is. Differently styled pieces can be joined: `Text("Hello ") + Text("world").bold()`.
-#[derive(Clone)]
+/// A `&str` is translated if the app has a translation for it, and can have
+/// Markdown in it. A `String` is shown as it is. Differently styled pieces can be
+/// joined: `Text("Hello ") + Text("world").bold()`, or put into each other:
+/// `Text("Rate it {star}")`, where `star` is a `Text` or an `Image`.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Text {
-    spans: Vec<Span>,
+    pieces: Vec<(LocalizedStringResource, AttributeContainer)>,
 }
 #[allow(non_snake_case)]
 pub fn Text(content: impl Into<LocalizedStringResource>) -> Text {
-    let text = content.into();
-    Text { spans: vec![Span { text, font: None, weight: None, italic: false, color: None, underline: false, strikethrough: false }] }
+    Text { pieces: vec![(content.into(), AttributeContainer::default())] }
+}
+macro_rules! attributes {
+    ($($(#[$doc:meta])* $name:ident($($arg:ident: $ty:ty)?) $field:ident = $value:expr;)*) => {$(
+        $(#[$doc])*
+        pub fn $name(self $(, $arg: $ty)?) -> Self {
+            self.with(AttributeContainer { $field: Some($value), ..AttributeContainer::default() })
+        }
+    )*};
 }
 impl Text {
-    fn each(mut self, f: impl Fn(&mut Span)) -> Self {
-        self.spans.iter_mut().for_each(f);
+    /// Applies attributes to the pieces that do not have them yet.
+    fn with(mut self, attributes: AttributeContainer) -> Self {
+        for piece in &mut self.pieces {
+            piece.1 = std::mem::take(&mut piece.1).or(&attributes);
+        }
         self
     }
-    pub fn font(self, font: Font) -> Self {
-        self.each(|s| s.font = s.font.or(Some(font)))
+    attributes! {
+        font(font: Font) font = font;
+        font_weight(weight: FontWeight) font_weight = weight;
+        bold() font_weight = FontWeight::BOLD;
+        italic() italic = true;
+        font_design(design: FontDesign) font_design = design;
+        font_width(width: FontWidth) font_width = width;
+        monospaced() font_design = FontDesign::Monospaced;
+        monospaced_digit() monospaced_digit = true;
+        foreground_style(color: Color) foreground_color = color;
+        underline() underline_style = Some(LineStyle::SINGLE);
+        /// With a pattern and a colour, or `None` for no line. In `ui!`:
+        /// `.underline(pattern: .dot, color: .red)`.
+        underline_style(line: impl Into<Option<LineStyle>>) underline_style = line.into();
+        strikethrough() strikethrough_style = Some(LineStyle::SINGLE);
+        strikethrough_style(line: impl Into<Option<LineStyle>>) strikethrough_style = line.into();
+        /// Adds space after every character.
+        kerning(space: impl Into<f64>) kerning = space.into();
+        /// The same, without joining letters such as f and i.
+        tracking(space: impl Into<f64>) tracking = space.into();
+        /// Moves the text up, or down if below zero.
+        baseline_offset(offset: impl Into<f64>) baseline_offset = offset.into();
     }
-    pub fn font_weight(self, weight: FontWeight) -> Self {
-        self.each(|s| s.weight = s.weight.or(Some(weight)))
+    pub(crate) fn parts(&self, locale: &Locale) -> Vec<Part> {
+        let parts = |(text, a): &(LocalizedStringResource, AttributeContainer)| {
+            let own = text.parts(locale).into_iter();
+            own.map(|p| Part { attributes: p.attributes.or(a), ..p }).collect::<Vec<_>>()
+        };
+        self.pieces.iter().flat_map(parts).collect()
     }
-    pub fn bold(self) -> Self {
-        self.font_weight(FontWeight::BOLD)
-    }
-    pub fn italic(self) -> Self {
-        self.each(|s| s.italic = true)
-    }
-    pub fn foreground_style(self, color: Color) -> Self {
-        self.each(|s| s.color = s.color.or(Some(color)))
-    }
-    pub fn underline(self) -> Self {
-        self.each(|s| s.underline = true)
-    }
-    pub fn strikethrough(self) -> Self {
-        self.each(|s| s.strikethrough = true)
+    /// The words alone.
+    pub(crate) fn plain(&self, locale: &Locale) -> String {
+        self.pieces.iter().map(|p| p.0.plain(locale)).collect()
     }
 }
 impl std::ops::Add for Text {
     type Output = Text;
     fn add(mut self, rhs: Text) -> Text {
-        self.spans.extend(rhs.spans);
+        self.pieces.extend(rhs.pieces);
         self
     }
 }
 
 impl Text {
     pub(crate) fn element(self, env: &Env) -> TextEl {
-        let mut shaped = Vec::new();
-        let mut styles = Vec::new();
-        for s in self.spans {
-            let mut font = s.font.unwrap_or(env.font);
-            if let Some(w) = s.weight.or(env.weight) {
-                font.weight = w;
+        let (mut spans, mut looks, mut label) = (Vec::new(), Vec::new(), String::new());
+        let mut links: Vec<TextLink> = Vec::new();
+        for Part { content, attributes } in self.parts(&env.locale) {
+            let outer = AttributeContainer { font_weight: env.weight, italic: env.italic.then_some(true), ..AttributeContainer::default() };
+            let is_link = attributes.link.is_some() && attributes.foreground_color.is_none();
+            let a = attributes.or(&outer).or(&env.text.attributes);
+            let font = env.scaled(a.font_over(env.font));
+            let color = a.foreground_color.or(is_link.then_some(env.tint)).or(env.foreground).unwrap_or(Color::PRIMARY);
+            let spacing = a.tracking.or(a.kerning).unwrap_or(0.0);
+            let mut span =
+                ShapedSpan { spacing, ligatures: a.tracking.is_none(), raise: a.baseline_offset.unwrap_or(0.0), ..ShapedSpan::new(String::new(), font) };
+            let mut art = None;
+            match content {
+                Content::Words(text) => {
+                    span.text = env.text.case.map_or(text.clone(), |c| c.apply(&text, &env.locale));
+                    label.push_str(&span.text);
+                }
+                Content::Image(image) => {
+                    let own = image.art(env, font);
+                    (span.text, span.picture) = (PICTURE.into(), Some((own.size, own.baseline)));
+                    art = Some(own);
+                }
             }
-            font.italic |= s.italic || env.italic;
-            let color = s.color.or(env.foreground).unwrap_or(Color::PRIMARY);
-            styles.push(SpanStyle { color: color.resolve(env.look()), underline: s.underline, strikethrough: s.strikethrough });
-            shaped.push(ShapedSpan { text: s.text.resolve(&env.locale), font: env.scaled(font) });
+            if let Some(to) = &a.link {
+                // A link can have several looks.
+                match links.last_mut().filter(|l| l.to == *to && l.spans.end == spans.len()) {
+                    Some(l) => {
+                        l.spans.end += 1;
+                        l.label.push_str(&span.text);
+                    }
+                    None => links.push(TextLink { to: to.clone(), spans: spans.len()..spans.len() + 1, label: span.text.clone() }),
+                }
+            }
+            let resolved = |c: Color| c.resolve(env.look());
+            looks.push(Look {
+                color: resolved(color),
+                background: a.background_color.map(resolved),
+                underline: a.underline_style.flatten().map(|l| (l, l.color.map(resolved))),
+                strikethrough: a.strikethrough_style.flatten().map(|l| (l, l.color.map(resolved))),
+                art,
+            });
+            spans.push(span);
         }
-        let line_limit = env.line_limit.unwrap_or(usize::MAX).max(1);
+        if spans.is_empty() {
+            spans.push(ShapedSpan::new(String::new(), env.resolved_font()));
+        }
+        let paragraph = Paragraph {
+            align: env.text_alignment.on_screen(env.direction),
+            max_lines: env.line_limit.unwrap_or(usize::MAX).max(1),
+            truncation: env.text.truncation,
+            line_spacing: env.text.line_spacing,
+        };
         // Digits do not roll for those who want less motion.
         let transition = match env.content_transition {
             ContentTransition::NumericText(_) if env.settings.reduce_motion => ContentTransition::Opacity,
             other => other,
         };
-        let words = Rc::new(Wording { spans: shaped, transition });
-        TextEl { words, styles, line_limit, min_lines: env.min_lines, align: env.text_alignment.on_screen(env.direction) }
+        TextEl {
+            words: Rc::new(Wording { spans: spans.into(), transition }),
+            looks,
+            paragraph,
+            min_lines: env.min_lines,
+            minimum_scale: env.text.minimum_scale.unwrap_or(1.0).clamp(0.01, 1.0),
+            label,
+            links,
+            open: env.open_url.clone().unwrap_or_default(),
+            moves: !env.settings.reduce_motion,
+            shown: RefCell::default(),
+            selecting: None,
+        }
     }
 }
 primitive!([] Text, |this, cx| {
+    if cx.env.text.selectable {
+        return Selectable(this).build(cx);
+    }
     let el = this.element(&cx.env);
+    cx.push(el, vec![]);
+});
+/// Text that is built again when a part of it is selected.
+#[derive(Clone)]
+struct Selectable(Text);
+component!([] Selectable, |this, cx| {
+    let mut el = this.0.element(&cx.env);
+    if !el.label.is_empty() {
+        el.selecting = Some(super::field::selecting(cx, &el.words.spans, el.paragraph));
+    }
     cx.push(el, vec![]);
 });
 
 /// What a text says.
 #[derive(PartialEq)]
 pub(crate) struct Wording {
-    spans: Vec<ShapedSpan>,
+    spans: Rc<[ShapedSpan]>,
     transition: ContentTransition,
 }
 /// A text that has just taken the place of another one.
@@ -138,18 +220,35 @@ fn letters<'a>(text: &str, layout: &'a TextLayout) -> Option<Vec<(char, Letter<'
     (glyphs.len() == chars.len() && level).then(|| chars.into_iter().zip(glyphs).collect())
 }
 
-struct SpanStyle {
+/// How a span is drawn.
+struct Look {
     color: [f32; 4],
-    underline: bool,
-    strikethrough: bool,
+    background: Option<[f32; 4]>,
+    underline: Option<(LineStyle, Option<[f32; 4]>)>,
+    strikethrough: Option<(LineStyle, Option<[f32; 4]>)>,
+    art: Option<Art>,
+}
+struct TextLink {
+    to: Rc<str>,
+    spans: std::ops::Range<usize>,
+    label: String,
 }
 
 pub(crate) struct TextEl {
     words: Rc<Wording>,
-    styles: Vec<SpanStyle>,
-    line_limit: usize,
+    looks: Vec<Look>,
+    paragraph: Paragraph,
     min_lines: usize,
-    align: TextAlignment,
+    minimum_scale: f64,
+    /// What it says.
+    label: String,
+    links: Vec<TextLink>,
+    open: OpenUrlAction,
+    /// Whether pictures that can move do.
+    moves: bool,
+    /// As it was painted last, for finding links.
+    shown: RefCell<Option<Rc<TextLayout>>>,
+    selecting: Option<Selecting>,
 }
 impl TextEl {
     /// The size it takes when there is room.
@@ -158,22 +257,34 @@ impl TextEl {
     }
     pub(crate) fn paint_in(&self, size: Size, cx: &mut PaintCx) {
         let layout = self.layout(Proposal::exact(size), cx.text);
-        let colors: Vec<[f32; 4]> = self.styles.iter().map(|s| s.color).collect();
+        let colors: Vec<[f32; 4]> = self.looks.iter().map(|s| s.color).collect();
         self.paint_runs(&layout, &colors, cx);
     }
     fn paint_runs(&self, layout: &TextLayout, colors: &[[f32; 4]], cx: &mut PaintCx) {
+        let look = |run: &GlyphRun| self.looks.get(run.span).zip(colors.get(run.span).copied());
         for run in &layout.runs {
-            let color = colors.get(run.span).copied().unwrap_or_default();
-            cx.scene.ops.push(DrawOp::Glyphs { run: run.clone(), color, transform: cx.transform });
-            let style = &self.styles[run.span.min(self.styles.len() - 1)];
-            let (x, y, w) = run.baseline;
-            let thickness = (run.size as f64 / 16.0).max(1.0);
-            if style.underline {
-                cx.fill_rect(Rect::new(x, y + thickness * 1.5, x + w, y + thickness * 2.5), color);
+            if let Some(back) = look(run).and_then(|l| l.0.background) {
+                cx.fill_rect(Rect::new(run.baseline.0, run.line.0, run.baseline.0 + run.baseline.2, run.line.1), back);
             }
-            if style.strikethrough {
-                let mid = y - run.size as f64 * 0.28;
-                cx.fill_rect(Rect::new(x, mid, x + w, mid + thickness), color);
+        }
+        if let Some(s) = &self.selecting {
+            s.paint_selection(layout, cx);
+        }
+        for run in &layout.runs {
+            let Some((look, color)) = look(run) else { continue };
+            let (x, y, w) = run.baseline;
+            if let Some((line, own)) = &look.underline {
+                paint_line(cx, (x, x + w), run.underline(), *line, run.gaps(), own.unwrap_or(color));
+            }
+            cx.scene.ops.push(DrawOp::Glyphs { run: run.clone(), color, transform: cx.transform });
+            if let Some((line, own)) = &look.strikethrough {
+                let thickness = run.underline().1;
+                paint_line(cx, (x, x + w), (y - f64::from(run.size) * 0.255 - thickness / 2.0, thickness), *line, &[], own.unwrap_or(color));
+            }
+        }
+        for (span, rect) in &layout.pictures {
+            if let Some((art, color)) = self.looks.get(*span).and_then(|l| l.art.as_ref()).zip(colors.get(*span)) {
+                art.paint(*rect, *color, self.moves, cx);
             }
         }
     }
@@ -181,9 +292,9 @@ impl TextEl {
     fn paint_change(&self, change: &Change, layout: &TextLayout, colors: &[[f32; 4]], cx: &mut PaintCx) -> bool {
         let old = &change.old.spans;
         let elapsed = now() - change.since;
-        let before = cx.text.layout(old, None, self.line_limit, self.align);
+        let before = cx.text.layout(old, None, &self.paragraph);
         // Both are centred on where the text is now.
-        let shift = |l: &TextLayout| (cx.size.width - l.size.width) * self.align.share();
+        let shift = |l: &TextLayout| (cx.size.width - l.size.width) * self.paragraph.align.share();
         let (from, to) = (shift(&before), shift(layout));
         let text = |spans: &[ShapedSpan]| spans.iter().map(|s| s.text.as_str()).collect::<String>();
         let (was, is) = (text(old), text(&self.words.spans));
@@ -219,7 +330,7 @@ impl TextEl {
             if shown <= 0.0 {
                 return;
             }
-            let run = Rc::new(GlyphRun { glyphs: vec![run.glyphs[i]], ..(**run).clone() });
+            let run = Rc::new(run.letter(i));
             let color = colors.get(run.span).copied().unwrap_or_default();
             cx.push_opacity(shown.min(1.0));
             cx.blurred((1.0 - shown).max(0.0) * height * 0.11, |cx| {
@@ -261,21 +372,90 @@ impl TextEl {
         moving
     }
     fn layout(&self, p: Proposal, text: &mut TextSystem) -> Rc<TextLayout> {
-        // Text would rather lose lines to an ellipsis than overflow its height.
-        let fitting = p.height.filter(|h| h.is_finite()).map_or(usize::MAX, |h| TextSystem::lines_fitting(&self.words.spans, h));
-        let ideal = text.layout(&self.words.spans, p.width, self.line_limit, self.align);
-        if fitting >= self.line_limit || p.height.is_none_or(|h| ideal.size.height <= h + 0.1) {
-            return ideal;
+        let full = self.fit(&self.words.spans, p, self.paragraph.line_spacing, text);
+        if self.minimum_scale >= 1.0 || !full.is_cut {
+            return full;
         }
-        text.layout(&self.words.spans, p.width, fitting, self.align)
+        // The largest letters that show all of the text, or else the smallest.
+        let mut at = |scale: f64| {
+            let spans: Vec<ShapedSpan> = self.words.spans.iter().map(|s| s.resized(scale)).collect();
+            self.fit(&spans, p, self.paragraph.line_spacing * scale, text)
+        };
+        let (mut low, mut high) = (self.minimum_scale, 1.0);
+        let mut best = at(low);
+        if best.is_cut {
+            return best;
+        }
+        while high - low > 0.01 {
+            let middle = (low + high) / 2.0;
+            let tried = at(middle);
+            if tried.is_cut {
+                high = middle;
+            } else {
+                (low, best) = (middle, tried);
+            }
+        }
+        best
+    }
+    fn fit(&self, spans: &[ShapedSpan], p: Proposal, line_spacing: f64, text: &mut TextSystem) -> Rc<TextLayout> {
+        let paragraph = Paragraph { line_spacing, ..self.paragraph };
+        let ideal = text.layout(spans, p.width, &paragraph);
+        let Some(height) = p.height.filter(|h| h.is_finite() && ideal.size.height > h + 0.1) else { return ideal };
+        // Text would rather lose lines to an ellipsis than overflow its height.
+        let fitting = text.lines_fitting(spans, height, line_spacing);
+        if fitting >= paragraph.max_lines { ideal } else { text.layout(spans, p.width, &Paragraph { max_lines: fitting, ..paragraph }) }
+    }
+    /// The areas of a link, one for each line it is on.
+    fn areas(&self, link: &TextLink) -> Vec<Rect> {
+        let shown = self.shown.borrow();
+        let runs = shown.iter().flat_map(|l| &l.runs).filter(|r| link.spans.contains(&r.span));
+        let mut out: Vec<Rect> = Vec::new();
+        for r in runs {
+            let area = Rect::new(r.baseline.0, r.line.0, r.baseline.0 + r.baseline.2, r.line.1);
+            match out.last_mut().filter(|a| a.y0 == area.y0) {
+                Some(a) => *a = a.union(area),
+                None => out.push(area),
+            }
+        }
+        out
+    }
+    fn link_at(&self, at: Point) -> Option<&TextLink> {
+        self.links.iter().find(|l| self.areas(l).iter().any(|a| a.inflate(2.0, 0.0).contains(at)))
+    }
+}
+/// A line of a pattern from `from` to `to`, except where `gaps` are.
+fn paint_line(cx: &mut PaintCx, (from, to): (f64, f64), (y, thickness): (f64, f64), style: LineStyle, gaps: &[(f64, f64)], color: [f32; 4]) {
+    let lengths = style.pattern.lengths(thickness);
+    let mut pieces = Vec::new();
+    if lengths.is_empty() {
+        pieces.push((from, to));
+    } else {
+        let (mut x, mut i) = (from, 0);
+        while x < to {
+            let end = x + lengths[i % lengths.len()];
+            pieces.extend(i.is_multiple_of(2).then_some((x, end.min(to))));
+            (x, i) = (end, i + 1);
+        }
+    }
+    for (a, b) in pieces {
+        let mut x = a;
+        for (left, right) in gaps.iter().filter(|g| g.1 > a && g.0 < b) {
+            if *left > x {
+                cx.fill_rect(Rect::new(x, y, *left, y + thickness), color);
+            }
+            x = x.max(*right);
+        }
+        if x < b {
+            cx.fill_rect(Rect::new(x, y, b, y + thickness), color);
+        }
     }
 }
 impl Element for TextEl {
     fn measure(&self, _: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let mut size = self.layout(p, cx.text).size;
         if self.min_lines > 1 {
-            let line = self.words.spans.iter().map(|s| s.font.line_height).fold(1.0, f64::max);
-            size.height = size.height.max(line * self.min_lines as f64);
+            let (line, lines, spacing) = (cx.text.tallest_line(&self.words.spans), self.min_lines as f64, self.paragraph.line_spacing);
+            size.height = size.height.max(line * lines + spacing * (lines - 1.0));
         }
         size
     }
@@ -283,8 +463,7 @@ impl Element for TextEl {
         self.layout(Proposal::exact(size), cx.text).first_baseline
     }
     fn last_baseline(&self, _: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
-        let layout = self.layout(Proposal::exact(size), cx.text);
-        layout.runs.last().map_or(size.height, |r| r.baseline.1)
+        self.layout(Proposal::exact(size), cx.text).last_baseline
     }
     fn words(&self) -> Option<&Rc<Wording>> {
         Some(&self.words)
@@ -293,26 +472,75 @@ impl Element for TextEl {
         true
     }
     fn animatable(&self, out: &mut Vec<f64>) {
-        out.extend(self.styles.iter().flat_map(|s| s.color).map(f64::from));
+        out.extend(self.looks.iter().flat_map(|s| s.color).map(f64::from));
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         // Laid out for its final size even while its frame animates.
         let layout = self.layout(Proposal::exact(n.frame.size()), cx.text);
         let colors: Vec<[f32; 4]> = cx.data.as_chunks::<4>().0.iter().map(|c| c.map(|v| v as f32)).collect();
+        if let Some(s) = &self.selecting {
+            s.follow(&layout, cx);
+        }
         let changed = cx.store.text_change(n.id).is_some_and(|c| self.paint_change(c, &layout, &colors, cx));
         if !changed {
             self.paint_runs(&layout, &colors, cx);
         }
+        self.shown.replace(Some(layout));
     }
     fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let link = |mut e: crate::accessibility::AccessibilityNode, l: &TextLink| {
+            let (open, to) = (self.open.clone(), l.to.clone());
+            e.traits.insert(AccessibilityTraits::IS_LINK);
+            e.identifier = l.to.to_string();
+            e.activate = Some(Rc::new(move || open.call(&*to)));
+            e
+        };
         let mut e = cx.element(n);
-        e.label = self.words.spans.iter().map(|s| s.text.as_str()).collect();
-        e.traits.insert(AccessibilityTraits::IS_STATIC_TEXT);
-        if !e.label.trim().is_empty() {
-            cx.push(e);
+        e.label.clone_from(&self.label);
+        if e.label.trim().is_empty() {
+            e.label = self.looks.iter().filter_map(|l| Some(l.art.as_ref()?.label.as_str())).collect::<Vec<_>>().join(" ");
         }
+        if e.label.is_empty() {
+            return;
+        }
+        // Text that is one link is that link; others follow the text they are in.
+        if let [only] = &self.links[..]
+            && only.spans == (0..self.words.spans.len())
+        {
+            return cx.push(link(e, only));
+        }
+        e.traits.insert(AccessibilityTraits::IS_STATIC_TEXT);
+        cx.push(e);
+        for (i, l) in self.links.iter().enumerate() {
+            let areas = self.areas(l);
+            let Some(area) = areas.iter().copied().reduce(|a, b| a.union(b)) else { continue };
+            let mut e = cx.element_at(n.id.child(("link", i)), area);
+            e.label.clone_from(&l.label);
+            // The middle of a link on two lines may be beside it.
+            e.point = areas.first().map(|a| cx.element_at(e.id, *a).frame.center());
+            cx.push(link(e, l));
+        }
+    }
+    fn gesture(&self, _: &Node) -> Option<Gesture> {
+        if let Some(s) = &self.selecting {
+            return Some(s.gesture(self.links.iter().map(|l| (self.areas(l), l.to.clone())).collect(), self.open.clone()));
+        }
+        if self.links.is_empty() {
+            return None;
+        }
+        let links: Vec<_> = self.links.iter().map(|l| (self.areas(l), l.to.clone())).collect();
+        let open = self.open.clone();
+        Some(Gesture { tap: Some(Rc::new(move |p| open_link(&links, &open, p))), tap_count: 1, ..Gesture::default() })
+    }
+    fn takes_touch_at(&self, at: Point) -> bool {
+        self.selecting.is_some() || self.link_at(at).is_some()
     }
     fn is_opaque(&self) -> bool {
         true
+    }
+}
+pub(super) fn open_link(links: &[(Vec<Rect>, Rc<str>)], open: &OpenUrlAction, at: Point) {
+    if let Some((_, to)) = links.iter().find(|(areas, _)| areas.iter().any(|a| a.inflate(2.0, 0.0).contains(at))) {
+        open.call(&**to);
     }
 }

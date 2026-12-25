@@ -477,11 +477,12 @@ pub struct Section<C> {
     header: Option<AnyView>,
     footer: Option<AnyView>,
     content: C,
+    expanded: Option<Binding<bool>>,
 }
 /// `header` is text or any view; pass `()` for none.
 #[allow(non_snake_case)]
 pub fn Section<C: View>(header: impl IntoHeader, content: C) -> Section<C> {
-    Section { header: header.into_header(), footer: None, content }
+    Section { header: header.into_header(), footer: None, content, expanded: None }
 }
 pub trait IntoHeader {
     fn into_header(self) -> Option<AnyView>;
@@ -502,6 +503,11 @@ text_headers!(&str, String, LocalizedStringResource);
 impl<C> Section<C> {
     pub fn footer(mut self, footer: impl IntoHeader) -> Self {
         self.footer = footer.into_header();
+        self
+    }
+    /// Hides the rows in a list while the value is false.
+    pub fn is_expanded(mut self, expanded: impl Into<Binding<bool>>) -> Self {
+        self.expanded = Some(expanded.into());
         self
     }
 }
@@ -542,7 +548,9 @@ impl<C: View> View for Section<C> {
             let header = |to: &mut Rows| to.with_env(|e| e.in_list = false, |to| to.one(Heading(h, false)));
             to.scope("header", |to| to.with_role(Role::Header, header));
         }
-        to.scope("rows", |to| self.content.rows(to));
+        if self.expanded.is_none_or(|e| e.get()) {
+            to.scope("rows", |to| self.content.rows(to));
+        }
         if let Some(f) = self.footer {
             if to.has_plain_footers() {
                 to.scope("footer", |to| to.one(f));
@@ -690,6 +698,6 @@ primitive!([V: View] Badged<V>, |this, cx| {
         return HStack((this.0.accessibility_value(badge), Spacer(), text)).build(cx);
     }
     this.0.build(cx);
-    let text = this.1.map(|t| t.resolve(&cx.env.locale));
+    let text = this.1.map(|t| t.plain(&cx.env.locale));
     cx.scope("badge", |cx| cx.tell_tab_badge(text));
 });

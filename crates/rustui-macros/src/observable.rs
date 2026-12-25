@@ -40,7 +40,8 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
         let value = if is_string { quote!(#field.into()) } else { quote!(#field) };
         if f.attrs.len() == count {
             f.ty = syn::parse_quote!(::rustui::state::Observed<#ty>);
-            values.push(quote!(#field: ::rustui::state::Observed::new(#value)));
+            let equality = super::view::equality(&ty);
+            values.push(quote!(#field: ::rustui::state::Observed::comparing(#value, #equality)));
         } else {
             values.push(if is_string { quote!(#field: #value) } else { value });
         }

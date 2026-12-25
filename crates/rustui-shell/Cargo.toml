@@ -18,8 +18,15 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
     "std", "objc2-core-foundation", "NSText", "UIAccessibility", "UIAccessibilityConstants", "UIAccessibilityContainer", "UIAccessibilityCustomAction", "UIAccessibilityElement", "UIAccessibilityIdentification", "UIContentSizeCategory", "UIEvent", "UIGeometry", "UIEditMenuInteraction", "UIInteraction", "UIResponder", "UITextInput", "UITextInputTraits", "UIView",
 ] }
 
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+block2 = "0.6.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+
+# Keeps settings in a file that people can read.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+toml = { version = "1", default-features = false, features = ["display", "parse", "serde", "std"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 sys-locale = "0.3.2"

@@ -12,7 +12,7 @@ use crate::element::*;
 use crate::env::Rows as Choices;
 use crate::geometry::*;
 use crate::resource::{Locale, spoken};
-use crate::state::{request_repaint, with_animation};
+use crate::state::{Observed, request_repaint, with_animation};
 use crate::style::*;
 use crate::view::{AnyView, Edits, IndexSet, View, primitive};
 use std::any::Any;
@@ -135,7 +135,7 @@ pub(crate) fn finish_row(look: &Rc<ListLook>, info: &RowInfo, outer: &[RowTrait]
                     continue;
                 }
                 traits.extend(outer.iter().rev().cloned());
-                let row = cx.scope(("card", i), |cx| card(look, traits, &place, n, cx));
+                let row = cx.scope(("card", i), |cx| card(look, traits, &place, i == 0, n, cx));
                 cx.out.push(row);
             }
         }
@@ -143,8 +143,9 @@ pub(crate) fn finish_row(look: &Rc<ListLook>, info: &RowInfo, outer: &[RowTrait]
     }
 }
 
-fn card(look: &Rc<ListLook>, traits: Vec<RowTrait>, place: &RowPlace, n: Node, cx: &mut BuildCx) -> Node {
-    let id = n.id.child("row");
+fn card(look: &Rc<ListLook>, traits: Vec<RowTrait>, place: &RowPlace, first: bool, n: Node, cx: &mut BuildCx) -> Node {
+    // A row stays the same when the view in it turns into another one.
+    let id = if first { cx.id } else { n.id }.child("row");
     let state = (*cx.local(|| Rc::new(RowState::default()))).clone();
     let (mut background, mut insets) = (None, None);
     let mut hides: Option<(bool, bool)> = None;
@@ -244,6 +245,7 @@ fn card(look: &Rc<ListLook>, traits: Vec<RowTrait>, place: &RowPlace, n: Node, c
         look: look.clone(),
         state,
         insets,
+        indent: cx.env.indent,
         hides: hides.unwrap_or_default(),
         parts,
         editing,
@@ -366,6 +368,8 @@ pub(crate) struct ListState {
     pub(super) lifted: Cell<Option<Id>>,
     /// Counts how often the order changed, after which rows are where they belong.
     order: Cell<u64>,
+    /// Which groups of rows are open.
+    disclosures: RefCell<IdMap<Rc<Observed<bool>>>>,
 }
 /// Where a row is.
 #[derive(Clone, Copy)]
@@ -388,6 +392,9 @@ struct Moving {
     painted: f64,
 }
 impl ListState {
+    pub fn disclosure(&self, group: Id) -> Rc<Observed<bool>> {
+        self.disclosures.borrow_mut().entry(group).or_insert_with(|| Rc::new(Observed::new(false))).clone()
+    }
     pub fn forget_places(&self) {
         self.places.borrow_mut().clear();
     }
@@ -533,6 +540,8 @@ struct RowEl {
     look: Rc<ListLook>,
     state: Rc<RowState>,
     insets: Option<Insets>,
+    /// Added at the start of what is inside a group.
+    indent: f64,
     /// Whether the lines above and below are hidden.
     hides: (bool, bool),
     parts: Parts,
@@ -555,7 +564,8 @@ impl RowEl {
     /// Space around the content for a row of this width.
     fn insets(&self, width: Option<f64>) -> Insets {
         let side = self.look.padding(width.unwrap_or(0.0));
-        let i = self.insets.unwrap_or(Insets::new(side, BESIDE, side, BESIDE));
+        let mut i = self.insets.unwrap_or(Insets::new(side, BESIDE, side, BESIDE));
+        i.x0 += self.indent;
         let before = self.accessory() * f64::from(u8::from(self.parts.minus) + u8::from(self.parts.mark));
         Insets::new(i.x0 + before, i.y0, i.x1 + if self.parts.handle { ACCESSORY } else { 0.0 }, i.y1)
     }

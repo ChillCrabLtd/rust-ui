@@ -13,7 +13,7 @@ use crate::component::Late;
 use crate::element::*;
 use crate::env::Env;
 use crate::geometry::*;
-use crate::state::{Mark, Scope};
+use crate::state::{Mark, Observed, Scope};
 use crate::style::Axis;
 use crate::view::{Edits, View, component};
 use std::any::{Any, TypeId};
@@ -143,6 +143,15 @@ impl Rows {
         if let Some(s) = self.segments.last_mut().filter(|s| s.tag.is_none()) {
             s.tag = Some(tag);
         }
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+    /// Whether the group at this place is open, if this is a list, which
+    /// remembers that.
+    pub(crate) fn disclosure(&self) -> Option<Rc<Observed<bool>>> {
+        let look = self.env.list.clone().filter(|_| self.in_list)?;
+        Some(look.state.disclosure(self.id))
     }
     /// Rows as views of their own, with their tags, for content that has one
     /// segment per row.

@@ -33,7 +33,7 @@ const FOLD: Animation = Animation::spring(0.42, 0.86);
 #[derive(Clone, Hash)]
 pub(crate) struct TabItem {
     pub title: String,
-    pub icon: String,
+    pub icon: Symbol,
     pub searches: bool,
     pub badge: Option<String>,
 }
@@ -53,21 +53,31 @@ impl TabTop {
         }
     }
 }
+/// What the tabs say about themselves: their items, then who wants the bar hidden
+/// or not and how many pages there are, each with the number of items by then.
 #[derive(Clone, Default)]
-pub(crate) struct TabItems(pub Rc<RefCell<Vec<TabItem>>>);
+#[allow(clippy::type_complexity)]
+pub(crate) struct TabItems(pub Rc<RefCell<Vec<TabItem>>>, pub Rc<RefCell<Vec<(usize, usize, bool)>>>, pub Rc<RefCell<Vec<(usize, usize)>>>);
+impl TabItems {
+    /// Whether the page that a tab shows wants no bar.
+    fn hides_bar(&self, tab: usize) -> bool {
+        let depth = self.2.borrow().iter().rev().find(|d| d.0 == tab + 1).map_or(0, |d| d.1);
+        self.1.borrow().iter().rev().find(|(t, d, _)| *t == tab + 1 && *d == depth).is_some_and(|b| b.2)
+    }
+}
 
 /// One screen of a [`TabView`], with its place in the bar.
 #[derive(Clone)]
 pub struct Tab<C> {
     title: LocalizedStringResource,
-    icon: String,
+    icon: Symbol,
     searches: bool,
     badge: Option<LocalizedStringResource>,
     content: C,
 }
 #[allow(non_snake_case)]
-pub fn Tab<C: View>(title: impl Into<LocalizedStringResource>, system_image: impl Into<String>, content: C) -> Tab<C> {
-    Tab { title: title.into(), icon: system_image.into(), searches: false, badge: None, content }
+pub fn Tab<C: View>(title: impl Into<LocalizedStringResource>, icon: impl Into<Symbol>, content: C) -> Tab<C> {
+    Tab { title: title.into(), icon: icon.into(), searches: false, badge: None, content }
 }
 impl<C> Tab<C> {
     /// Makes this the search tab, which keeps a button of its own when the
@@ -83,8 +93,8 @@ impl<C> Tab<C> {
     }
 }
 primitive!([C: View] Tab<C>, |this, cx| {
-    let title = this.title.resolve(&cx.env.locale);
-    let badge = this.badge.map(|b| b.resolve(&cx.env.locale));
+    let title = this.title.plain(&cx.env.locale);
+    let badge = this.badge.map(|b| b.plain(&cx.env.locale));
     cx.tell_tab(TabItem { title, icon: this.icon, searches: this.searches, badge });
     // Shown as one view, however many the content has.
     VStack(this.content).build(cx);
@@ -195,13 +205,22 @@ component!([C: View] TabView<C>, |this, cx| {
     let minimizes = this.minimize == TabBarMinimizeBehavior::OnScrollDown && !cx.env.settings.voice_over;
     let folds = minimizes.then(|| folding.clone());
     let top = (*cx.local(|| Rc::new(TabTop::default()))).clone();
+    // Known once the tabs are built, which depend on it a little.
+    let hidden = cx.local(|| Cell::new(false));
+    let shows_bar = !hidden.get();
+    items.1.take();
+    items.2.take();
     let mut kids = cx.with_env(
-        |e| (e.tab_items, e.nav, e.folding, e.in_tabs, e.tab_top) = (Some(sink), None, folds, true, Some(top.clone())),
+        |e| (e.tab_items, e.nav, e.folding, e.in_tabs, e.tab_top) = (Some(sink), None, folds, shows_bar, Some(top.clone())),
         |cx| cx.collect("tabs", |cx| this.content.build(cx)),
     );
     let count = kids.len();
-    let items = items.0.take();
     let selected = selection.get().min(count.saturating_sub(1));
+    if hidden.replace(items.hides_bar(selected)) == shows_bar {
+        cx.store.scope(cx.id).refresh();
+    }
+    let hidden = hidden.get();
+    let items = items.0.take();
     let slide = (*cx.local(|| Rc::new(Slide::default()))).clone();
     slide.rest_at(selected as f64);
     let tint = cx.env.tint;
@@ -210,7 +229,7 @@ component!([C: View] TabView<C>, |this, cx| {
             for (i, item) in items.iter().enumerate() {
                 let (color, weight) = if selected { (tint, FontWeight::SEMIBOLD) } else { (Color::PRIMARY, FontWeight::MEDIUM) };
                 let title = titled.then(|| Text(&item.title).font(Font::system(10).weight(weight)).line_limit(1));
-                let icon = Image::system(super::image::filled(&item.icon)).font(Font::system(23.7));
+                let icon = Image::symbol(super::image::filled(&item.icon)).font(Font::system(23.7));
                 let badge = item.badge.clone().map(|b| {
                     let text = Text(b.clone()).font(Font::system(13)).foreground_style(Color::WHITE).line_limit(1).padding((Edge::HORIZONTAL, 6.0));
                     text.frame(Frame::new().min_width(20).height(20)).background(Capsule().fill(Color::RED)).fixed_size().offset(25, -5).accessibility_label("").accessibility_value(b)
@@ -245,13 +264,14 @@ component!([C: View] TabView<C>, |this, cx| {
         look: Look::new(Glass::REGULAR, cx.env.look()),
         search,
         folded: is_folded,
+        hidden,
         folding,
         wide: count > 3 || search.is_some() || accessory.is_some(),
         screen: Cell::new(0.0),
     };
     kids.push(Node::new(cx.id.child("bar"), bar, labels));
     kids.extend(accessory.into_iter().flatten());
-    cx.push(TabEl { count, selected, search, folded: is_folded, top }, kids);
+    cx.push(TabEl { count, selected, search, folded: is_folded, hidden, top }, kids);
 });
 
 /// How far pages have been swiped.
@@ -392,6 +412,8 @@ struct TabEl {
     selected: usize,
     search: Option<usize>,
     folded: bool,
+    /// Whether the page that shows wants no bar.
+    hidden: bool,
     top: Rc<TabTop>,
 }
 impl Element for TabEl {
@@ -416,9 +438,10 @@ impl Element for TabEl {
         let Some((bar, accessory)) = rest.split_first_mut() else { return };
         // Screens draw under the bar, but keep what matters above it.
         let clear = top - if accessory.is_empty() { 0.0 } else { ABOVE + FOLDED };
-        let screen = Size::new(size.width, clear.min(size.height));
-        let safe = Rect { y1: cx.origin.y + screen.height, ..cx.safe };
-        let keyboard = std::mem::replace(&mut cx.keyboard, clear - screen.height);
+        let screen = Size::new(size.width, if self.hidden { size.height } else { clear.min(size.height) });
+        let safe = if self.hidden { cx.safe } else { Rect { y1: cx.origin.y + screen.height, ..cx.safe } };
+        let keyboard = if self.hidden { cx.keyboard } else { clear - screen.height };
+        let keyboard = std::mem::replace(&mut cx.keyboard, keyboard);
         cx.with_safe(safe, |cx| {
             for c in screens {
                 let p = Proposal::exact(screen);
@@ -443,7 +466,7 @@ impl Element for TabEl {
         }
     }
     fn child_visible(&self, _: &Node, index: usize) -> bool {
-        index == self.selected || index >= self.count
+        index == self.selected || index == self.count || (index > self.count && !self.hidden)
     }
     fn access(&self, n: &Node, cx: &mut AccessCx) {
         cx.screen(("tab", self.selected));
@@ -466,6 +489,8 @@ struct BarEl {
     /// The search tab.
     search: Option<usize>,
     folded: bool,
+    /// Out of sight below the screen.
+    hidden: bool,
     folding: Rc<Folding>,
     /// Whether the bar spreads over the width of the screen.
     wide: bool,
@@ -560,10 +585,20 @@ impl Element for BarEl {
         }
     }
     fn animatable(&self, out: &mut Vec<f64>) {
-        out.push(if self.folded { 1.0 } else { 0.0 });
+        out.extend([self.folded, self.hidden].map(|on| if on { 1.0 } else { 0.0 }));
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        let f = cx.data[0];
+        let (f, away) = (cx.data[0], cx.data[1]);
+        if away > 0.0 {
+            // It sinks, and is gone before it could be seen through the edge.
+            if away < 1.0 {
+                cx.data[1] = 0.0;
+                cx.push_opacity(1.0 - away);
+                cx.with_transform(Affine::translate((0.0, (BAR + MARGIN) * away)), |cx| self.paint(n, cx));
+                cx.pop();
+            }
+            return;
+        }
         if f > 0.001 {
             return self.paint_folding(n, f, cx);
         }
@@ -586,6 +621,9 @@ impl Element for BarEl {
         });
     }
     fn access(&self, n: &Node, cx: &mut AccessCx) {
+        if self.hidden {
+            return;
+        }
         let size = cx.size;
         let mut bar = cx.element(n);
         bar.container = Some(crate::accessibility::ContainerKind::Group);
@@ -621,6 +659,9 @@ impl Element for BarEl {
         cx.push(bar);
     }
     fn gesture(&self, n: &Node) -> Option<Gesture> {
+        if self.hidden {
+            return None;
+        }
         let size = n.frame.size();
         if self.folded {
             let (home, search) = self.buttons(size, n.rtl);
@@ -643,6 +684,6 @@ impl Element for BarEl {
         Some(self.choice.gesture(&self.slide, true, move |x| (if rtl { size.width - x } else { x } - RIM - pill / 2.0) / step))
     }
     fn is_opaque(&self) -> bool {
-        !self.folded
+        !self.folded && !self.hidden
     }
 }

@@ -54,8 +54,8 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 - [ ] **1.4** Nhịp khung hình theo màn hình: `CADisplayLink` trên iOS, `Choreographer` trên Android, thay cho bộ hẹn giờ hiện nay. Rune: `Choreographer` và `CADisplayLink`, tính animation theo thời điểm khung hình sẽ hiện
 - [ ] **1.5** Chỉ vẽ lại vùng thay đổi, để màn hình gần như tĩnh không tốn pin
 - [~] **1.6** Vẽ bằng GPU. Đã chạy trên iOS simulator (Metal) và Android emulator (OpenGL ES). Còn phải kiểm tra Vulkan trên máy Android thật
-- [ ] **1.7** Vòng đời app: `scenePhase` (hoạt động, không hoạt động, chạy nền), giải phóng cache khi thiếu bộ nhớ, tạo lại surface an toàn
-- [ ] **1.8** Khôi phục trạng thái khi Android hủy rồi tạo lại app: tab, trang đang mở, vị trí cuộn, `@SceneStorage`
+- [~] **1.7** Vòng đời app. Đã có `ScenePhase` trong environment (3.10), không vẽ khi app chạy nền, và bỏ ảnh không còn trên màn hình khi iOS báo thiếu bộ nhớ. Còn lại: tạo lại surface an toàn, báo thiếu bộ nhớ trên Android. Chưa chạy trên Android
+- [~] **1.8** Khôi phục trạng thái khi hệ thống hủy rồi tạo lại app. Đã có `#[scene_storage("khóa", mặc định)]` trên iOS: lưu cùng scene qua `NSUserActivity`, đã thử tắt app khi chạy nền rồi mở lại. Còn lại: Android, và tab, trang đang mở, vị trí cuộn (app tự giữ được bằng `scene_storage`)
 - [ ] **1.9** Xoay màn hình, iPad và máy gập: thử mọi kích thước, có `horizontalSizeClass`
 - [ ] **1.10** Vùng an toàn và chiều cao bàn phím trên Android 8–10. App cài được từ Android 8 nhưng API đang dùng cần Android 11
 - [ ] **1.11** Cử chỉ quay lại có xem trước của Android; hiện đang tắt trong manifest. Rune: chuyển tiến độ vuốt của hệ thống thẳng vào animation chuyển trang
@@ -75,10 +75,10 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 - [~] **2.8** `TextEditor` và `TextField(axis: .vertical)` tự cao lên theo `.lineLimit(1..=4)`. Xong ở core; chưa chạy trên Android
 - [~] **2.9** Hoàn tác và làm lại, nối với `NSUndoManager` trên iOS (lắc máy, vuốt ba ngón, ⌘Z). Đã thử ⌘Z trên simulator
 - [~] **2.10** Phím tắt với bàn phím cứng: phím bổ trợ, chọn bằng Shift, di chuyển theo từ. Viết cho desktop; trên iOS đã thử ⌘A và ⌘Z, còn phím mũi tên do UIKit xử lý và chưa thử được
-- [ ] **2.11** `TextField` nhận số, tiền, ngày qua bộ định dạng
-- [ ] **2.12** `Text` phong phú: Markdown, link chạm được, `AttributedString`, ảnh lẫn trong chữ
-- [ ] **2.13** Font tùy chỉnh theo tên. `register_font` đã nạp được file nhưng `Font` chưa có cách chọn; thêm cả `Font.custom` và kiểu monospaced, serif, rounded
-- [ ] **2.14** `.lineSpacing`, `.kerning`, `.minimumScaleFactor`, `.truncationMode`, `.textSelection`
+- [~] **2.11** `TextField(value:format:)` cho số, phần trăm, tiền và ngày. Như iOS: giá trị đổi ngay khi gõ được phần đọc được, và chữ lẫn giá trị được chỉnh gọn khi rời ô (9,505 thành 9,5); `Option` rỗng thành `None`. Chưa chạy trên Android
+- [~] **2.12** `Text` phong phú: Markdown trong khóa dịch, link chạm được (cả URL và email viết trần), `AttributedString` với `range_of`/`update`, `Text + Text`, ảnh và icon lẫn trong chữ, gạch chân và gạch ngang có kiểu nét. Khác iOS: chữ đậm bên trong nhãn của link vẫn đậm, iOS bỏ đi. Chưa có: `inlinePresentationIntent`, đoạn văn và danh sách Markdown (SwiftUI cũng không vẽ). Chưa chạy trên Android
+- [~] **2.13** Font theo tên: `Font.custom("Tên", size:, relativeTo:)` và `fixedSize:`, nhận tên họ font, tên đầy đủ và tên PostScript; file đặt trong `resources/fonts`. Có `.fontDesign` (serif, rounded, monospaced) và `.fontWidth` lấy font của hệ thống. Còn lại: `.fontWidth` chỉ có tác dụng trên hệ điều hành Apple, nơi khác không có font như vậy. Chưa chạy trên Android
+- [~] **2.14** `.lineSpacing`, `.kerning`, `.tracking`, `.baselineOffset`, `.minimumScaleFactor`, `.truncationMode`, `.textCase`, `.lineLimit(_, reservesSpace:)`, `.textSelection(.enabled)`. Menu khi chọn chữ có Sao chép và Chọn tất cả; chưa có Tra cứu, Dịch và Chia sẻ của hệ thống. Chưa chạy trên Android
 - [~] **2.15** Kiểm tra emoji màu và chữ phức tạp (Ả Rập, Thái, Hindi) trên cả hai nền tảng. Emoji trước đây không hiện ở đâu cả; nay hiện trên iOS và macOS (CoreText vẽ, vì font của iOS dùng định dạng riêng), Android đã viết nhưng chưa chạy. Ả Rập, Thái, Hindi hiện đúng trên macOS. **iOS thiếu nhiều chữ Hán giản thể:** font PingFang của hệ thống dùng `hvgl` mà thư viện vẽ chưa đọc được, tạm lấy font Nhật thay
 
 ## 3. State và hiệu năng
@@ -93,13 +93,13 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 - [~] **3.6** `List` chỉ tạo các hàng gần vùng đang thấy, kể cả hàng cao thấp khác nhau; chỉ cuộn thì không chạy lại hàng nào; hàng ra khỏi màn hình vẫn giữ state. Còn lại: `Section` nằm trong view tự viết, và `ForEach` có gắn `.onAppear`, `.task` hay `.animation`, vẫn được tạo cả một lượt
 - [~] **3.7** `LazyVStack`, `LazyHStack`, `LazyVGrid`, `LazyHGrid` nhận nội dung thường, hàng dài ngắn tùy ý, và dùng chung phần lõi với `List`. Còn lại: `pinnedViews`
 - [~] **3.8** Nhớ kết quả layout của cây con không đổi. Có sẵn nhờ 3.1: phần giữ lại không phải đo và xếp lại
-- [ ] **3.9** `@AppStorage` và lưu dữ liệu đơn giản qua `UserDefaults`/`SharedPreferences`
-- [~] **3.10** Thêm `scenePhase` vào environment. Đã có `dynamicTypeSize` và các cài đặt trợ năng (4.5), `layoutDirection`, `OpenUrlAction` và `EditMode`. Đã có `EnvironmentKey` với giá trị mặc định: đọc bằng `#[environment(Density)]`, thay bằng `.environment(Density, 0.8)`. Đã có `Locale`: đọc bằng `#[environment]`, thay bằng `.environment(Locale("vi"))`
+- [~] **3.9** `#[app_storage("khóa", mặc định)]`: số, chữ, bool, `Vec<u8>`, `Option` và enum tự khai báo qua `AppStorageValue`. iOS dùng `UserDefaults`, máy tính dùng `settings.toml` trong thư mục cấu hình. Còn lại: `SharedPreferences`; trên Android giá trị mất khi app đóng, và app in một dòng nhắc về điều đó
+- [~] **3.10** Environment: `ScenePhase`, `dynamicTypeSize` và các cài đặt trợ năng (4.5), `layoutDirection`, `OpenUrlAction`, `EditMode`, `Locale` (thay bằng `.environment(Locale("vi"))`), và `EnvironmentKey` với giá trị mặc định: đọc bằng `#[environment(Density)]`, thay bằng `.environment(Density, 0.8)`. `ScenePhase` trên iOS đi đúng thứ tự inactive, background, inactive, active. Chưa chạy `ScenePhase` trên Android
 - [~] **3.11** `PreferenceKey` với `.preference` và `.onPreferenceChange`; `.onGeometryChange`, báo cả khi cuộn
 - [~] **3.12** Bộ benchmark. Đã có `cargo run --release -p rustui --example bench`, chạy vài giây, không cần GPU: danh sách dài, nhiều chữ, nhiều animation, kèm số lần chạy `body`. Còn lại: chạy trong CI và báo khi chậm đi (cần 9.1)
 - [~] **3.13** Giá trị đổi liên tục (vị trí cuộn, kéo) gắn thẳng vào độ mờ, vị trí, tỉ lệ, góc xoay mà không chạy lại `body`: `.visualEffect { |effect, geometry| .. }` như SwiftUI. Không cần kiểu riêng như `Live<T>`
 - [~] **3.14** Chỉ lấy kết quả mới nhất, có chờ gõ xong: `.task(id: query) { sleep(..).await; .. }`, vì `id` mới hủy việc cũ. Không cần kiểu riêng như `Latest<T>`
-- [ ] **3.15** Gán state bằng đúng giá trị cũ vẫn chạy lại những view đọc nó; SwiftUI bỏ qua. Cần so sánh khi kiểu có `==`
+- [~] **3.15** Gán state bằng đúng giá trị cũ thì không chạy lại gì, khi kiểu có `==`; áp dụng cho `#[state]`, `#[observable]` và binding. Kiểu không có `==` vẫn chạy lại như trước. Chưa chạy trên Android
 
 ## 4. Trợ năng và bản địa hóa
 
@@ -124,10 +124,10 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 - [~] **5.3** `.sheet(item:)`, `onDismiss:`; nhiều mức cao (`.medium`, `.large`, `.height`, `.fraction`), kéo giữa các mức bằng thanh kéo hoặc bằng chính nội dung cuộn, `selection:`, `.presentationDragIndicator`, `.interactiveDismissDisabled`. Chưa chạy trên Android
 - [~] **5.4** `Menu` và `.contextMenu` có xem trước. Đã có menu lồng nhau, `Picker`, `Toggle`, `Section` và `ControlGroup` trong menu. Còn lại: xem trước tùy chỉnh, kéo ngón tay để chọn, menu dài hơn màn hình
 - [~] **5.5** Toolbar theo vị trí (trái, phải, giữa, đáy, trên bàn phím), `ToolbarSpacer`. Đã có tất cả trừ vị trí trên bàn phím
-- [~] **5.6** `.searchable` với gợi ý. Đã có ô tìm kiếm ở đáy, nổi lên trên bàn phím; chưa có gợi ý và phạm vi tìm
-- [~] **5.7** Tab: huy hiệu (`.badge`), kiểu vuốt trang (`.tabViewStyle(.page)`), chạm lại tab đang xem để về trang đầu rồi lên đầu trang. Còn lại: ẩn tab bar. Chưa chạy trên Android
+- [~] **5.6** `.searchable` với `isPresented:`, `.searchSuggestions`, `.searchCompletion`, `.searchScopes(_, activation:)`, nút xóa chữ và `ContentUnavailableView::search`. Còn lại: token, `placement:`. Chưa chạy trên Android
+- [~] **5.7** Tab: huy hiệu (`.badge`), kiểu vuốt trang (`.tabViewStyle(.page)`), chạm lại tab đang xem để về trang đầu rồi lên đầu trang, ẩn thanh tab và thanh điều hướng bằng `.toolbar(.hidden, for:)`, `.navigationBarBackButtonHidden()`. Chưa chạy trên Android
 - [ ] **5.8** `NavigationSplitView` cho iPad và máy gập
-- [ ] **5.9** Toast và banner trong app
+- [ ] **5.9** Toast và banner trong app. SwiftUI không có thứ này, nên chưa làm; app tự làm được bằng `.overlay` và transition
 
 ### Danh sách và cuộn
 
@@ -136,7 +136,7 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 - [~] **5.12** Kiểu danh sách `insetGrouped`, `grouped`, `plain`, `sidebar` (trên điện thoại giống `insetGrouped`, đúng như iOS); đầu mục của `plain` dính khi cuộn; `.listRowBackground`, `.listRowSeparator`, `.listRowInsets`, `.badge`. Còn lại: `sidebar` trên iPad (5.8), `Section(isExpanded:)`. Chưa chạy trên Android
 - [~] **5.13** `ScrollViewReader` và `.scrollPosition(id:)`, tới được cả hàng chưa tạo. Còn lại: kiểu `ScrollPosition` (cuộn tới mép hoặc tới một điểm). Chưa chạy trên Android
 - [~] **5.14** `.scrollTargetBehavior(.paging)` và `(.viewAligned)`, `.scrollTargetLayout`, `.contentMargins`. Còn lại: cuộn cả hai chiều, `ScrollTargetBehavior` tự viết. Chưa chạy trên Android
-- [ ] **5.15** `DisclosureGroup`, `OutlineGroup`
+- [~] **5.15** `DisclosureGroup`, `OutlineGroup`, `List(_, children:)` và `Section(isExpanded:)`, trong danh sách lẫn bên ngoài. Còn lại: VoiceOver chưa đọc "đã mở rộng" hay "đã thu gọn". Chưa chạy trên Android
 - [~] **5.16** Header và footer của `Section` nhận chuỗi hoặc view bất kỳ. Chưa chạy trên Android
 
 ### Điều khiển
@@ -153,11 +153,11 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 
 - [~] **5.24** Giao thức `Layout` với `LayoutValueKey`; `Grid`/`GridRow` và các modifier của ô; `ViewThatFits`; `AnyLayout` đổi cách xếp mà giữ nguyên view. Còn lại: `Layout` có cache. Chưa chạy trên Android
 - [~] **5.25** `.alignmentGuide`, căn chỉnh tùy chỉnh, `lastTextBaseline`, `.containerRelativeFrame`, `.safeAreaInset`. Còn lại: `alignmentGuide` của view nằm trong stack con chưa tới được stack bên ngoài. Chưa chạy trên Android
-- [ ] **5.26** `AsyncImage`: tải nền, cache bộ nhớ và ổ đĩa, ảnh chờ, xử lý lỗi
-- [ ] **5.27** Giải mã ảnh ngoài luồng chính và thu nhỏ theo kích thước hiển thị
-- [ ] **5.28** WebP, GIF động, SVG, HEIC
-- [ ] **5.29** Bộ icon lớn hơn và cho app thêm icon SVG của mình. Không dùng được SF Symbols trên Android vì giấy phép
-- [ ] **5.30** Biểu đồ cơ bản kiểu Swift Charts: cột, đường, vùng, điểm
+- [~] **5.26** `AsyncImage`: nội dung và ảnh chờ, từng giai đoạn (`AsyncImagePhase`), `transaction:`, `scale:`; dừng tải khi view biến mất. Bộ nhớ giữ 64 MB trong 5 phút, đĩa theo luật HTTP của `URLSession` (256 MB). Còn lại: bộ tải cho Android, Linux và Windows (app gắn được bằng `rustui::platform::set_fetch`; `ureq` với `rustls` sẽ thêm khoảng 1 tới 1,5 MB), và `asyncImageURLSession` của iOS 27
+- [~] **5.27** Ảnh lớn giải mã ở luồng nền và thu nhỏ dần theo kích thước hiển thị; ảnh từ 512×512 trở xuống giải mã ngay để không nháy. Chưa chạy trên Android
+- [~] **5.28** WebP (cả động), GIF động và SVG ở mọi nền tảng; HEIC và AVIF do ImageIO giải mã, chỉ có trên iOS và macOS. SVG trong `resources/images` thành đường vẽ khi biên dịch, có bản tối. Còn lại: SVG tải lúc chạy; SVG có mask, filter, clip path, pattern hoặc chữ báo lỗi biên dịch. HEIC mới thử trên macOS. Chưa chạy trên Android
+- [~] **5.29** Hơn 100 icon có sẵn, có tên và cách đọc như SF Symbols nhưng tự vẽ (không dùng được SF Symbols trên Android vì giấy phép). App thêm icon bằng file SVG trong `resources/icons`, dùng ở `Image(.crab)`, `Label(_, image:)`, tab và trong chữ; chúng theo cỡ, độ đậm và màu của chữ. Còn lại: `renderingMode`, thêm icon. Chưa chạy trên Android
+- [~] **5.30** Biểu đồ kiểu Swift Charts: `BarMark` (chồng, cạnh nhau, ngang), `LineMark`, `AreaMark`, `PointMark`, `RuleMark`, `SectorMark`, chú giải, nhãn trục, miền giá trị, thang màu, `annotation`, `chartXSelection`, `chartAngleSelection`; chuyển động khi dữ liệu đổi, cây trợ năng có từng giá trị (chưa nghe thử bằng VoiceOver). Còn lại: biểu đồ cuộn, tùy biến vạch trục (`AxisMarks`), thang log, biểu đồ 3D, đồ thị âm thanh của VoiceOver. Chưa chạy trên Android
 
 ## 6. Cử chỉ, animation và đồ họa
 
@@ -211,7 +211,7 @@ Ví dụ nằm ở tab Motion của showcase ([motion.rs](examples/showcase/src/
 - [~] **8.2** Lệnh `cargo rustui`, cài bằng `cargo install --git`, dùng được trong mọi thư mục: `new`, `ios`, `android`, `devices`, `doctor`. Tự tìm Xcode, tự mở simulator, tự nhận app trong thư mục đang đứng. `--watch` biên dịch và chạy lại khi lưu file. Mã ở `crates/cargo-rustui`; `cargo xtask` vẫn chạy được trong repo này. Phần Android chưa chạy lại từ khi đổi
 - [~] **8.3** `cargo rustui new`: app mẫu có đếm số, bản dịch, màu sáng/tối, icon và test; chạy được ngay trên iOS simulator, chưa thử trên Android
 - [~] **8.4** Khai báo trong `Cargo.toml`: tên, định danh, số build, hướng xoay, quyền của Android, và mọi khóa Info.plist qua `[package.metadata.rustui.info_plist]`. Icon là `resources/icon.png` và `icon.dark.png` (1024 × 1024). Còn lại: màn hình khởi động, icon thích ứng của Android, bản icon một màu
-- [~] **8.5** Tài nguyên: `rustui::resources!()` đọc `resources/colors.toml` và `resources/images/tên[.dark][@2x].png`, đều có bản sáng/tối. Định dạng riêng, sửa được bằng mọi trình soạn thảo. Còn phải thử trên cả hai nền tảng, và thêm font (cần 2.13), file khác, ảnh template tô theo màu chữ, PDF/SVG (5.28), bản tương phản cao, màu P3 ngoài sRGB (6.15), icon app (8.4). Những thứ chưa đọc được đều báo lỗi biên dịch
+- [~] **8.5** Tài nguyên: `rustui::resources!()` đọc `resources/colors.toml` và `resources/images/tên[.dark][@2x].png` (cả JPEG, WebP, GIF, SVG), đều có bản sáng/tối; `resources/icons/*.svg` theo màu chữ; `resources/fonts`. Định dạng riêng, sửa được bằng mọi trình soạn thảo. Còn phải thử trên cả hai nền tảng, và thêm file khác, ảnh template tô theo màu chữ, PDF, bản tương phản cao, màu P3 ngoài sRGB (6.15), icon app (8.4). Những thứ chưa đọc được đều báo lỗi biên dịch
 - [ ] **8.6** Bản phát hành: `.ipa` ký để lên App Store, `.aab` ký để lên Google Play, đủ kiến trúc máy
 - [ ] **8.7** Xem trước `#[preview]` trên máy tính, nhiều kích thước và sáng/tối cạnh nhau
 - [ ] **8.8** Trình kiểm tra: xem cây view, khung, state và số lần chạy lại `body`

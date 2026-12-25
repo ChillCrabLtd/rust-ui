@@ -270,17 +270,93 @@ impl IntoDynamicTypeSizes for std::ops::RangeFrom<DynamicTypeSize> {
     }
 }
 
+/// The kind of letters a font has. The default one is part of the app and the
+/// same everywhere; the others are those of the system.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FontDesign {
+    #[default]
+    Default,
+    /// New York on Apple's systems.
+    Serif,
+    Rounded,
+    /// Letters that are all as wide as each other.
+    Monospaced,
+}
+impl FontDesign {
+    pub const DEFAULT: Self = Self::Default;
+    pub const SERIF: Self = Self::Serif;
+    pub const ROUNDED: Self = Self::Rounded;
+    pub const MONOSPACED: Self = Self::Monospaced;
+}
+
+/// How wide letters are, in percent. The app's own font has one width, so the
+/// others come from the system's font where that has them: on Apple's systems.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FontWidth(pub u16);
+impl FontWidth {
+    pub const COMPRESSED: Self = Self(50);
+    pub const CONDENSED: Self = Self(70);
+    pub const STANDARD: Self = Self(100);
+    pub const EXPANDED: Self = Self(130);
+}
+impl Default for FontWidth {
+    fn default() -> Self {
+        Self::STANDARD
+    }
+}
+
+/// How letters are changed before they are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextCase {
+    Uppercase,
+    Lowercase,
+}
+impl TextCase {
+    pub const UPPERCASE: Self = Self::Uppercase;
+    pub const LOWERCASE: Self = Self::Lowercase;
+    pub(crate) fn apply(self, text: &str, locale: &crate::resource::Locale) -> String {
+        // The languages with a dotless i keep the two apart.
+        let turkic = ["tr", "az"].contains(&locale.identifier().split('-').next().unwrap_or_default());
+        match self {
+            TextCase::Uppercase if turkic => text.replace('i', "İ").to_uppercase(),
+            TextCase::Uppercase => text.to_uppercase(),
+            TextCase::Lowercase if turkic => text.replace('I', "ı").replace('İ', "i").to_lowercase(),
+            TextCase::Lowercase => text.to_lowercase(),
+        }
+    }
+}
+
+/// Where the dots go in text that has to be cut.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TruncationMode {
+    Head,
+    Middle,
+    #[default]
+    Tail,
+}
+impl TruncationMode {
+    pub const HEAD: Self = Self::Head;
+    pub const MIDDLE: Self = Self::Middle;
+    pub const TAIL: Self = Self::Tail;
+}
+
 /// A text style, or a font of a fixed size.
 ///
-/// The styles follow the user's text size, and [`Font::system`] does not.
+/// The styles follow the user's text size, and so does [`Font::custom`], but
+/// [`Font::system`] does not.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Font {
     /// At the default text size.
     pub(crate) size: f64,
+    /// 0 for what the font itself says.
     pub(crate) line_height: f64,
     pub(crate) weight: FontWeight,
     pub(crate) italic: bool,
     pub(crate) monospaced_digit: bool,
+    pub(crate) design: FontDesign,
+    pub(crate) width: FontWidth,
+    /// The family or the full name of a font that is not one of the above.
+    pub(crate) name: Option<&'static str>,
     /// The sizes of a text style, from the smallest text size to the largest.
     sizes: Option<&'static [u8; 12]>,
 }
@@ -313,17 +389,43 @@ impl Font {
 
     const fn style(sizes: &'static [u8; 12], weight: FontWeight) -> Self {
         let size = sizes[DynamicTypeSize::Large as usize];
-        Font { size: size as f64, line_height: leading(size), weight, italic: false, monospaced_digit: false, sizes: Some(sizes) }
+        Font { sizes: Some(sizes), weight, ..Font::plain(size as f64, leading(size)) }
+    }
+    const fn plain(size: f64, line_height: f64) -> Self {
+        let (design, width) = (FontDesign::Default, FontWidth::STANDARD);
+        Font { size, line_height, weight: FontWeight::REGULAR, italic: false, monospaced_digit: false, design, width, name: None, sizes: None }
     }
     pub fn system(size: impl Into<f64>) -> Self {
         let size = size.into();
-        Font { size, line_height: (size * 1.2).round(), weight: FontWeight::REGULAR, italic: false, monospaced_digit: false, sizes: None }
+        Font::plain(size, (size * 1.2).round())
+    }
+    /// A font from the app's `resources/fonts`, or one the system has, by the
+    /// name of its family or its own. It grows with the user's text size as
+    /// body text does. In `ui!`: `.font(.custom("Pacifico", size: 24))`.
+    ///
+    /// Text is shown in the default font if there is none of that name.
+    pub fn custom(name: impl AsRef<str>, size: impl Into<f64>) -> Self {
+        Self::custom_relative_to(name, size, Font::BODY)
+    }
+    /// The same, growing like another text style. In `ui!`:
+    /// `.font(.custom("Pacifico", size: 40, relativeTo: .largeTitle))`.
+    pub fn custom_relative_to(name: impl AsRef<str>, size: impl Into<f64>, style: Font) -> Self {
+        Font { sizes: style.sizes, ..Self::custom_fixed(name, size) }
+    }
+    /// The same at one size only. In `ui!`: `.font(.custom("Pacifico", fixedSize: 24))`.
+    pub fn custom_fixed(name: impl AsRef<str>, size: impl Into<f64>) -> Self {
+        Font { name: Some(known(name.as_ref())), ..Font::plain(size.into(), 0.0) }
     }
     /// The font to draw with for a text size and weight.
     pub(crate) fn scaled(mut self, size: DynamicTypeSize, weight: LegibilityWeight) -> Self {
         if let Some(sizes) = self.sizes.take() {
-            let size = sizes[size as usize];
-            (self.size, self.line_height) = (f64::from(size), leading(size));
+            let now = sizes[size as usize];
+            if self.name.is_some() {
+                // By as much as lines of the style grow, like UIFontMetrics.
+                self.size *= leading(now) / leading(sizes[DynamicTypeSize::Large as usize]);
+            } else {
+                (self.size, self.line_height) = (f64::from(now), leading(now));
+            }
         }
         if weight == LegibilityWeight::Bold {
             self.weight = self.weight.bolder();
@@ -350,6 +452,35 @@ impl Font {
         self.monospaced_digit = true;
         self
     }
+    /// The same size and weight with other letters.
+    pub const fn design(mut self, design: FontDesign) -> Self {
+        self.design = design;
+        self
+    }
+    pub const fn monospaced(self) -> Self {
+        self.design(FontDesign::Monospaced)
+    }
+    pub const fn width(mut self, width: FontWidth) -> Self {
+        self.width = width;
+        self
+    }
+    /// The same font drawn larger or smaller.
+    pub(crate) fn resized(mut self, factor: f64) -> Self {
+        self.size *= factor;
+        self.line_height *= factor;
+        self
+    }
+}
+/// Keeps the name of a font for good, as fonts are copied all the time. An app
+/// has a few of them.
+fn known(name: &str) -> &'static str {
+    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    names.iter().copied().find(|n| *n == name).unwrap_or_else(|| {
+        let name: &'static str = name.to_string().leak();
+        names.push(name);
+        name
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -443,6 +574,14 @@ mod tests {
             assert_eq!([XSmall, Large, XxxLarge, Accessibility1, Accessibility5].map(|s| at(font, s)), sizes);
         }
         assert_eq!(at(Font::system(20), Accessibility5), (20., 24.));
+        // UIFontMetrics on iOS 27.3, which rounds to pixels.
+        for (size, style, expected) in
+            [(Accessibility1, Font::BODY, 30.91), (Accessibility5, Font::BODY, 56.36), (Accessibility1, Font::TITLE, 27.06), (XSmall, Font::BODY, 17.27)]
+        {
+            let grown = at(Font::custom_relative_to("Any", 20, style), size).0;
+            assert!((grown - expected).abs() < 0.01, "{grown}");
+        }
+        assert_eq!(at(Font::custom_fixed("Any", 20), Accessibility5).0, 20.);
     }
 
     #[test]

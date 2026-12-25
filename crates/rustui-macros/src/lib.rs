@@ -22,6 +22,8 @@ use proc_macro::TokenStream;
 ///     #[environment(Density)] scale: f64, // the same, for an `EnvironmentKey`
 ///     #[gesture_state(1.0)] zoom: f64,  // goes back to 1.0 when the gesture ends
 ///     #[namespace] space: Namespace,    // for `.matchedGeometryEffect(id: .., in: self.space)`
+///     #[app_storage("name", "")] name: String, // kept on the device under this key
+///     #[scene_storage("tab")] tab: i64, // kept until the window is closed
 ///     #[state_object] cart: Cart,       // an `#[observable]` model of its own
 /// }
 /// ```
@@ -126,6 +128,9 @@ pub fn ui(input: TokenStream) -> TokenStream {
 /// | In `resources/` | In code |
 /// | --- | --- |
 /// | `images/logo.png`, `logo@2x.png`, `logo.dark.png` | `Image(.logo)` |
+/// | `images/map.svg`, sharp at any size | `Image(.map)` |
+/// | `icons/crab.svg`, with the size and colour of text | `Image(.crab)`, `Label("Crab", image: .crab)` |
+/// | `fonts/Pacifico.ttf` | `.font(.custom("Pacifico", size: 20))` |
 /// | `colors.toml`: `brand = { light = "#FF6600", dark = "#0066FF" }` | `.foregroundStyle(.brand)`, `Color(.brand)` |
 /// | `strings/en.toml`: `greeting = "Hello"` | `Text(.greeting)` |
 /// | `strings/vi.toml`: `"Hello {name}" = "Chào {name}"` | `Text("Hello {name}")` |

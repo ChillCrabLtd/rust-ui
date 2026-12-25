@@ -48,7 +48,8 @@ impl Output<'_> {
     }
 
     /// Reads `logo.png` with its sharper `logo@2x.png` and `logo@3x.png`, and
-    /// `logo.dark.png` for dark appearance. Folders only keep files in order.
+    /// `logo.dark.png` for dark appearance. An SVG file is sharp at every size.
+    /// Folders only keep files in order.
     pub(super) fn read_images(&mut self, folder: &Path) {
         let mut images: BTreeMap<String, Vec<Variant>> = BTreeMap::new();
         self.image_files(folder, &mut images);
@@ -58,13 +59,40 @@ impl Output<'_> {
                 self.errors.push(format!("{origin}: there is only a dark version; add one without `.dark` in its name"));
                 continue;
             }
+            let (constant, doc) = (constant(&name), format!("The image in `{origin}`."));
+            let resource = quote!(::rustui::resource::ImageResource);
+            if variants.iter().any(|v| v.is_drawing) {
+                let version = |dark: bool| {
+                    variants
+                        .iter()
+                        .find(|v| v.is_drawing && v.dark == dark)
+                        .map(|v| drawings::drawing(Path::new(&v.path)).map_err(|e| format!("{}: {e}", v.origin)))
+                };
+                let both = version(false).ok_or_else(|| format!("{origin}: a drawing and a picture cannot be versions of the same image")).flatten().and_then(
+                    |light| {
+                        let dark = version(true).transpose()?.unwrap_or_else(|| light.clone());
+                        Ok((light, dark))
+                    },
+                );
+                match both {
+                    Err(e) => self.errors.push(e),
+                    Ok((light, dark)) => {
+                        self.watched.extend(variants.iter().map(|v| v.path.clone()));
+                        let code = quote! {
+                            #[doc = #doc]
+                            const #constant: #resource = #resource::drawing(#name, #light, #dark);
+                        };
+                        self.images.insert(name, Item { origin, code });
+                    }
+                }
+                continue;
+            }
             let list = variants.iter().map(|Variant { dark, scale, path, .. }| {
                 quote!(::rustui::resource::ImageVariant { dark: #dark, scale: #scale, data: ::core::include_bytes!(#path) })
             });
-            let (constant, doc) = (constant(&name), format!("The image in `{origin}`."));
             let code = quote! {
                 #[doc = #doc]
-                const #constant: ::rustui::resource::ImageResource = ::rustui::resource::ImageResource::generated(#name, &[#(#list),*]);
+                const #constant: #resource = #resource::generated(#name, &[#(#list),*]);
             };
             self.images.insert(name, Item { origin, code });
         }
@@ -74,6 +102,9 @@ impl Output<'_> {
         for path in self.entries(folder) {
             if path.is_dir() {
                 self.image_files(&path, images);
+                continue;
+            }
+            if is_notice(&path) {
                 continue;
             }
             let origin = self.origin(&path);
@@ -100,13 +131,18 @@ struct Variant {
     scale: u8,
     path: String,
     origin: String,
+    /// Made of paths, from an SVG file.
+    is_drawing: bool,
 }
 
 /// Reads what a file name says: `name[.dark][@2x].png`.
 fn variant(path: &Path, origin: String) -> Result<(String, Variant)> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    if !(data.starts_with(b"\x89PNG\r\n\x1a\n") || data.starts_with(b"\xFF\xD8\xFF")) {
-        return Err("only PNG and JPEG images are supported".into());
+    let is_drawing = extension(path) == "svg";
+    let is_webp = data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP");
+    let is_picture = [&b"\x89PNG\r\n\x1a\n"[..], b"\xFF\xD8\xFF", b"GIF8"].iter().any(|start| data.starts_with(start)) || is_webp;
+    if !(is_drawing || is_picture) {
+        return Err("only PNG, JPEG, WebP, GIF and SVG images are supported".into());
     }
     let stem = path.file_stem().and_then(|n| n.to_str()).unwrap_or_default();
     let (rest, scale) = match stem.split_once('@') {
@@ -116,7 +152,7 @@ fn variant(path: &Path, origin: String) -> Result<(String, Variant)> {
         Some((_, other)) => return Err(format!("`@{other}` is not a scale; name the file like `logo@2x.png` or `logo.dark@2x.png`")),
     };
     let (name, dark) = rest.strip_suffix(".dark").map_or((rest, false), |name| (name, true));
-    Ok((snake_case(name)?, Variant { dark, scale, path: utf8(path)?, origin }))
+    Ok((snake_case(name)?, Variant { dark, scale, path: utf8(path)?, origin, is_drawing }))
 }
 
 fn pair(table: &toml::Table) -> Result<[[u8; 4]; 2]> {
@@ -186,7 +222,7 @@ mod tests {
         has("images/logo@4x.png: `@4x` is not a scale");
         has("images/more/logo.png: this is the same version of the same image as images/logo.png");
         has("images/night.dark.png: there is only a dark version");
-        has("images/text.png: only PNG and JPEG");
+        has("images/text.png: only PNG, JPEG");
         assert_eq!(out.errors.len(), 4);
     }
 }

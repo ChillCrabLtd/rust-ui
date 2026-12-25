@@ -3,7 +3,7 @@
 use crate::resource::Locale;
 use icu_calendar::week::WeekInformation;
 use icu_calendar::{Date as IcuDate, Gregorian};
-use icu_datetime::fieldsets::{E, M, MDE, T, YM, YMD};
+use icu_datetime::fieldsets::{E, M, MD, MDE, T, YM, YMD};
 use icu_datetime::input::{DateTime, Time};
 use icu_datetime::{DateTimeFormatterPreferences, FixedCalendarDateTimeFormatter as Formatter};
 use std::time::SystemTime;
@@ -92,6 +92,10 @@ impl Date {
         let month = if m < 10 { m + 3 } else { m - 9 };
         Date((year + era * 400 + i64::from(month <= 2)) as i32, month as u8, (of_year - (153 * m + 2) / 5 + 1) as u8)
     }
+    /// The opposite of [`Date::from_seconds`].
+    pub(crate) fn seconds(&self) -> i64 {
+        self.days() * 86_400 + i64::from(self.hour) * 3600 + i64::from(self.minute) * 60 + i64::from(self.second)
+    }
     /// 0 is Monday.
     pub(crate) fn weekday(&self) -> i64 {
         (self.days() + 3).rem_euclid(7)
@@ -110,6 +114,14 @@ impl Date {
     }
     pub(crate) fn month_name(&self, locale: &Locale) -> String {
         self.with(locale, M::long())
+    }
+    /// Such as "Mar".
+    pub(crate) fn short_month(&self, locale: &Locale) -> String {
+        self.with(locale, M::medium())
+    }
+    /// Such as "Mar 1".
+    pub(crate) fn month_and_day(&self, locale: &Locale) -> String {
+        self.with(locale, MD::medium())
     }
     pub(crate) fn weekday_name(&self, locale: &Locale) -> String {
         self.with(locale, E::short())
@@ -151,7 +163,7 @@ macro_rules! fields {
         }
     })*};
 }
-fields!(YMD, YM, M, E, MDE, T);
+fields!(YMD, YM, M, MD, E, MDE, T);
 
 fn preferences(locale: &Locale) -> DateTimeFormatterPreferences {
     locale.identifier().parse::<icu_locale_core::Locale>().unwrap_or(icu_locale_core::locale!("en")).into()
@@ -168,6 +180,7 @@ pub(crate) struct Conventions {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Part {
+    // In the order in which dates are read.
     Day,
     Month,
     Year,

@@ -1,17 +1,17 @@
 //! Translated strings and pictures that come with the app. `resources!` turns
 //! files into the constants of this module's types.
 
+use crate::attributed::{self, AttributeContainer, AttributedString};
 use crate::built_in::{BUILT_IN, SPOKEN};
 use crate::format::{FormatInput, FormatStyle};
-use crate::state::{Binding, State};
+use crate::picture::Picture;
+use crate::state::{AppStorage, AppStorageValue, Binding, State};
 use crate::style::LayoutDirection;
+use crate::views::{Image, Text};
 use icu_plurals::PluralRules;
-use peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
-use std::sync::Arc;
 
 pub use icu_plurals::PluralCategory;
 #[doc(hidden)]
@@ -99,6 +99,9 @@ fn parts(identifier: &str) -> (&str, Option<&str>) {
 /// - a `&str`, which is looked up in the app's translations and shown as it
 ///   is when it is not there
 /// - a `String`, which is shown as it is. Use this for the user's own data.
+/// - an [`AttributedString`], or an [`Image`] among the words
+///
+/// The first two can have Markdown in them: `"**Bold** and [a link](https://..)"`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocalizedStringResource {
     source: Source,
@@ -113,6 +116,8 @@ pub enum Argument {
     Number(String),
     /// Text that depends on the language itself, such as a price.
     Resource(Box<LocalizedStringResource>),
+    /// Text with a look of its own, or a picture.
+    Styled(Box<Text>),
 }
 impl Argument {
     fn write(&self, locale: &Locale) -> String {
@@ -120,6 +125,7 @@ impl Argument {
             Argument::Text(text) => text.clone(),
             Argument::Number(text) => crate::format::rewrite(text, locale),
             Argument::Resource(text) => text.resolve(locale),
+            Argument::Styled(text) => text.plain(locale),
         }
     }
     fn number(&self) -> &str {
@@ -141,6 +147,21 @@ impl From<LocalizedStringResource> for Argument {
         Argument::Resource(Box::new(text))
     }
 }
+impl From<Text> for Argument {
+    fn from(text: Text) -> Self {
+        Argument::Styled(Box::new(text))
+    }
+}
+impl From<Image> for Argument {
+    fn from(image: Image) -> Self {
+        Text(image).into()
+    }
+}
+impl From<AttributedString> for Argument {
+    fn from(text: AttributedString) -> Self {
+        Text(text).into()
+    }
+}
 /// Finds out what is between the braces of a literal. Rust picks the first of
 /// the traits below that fits, as each needs one reference less.
 #[doc(hidden)]
@@ -149,11 +170,28 @@ pub struct Interpolated<'a, T>(pub &'a T);
 pub trait ResourceArgument {
     fn argument(&self, text: String) -> Argument;
 }
-impl ResourceArgument for &&Interpolated<'_, LocalizedStringResource> {
-    fn argument(&self, _: String) -> Argument {
-        self.0.clone().into()
-    }
+macro_rules! resource_arguments {
+    ($($ty:ty),*) => {$(
+        impl ResourceArgument for &&Interpolated<'_, $ty> {
+            fn argument(&self, _: String) -> Argument {
+                self.0.clone().into()
+            }
+        }
+    )*};
 }
+resource_arguments!(LocalizedStringResource, Text, Image, AttributedString);
+/// For `format!`, which a literal goes through on its way to becoming text.
+macro_rules! shown_as {
+    ($($ty:ty: |$this:ident| $text:expr),*) => {$(
+        impl Display for $ty {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let $this = self;
+                f.write_str(&$text)
+            }
+        }
+    )*};
+}
+shown_as!(Text: |t| t.plain(&Locale::current()), Image: |_i| "", AttributedString: |t| t.text());
 #[doc(hidden)]
 pub trait NumberArgument {
     fn argument(&self, text: String) -> Argument;
@@ -188,8 +226,14 @@ numbers!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64);
 impl<T: Number> Number for &T {}
 impl<T: Number + 'static> Number for State<T> {}
 impl<T: Number + 'static> Number for Binding<T> {}
+impl<T: Number + AppStorageValue> Number for AppStorage<T> {}
 impl<T: Into<Argument> + Clone + 'static> From<State<T>> for Argument {
     fn from(value: State<T>) -> Self {
+        value.get().into()
+    }
+}
+impl<T: Into<Argument> + AppStorageValue> From<AppStorage<T>> for Argument {
+    fn from(value: AppStorage<T>) -> Self {
         value.get().into()
     }
 }
@@ -204,6 +248,34 @@ enum Source {
     Key(String),
     Entry(&'static StringCatalog, &'static str),
     Value(FormatInput, FormatStyle),
+    Attributed(AttributedString),
+    Image(Box<Image>),
+}
+/// A part of a text, as [`Text`] shows it.
+pub(crate) struct Part {
+    pub content: Content,
+    pub attributes: AttributeContainer,
+}
+pub(crate) enum Content {
+    Words(String),
+    Image(Image),
+}
+/// A template with its values filled in, or with places for them.
+struct Filled<'a> {
+    text: String,
+    values: Option<Vec<&'a Argument>>,
+}
+impl<'a> Filled<'a> {
+    fn value(&mut self, value: Option<&'a Argument>, locale: &Locale) {
+        match (&mut self.values, value) {
+            (_, None) => {}
+            (Some(values), Some(value)) => {
+                self.text.extend(attributed::placeholder(values.len()));
+                values.push(value);
+            }
+            (None, Some(value)) => self.text.push_str(&value.write(locale)),
+        }
+    }
 }
 /// Text for a field or a variable, where `ui!` cannot tell that a literal with
 /// values in it is to be translated: `LocalizedStringResource("Row {i}")`.
@@ -227,13 +299,75 @@ impl LocalizedStringResource {
         LocalizedStringResource { source: Source::Value(value.into(), style), arguments: Vec::new() }
     }
 
-    /// The text in the given language.
+    /// The text in the given language, as it is written there: Markdown is only
+    /// read by the views that show it.
     pub fn resolve(&self, locale: &Locale) -> String {
+        match &self.source {
+            Source::Verbatim(text) => text.clone(),
+            Source::Value(value, style) => style.format(*value, locale),
+            Source::Attributed(text) => text.text().to_string(),
+            Source::Image(_) => String::new(),
+            Source::Key(_) | Source::Entry(..) => self.fill(locale, None).text,
+        }
+    }
+    /// The parts of the text with how they look.
+    pub(crate) fn parts(&self, locale: &Locale) -> Vec<Part> {
+        let words = |text: String, attributes| Part { content: Content::Words(text), attributes };
+        let parsed = match &self.source {
+            Source::Attributed(text) => return text.runs().map(|(range, a)| words(text.text()[range].into(), a.clone())).collect(),
+            Source::Image(image) => return vec![Part { content: Content::Image((**image).clone()), attributes: AttributeContainer::default() }],
+            Source::Verbatim(_) | Source::Value(..) => return vec![words(self.resolve(locale), AttributeContainer::default())],
+            Source::Key(_) | Source::Entry(..) => self.fill(locale, Some(Vec::new())),
+        };
+        let Filled { text, values: Some(values) } = parsed else { return Vec::new() };
+        let styled = values.iter().any(|v| matches!(v, Argument::Styled(_)));
+        let value = |i: Option<usize>| i.and_then(|i| values.get(i).copied());
+        let fill = |text: &str| {
+            let mut out = String::new();
+            for (before, i) in attributed::split_values(text) {
+                out.push_str(before);
+                out.push_str(&value(i).map(|v| v.write(locale)).unwrap_or_default());
+            }
+            out
+        };
+        if !attributed::may_be_markdown(&text) && !styled {
+            return vec![words(fill(&text), AttributeContainer::default())];
+        }
+        let marked = AttributedString::markdown(&text);
+        let mut parts = Vec::new();
+        for (range, attributes) in marked.runs() {
+            let mut attributes = attributes.clone();
+            attributes.link = attributes.link.map(|l| fill(&l).into());
+            let mut plain = String::new();
+            for (before, i) in attributed::split_values(&marked.text()[range]) {
+                plain.push_str(before);
+                match value(i) {
+                    Some(Argument::Styled(text)) => {
+                        parts.push(words(std::mem::take(&mut plain), attributes.clone()));
+                        parts.extend(text.parts(locale).into_iter().map(|p| Part { attributes: p.attributes.or(&attributes), ..p }));
+                    }
+                    Some(v) => plain.push_str(&v.write(locale)),
+                    None => {}
+                }
+            }
+            parts.push(words(plain, attributes));
+        }
+        parts.retain(|p| !matches!(&p.content, Content::Words(text) if text.is_empty()));
+        parts
+    }
+    /// The text without the marks of Markdown.
+    pub(crate) fn plain(&self, locale: &Locale) -> String {
+        let words = |p: Part| if let Content::Words(text) = p.content { text } else { String::new() };
+        self.parts(locale).into_iter().map(words).collect()
+    }
+
+    /// The translation of a key, with the values in it or with places for them.
+    fn fill<'a>(&'a self, locale: &Locale, values: Option<Vec<&'a Argument>>) -> Filled<'a> {
+        let mut out = Filled { text: String::new(), values };
         let (catalog, key) = match &self.source {
-            Source::Verbatim(text) => return text.clone(),
             Source::Key(key) => (None, &key[..]),
             Source::Entry(catalog, key) => (Some(*catalog), *key),
-            Source::Value(value, style) => return style.format(*value, locale),
+            _ => return out,
         };
         let mut found = catalog.into_iter().chain(registered()).chain([&BUILT_IN]).filter_map(|c| c.translations(key).map(|t| (c, t)));
         let mut written = None;
@@ -243,20 +377,19 @@ impl LocalizedStringResource {
             let i = locale.best_of(catalog.languages).filter(|i| !translations[*i].is_empty())?;
             Some((catalog.languages[i], translations[i]))
         });
-        let mut out = String::new();
         match translated.or(written) {
             Some((language, pieces)) => self.write(pieces, language, locale, &mut out),
-            None if self.arguments.is_empty() => out.push_str(key),
+            None if self.arguments.is_empty() => out.text.push_str(key),
             None => self.write_key(key, locale, &mut out),
         }
         out
     }
 
-    fn write(&self, pieces: &[Piece], language: &str, locale: &Locale, out: &mut String) {
+    fn write<'a>(&'a self, pieces: &[Piece], language: &str, locale: &Locale, out: &mut Filled<'a>) {
         for piece in pieces {
             match *piece {
-                Piece::Text(text) => out.push_str(text),
-                Piece::Argument(i) => out.push_str(&self.arguments.get(i).map(|a| a.write(locale)).unwrap_or_default()),
+                Piece::Text(text) => out.text.push_str(text),
+                Piece::Argument(i) => out.value(self.arguments.get(i), locale),
                 Piece::Plural(i, forms) => {
                     let form = |wanted| forms.iter().find(|(category, _)| *category == wanted);
                     let number = self.arguments.get(i).map_or("", Argument::number);
@@ -271,17 +404,17 @@ impl LocalizedStringResource {
     }
 
     /// Fills in a key that has no translation in any language.
-    fn write_key(&self, key: &str, locale: &Locale, out: &mut String) {
+    fn write_key<'a>(&'a self, key: &str, locale: &Locale, out: &mut Filled<'a>) {
         let mut arguments = self.arguments.iter();
         let mut chars = key.chars().peekable();
         while let Some(c) = chars.next() {
             match (c, chars.peek()) {
                 ('{', Some('}')) => {
                     chars.next();
-                    out.push_str(&arguments.next().map(|a| a.write(locale)).unwrap_or_default());
+                    out.value(arguments.next(), locale);
                 }
-                ('{', Some('{')) | ('}', Some('}')) => out.extend(chars.next()),
-                _ => out.push(c),
+                ('{', Some('{')) | ('}', Some('}')) => out.text.extend(chars.next()),
+                _ => out.text.push(c),
             }
         }
     }
@@ -304,6 +437,17 @@ impl From<String> for LocalizedStringResource {
         LocalizedStringResource { source: Source::Verbatim(text), arguments: Vec::new() }
     }
 }
+impl From<AttributedString> for LocalizedStringResource {
+    fn from(text: AttributedString) -> Self {
+        LocalizedStringResource { source: Source::Attributed(text), arguments: Vec::new() }
+    }
+}
+/// A picture where text goes, as in `Text(Image(systemName: "star"))`.
+impl From<Image> for LocalizedStringResource {
+    fn from(image: Image) -> Self {
+        LocalizedStringResource { source: Source::Image(Box::new(image)), arguments: Vec::new() }
+    }
+}
 macro_rules! verbatim {
     ($([$($generics:tt)*] $ty:ty),* $(,)?) => {$(
         impl<$($generics)*> From<$ty> for LocalizedStringResource {
@@ -313,7 +457,7 @@ macro_rules! verbatim {
         }
     )*};
 }
-verbatim!([] &String, [] char, [T: Display] State<T>, [T: Display] Binding<T>);
+verbatim!([] &String, [] char, [T: Display] State<T>, [T: Display] Binding<T>, [T: Display + AppStorageValue] AppStorage<T>);
 verbatim!([] i8, [] i16, [] i32, [] i64, [] isize, [] u8, [] u16, [] u32, [] u64, [] usize, [] f32, [] f64);
 /// In the language of the app.
 impl Display for LocalizedStringResource {
@@ -381,11 +525,19 @@ pub(crate) fn spoken(words: &str, locale: &Locale, arguments: &[&str]) -> String
 
 // Images
 
-/// A picture from the app's `resources/images`, in every appearance and scale it has.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// A picture from the app's `resources/images`, in every appearance and scale it
+/// has, or an icon from `resources/icons`.
+#[derive(Clone, Copy, PartialEq)]
 pub struct ImageResource {
     name: &'static str,
-    variants: &'static [ImageVariant],
+    kind: Kind,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Bitmap(&'static [ImageVariant]),
+    /// For light and for dark appearance.
+    Drawing(&'static VectorImage, &'static VectorImage),
+    Icon(&'static VectorImage),
 }
 #[doc(hidden)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -395,32 +547,50 @@ pub struct ImageVariant {
     pub scale: u8,
     pub data: &'static [u8],
 }
+/// What there is to draw of a resource.
+pub(crate) enum Loaded {
+    /// With its pixels per point.
+    Picture(Rc<Picture>, f64),
+    Drawing(&'static VectorImage),
+    /// Takes the size and the colour of text.
+    Icon(&'static VectorImage),
+}
 impl ImageResource {
     #[doc(hidden)]
     pub const fn generated(name: &'static str, variants: &'static [ImageVariant]) -> Self {
-        ImageResource { name, variants }
+        ImageResource { name, kind: Kind::Bitmap(variants) }
+    }
+    #[doc(hidden)]
+    pub const fn drawing(name: &'static str, light: &'static VectorImage, dark: &'static VectorImage) -> Self {
+        ImageResource { name, kind: Kind::Drawing(light, dark) }
+    }
+    #[doc(hidden)]
+    pub const fn icon(name: &'static str, icon: &'static VectorImage) -> Self {
+        ImageResource { name, kind: Kind::Icon(icon) }
     }
     pub(crate) fn name(&self) -> &'static str {
         self.name
     }
 
-    /// The picture for an appearance and a screen, and its pixels per point.
-    pub(crate) fn load(&self, dark: bool, display_scale: f64) -> (ImageData, f64) {
+    /// The version for an appearance and a screen.
+    pub(crate) fn load(&self, dark: bool, display_scale: f64) -> Loaded {
+        let variants = match self.kind {
+            Kind::Bitmap(variants) => variants,
+            Kind::Drawing(light, night) => return Loaded::Drawing(if dark { night } else { light }),
+            Kind::Icon(icon) => return Loaded::Icon(icon),
+        };
         // Anything without a dark version looks the same in the dark.
-        let dark = dark && self.variants.iter().any(|v| v.dark);
-        let candidates = || self.variants.iter().filter(|v| v.dark == dark);
+        let dark = dark && variants.iter().any(|v| v.dark);
+        let candidates = || variants.iter().filter(|v| v.dark == dark);
         let sharp = candidates().filter(|v| f64::from(v.scale) >= display_scale).min_by_key(|v| v.scale);
         let variant = sharp.or_else(|| candidates().max_by_key(|v| v.scale)).expect("an image has a version for light appearance");
-        (self.decoded(variant.data), f64::from(variant.scale))
+        let picture = Picture::bundled(variant.data).unwrap_or_else(|e| panic!("image `{}`: {e}", self.name));
+        Loaded::Picture(picture, f64::from(variant.scale))
     }
-
-    /// Decodes a file once. Views are rebuilt all the time, and the renderer
-    /// recognises a picture by its buffer.
-    fn decoded(&self, data: &'static [u8]) -> ImageData {
-        thread_local! {
-            static DECODED: RefCell<HashMap<*const u8, ImageData>> = RefCell::default();
-        }
-        DECODED.with_borrow_mut(|d| d.entry(data.as_ptr()).or_insert_with(|| decode(data).unwrap_or_else(|e| panic!("image `{}`: {e}", self.name))).clone())
+}
+impl std::hash::Hash for ImageResource {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.name.hash(h);
     }
 }
 impl std::fmt::Debug for ImageResource {
@@ -429,16 +599,11 @@ impl std::fmt::Debug for ImageResource {
     }
 }
 
-/// Decodes PNG or JPEG data.
-pub(crate) fn decode(bytes: &[u8]) -> Result<ImageData, String> {
-    let decoded = image::load_from_memory(bytes).map_err(|e| e.to_string())?.into_rgba8();
-    let (width, height) = decoded.dimensions();
-    Ok(from_rgba(decoded.into_raw(), width, height))
-}
-pub(crate) fn from_rgba(pixels: Vec<u8>, width: u32, height: u32) -> ImageData {
-    let data = Blob::new(Arc::new(pixels));
-    ImageData { data, format: ImageFormat::Rgba8, alpha_type: ImageAlphaType::Alpha, width, height }
-}
+#[doc(hidden)]
+pub use crate::picture::{VectorImage, VectorPaint, VectorPath, VectorStroke};
+/// A font file from `resources/fonts`.
+#[doc(hidden)]
+pub use crate::text::BundledFont;
 
 #[cfg(test)]
 mod tests {

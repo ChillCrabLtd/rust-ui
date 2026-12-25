@@ -6,16 +6,17 @@ use crate::animation::Animation;
 use crate::contest::{Contest, Outcome};
 use crate::editing::{Editor, TextEvent};
 use crate::element::*;
-use crate::env::Env;
+use crate::env::{Env, ScenePhase};
 use crate::geometry::*;
 use crate::resource::Locale;
 use crate::scene::Scene;
-use crate::state::{self, Mark};
+use crate::state::{self, Mark, Observed};
 use crate::style::{Axis, Color, ColorScheme};
 use crate::task;
 use crate::text::TextSystem;
 use crate::view::{AnyView, View};
 use crate::views;
+use std::any::TypeId;
 use std::cell::{Cell, RefCell, RefMut};
 use std::rc::Rc;
 
@@ -61,6 +62,8 @@ pub struct Host {
     contest: Contest,
     /// Callbacks for when animations are done, and when that is.
     completions: Vec<(f64, Box<dyn FnOnce()>)>,
+    /// In the environment as it is, so that only views that read it run again.
+    phase: Rc<Observed<Rc<ScenePhase>>>,
     scene: Scene,
     /// The count of calls to [`state::invalidate`] that has been dealt with.
     invalidations: u64,
@@ -92,6 +95,7 @@ impl Host {
             display_scale: 1.0,
             contest: Contest::default(),
             completions: Vec::new(),
+            phase: Rc::new(Observed::new(Rc::default())),
             scene: Scene::default(),
             invalidations: state::invalidations(),
             changed: true,
@@ -156,13 +160,26 @@ impl Host {
             self.changed = true;
         }
     }
+    /// Tells the app what its window is doing. What it does about that is done
+    /// when this returns, as there may be no other frame.
+    pub fn set_scene_phase(&mut self, phase: ScenePhase) {
+        if self.phase.peek(|p| **p) != phase {
+            self.phase.set(phase);
+            if self.tree.is_some() {
+                self.settle();
+            }
+        }
+    }
+    pub fn scene_phase(&self) -> ScenePhase {
+        self.phase.peek(|p| **p)
+    }
     /// The appearance in use, which the app may have overridden.
     pub fn color_scheme(&self) -> ColorScheme {
         self.scheme
     }
     /// Whether a text field has focus.
     pub fn wants_keyboard(&self) -> bool {
-        focus().is_some()
+        self.focused_field().is_some_and(|f| f.traits().editable)
     }
     /// The text field that has focus.
     pub fn focused_field(&self) -> Option<Rc<Editor>> {
@@ -280,6 +297,7 @@ impl Host {
         views::drops::begin_frame();
         let mut text = measuring_text();
         let mut cx = PaintCx::new(&self.store, &mut text, &mut self.scene, self.window);
+        cx.display_scale = self.display_scale;
         cx.fill_rect(cx.bounds(), Color::SYSTEM_BACKGROUND.resolve(self.scheme));
         if let Some(tree) = &self.tree {
             tree.paint(&mut cx);
@@ -336,14 +354,16 @@ impl Host {
     fn build(&mut self, tree: &mut Node) {
         // The content decides the appearance, which decides how to build it.
         for _ in 0..2 {
-            let env = Rc::new(Env {
+            let mut env = Env {
                 scheme: self.scheme,
                 settings: self.settings,
                 direction: self.locale.layout_direction(),
                 locale: self.locale.clone(),
                 display_scale: self.display_scale,
                 ..Env::default()
-            });
+            };
+            env.insert(self.phase.clone(), TypeId::of::<ScenePhase>());
+            let env = Rc::new(env);
             if tree.children.is_empty() {
                 let root = |root: Rc<dyn Fn() -> AnyView>, cx: &mut BuildCx| cx.scope("root", |cx| views::VStack(root()).build(cx));
                 tree.children = self.store.build_root(self.root.clone(), root, env);
@@ -465,8 +485,11 @@ impl Host {
         if let TextEvent::Tab { back } = event {
             // In reading order.
             let place = |e: &Editor| e.frame.get() * Point::ZERO;
-            let mut fields: Vec<&Rc<Editor>> = self.store.fields.values().collect();
+            let mut fields: Vec<&Rc<Editor>> = self.store.fields.values().filter(|f| f.traits().editable).collect();
             fields.sort_by(|a, b| (place(a).y, place(a).x).partial_cmp(&(place(b).y, place(b).x)).unwrap_or(std::cmp::Ordering::Equal));
+            if fields.is_empty() {
+                return;
+            }
             let at = fields.iter().position(|f| Rc::ptr_eq(f, &field)).unwrap_or(0);
             let step = if back { fields.len() - 1 } else { 1 };
             fields[(at + step) % fields.len()].focus();

@@ -67,9 +67,11 @@ impl App {
     }
 }
 
-/// Blue on grey, as iOS draws bordered buttons, and white where the banner is pink.
+/// Blue on grey, as iOS draws bordered buttons, the grey prompt of a search on glass,
+/// and white where the banner is pink.
 /// Apple's own audit has the same to say about such buttons.
-const PALE: [&str; 9] = [
+const PALE: [&str; 10] = [
+    "Fruit",
     "Put it back",
     "0 likes",
     "Less",
@@ -81,8 +83,9 @@ const PALE: [&str; 9] = [
     "Write once, beautiful on both",
 ];
 
-/// Buttons that are only a line of text, and as high as that on iOS too.
-const SMALL: [&str; 3] = ["More", "Open a web page", "Share…"];
+/// Buttons that are only a line of text, and as high as that on iOS too, and a link
+/// in the middle of a text.
+const SMALL: [&str; 4] = ["springs", "More", "Open a web page", "Share…"];
 /// The pages about lists, pickers and other parts of apps.
 const PARTS: [&str; 17] = [
     "Swipe, refresh, edit",
@@ -126,6 +129,23 @@ const MOTION: [&str; 18] = [
     "Soft and hard edges",
 ];
 
+/// The pages about text, pictures, charts, values and search.
+const CONTENT: [&str; 13] = [
+    "Styled text",
+    "Fonts",
+    "Text that fits",
+    "From the web",
+    "Drawings and icons",
+    "Bar charts",
+    "Lines and areas",
+    "Pies",
+    "Kept values",
+    "Numbers to type",
+    "Search",
+    "Bars that go away",
+    "Groups that open",
+];
+
 const TABS: [&str; 4] = ["Home", "Controls", "Motion", "Settings"];
 
 #[test]
@@ -159,6 +179,11 @@ fn every_screen_passes_the_audit() {
         app.open(page);
         issues.extend(app.audit(page));
     }
+    for page in CONTENT {
+        let mut app = App::with(Snapshot::default(), || NavigationStack(showcase::content::ContentTour()));
+        app.open(page);
+        issues.extend(app.audit(page));
+    }
     issues.retain(|i| !PALE.iter().any(|name| i.contains(&format!("Contrast {name:?}"))));
     issues.retain(|i| !SMALL.iter().any(|name| i.contains(&format!("HitRegion {name:?}"))));
     assert!(issues.is_empty(), "{issues:#?}");
@@ -176,6 +201,11 @@ fn the_largest_text_stays_on_screen() {
         }
         for page in MOTION {
             let mut app = App::with(shot(), move || NavigationStack(showcase::motion::MotionTour()).environment(direction));
+            app.open(page);
+            app.nothing_sticks_out(page);
+        }
+        for page in CONTENT {
+            let mut app = App::with(shot(), move || NavigationStack(showcase::content::ContentTour()).environment(direction));
             app.open(page);
             app.nothing_sticks_out(page);
         }

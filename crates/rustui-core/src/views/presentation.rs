@@ -563,9 +563,8 @@ pub(crate) fn dialog(title: LocalizedStringResource, message: impl View, actions
 #[derive(Clone)]
 pub(crate) struct Message(pub LocalizedStringResource);
 primitive!([] Message, |this, cx| {
-    let text = this.0.resolve(&cx.env.locale);
-    if !text.is_empty() {
-        Text(text).build(cx);
+    if !this.0.plain(&cx.env.locale).is_empty() {
+        Text(this.0).build(cx);
     }
 });
 /// A stack that takes no space when nothing is in it.

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 24">
+  <!-- Drawn for this app; free to use like the rest of it. -->
+  <g fill="none" stroke="#000" stroke-width="2" stroke-linecap="round">
+    <path d="M2 8C6 3 10 3 14 8S22 13 26 8S32 4 34 6"/>
+    <path d="M2 17C6 12 10 12 14 17S22 22 26 17S32 13 34 15" opacity="0.5"/>
+  </g>
+</svg>

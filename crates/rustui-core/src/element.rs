@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 /// Structural identity.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Id(u64);
+pub struct Id(pub(crate) u64);
 impl Id {
     pub(crate) const ROOT: Id = Id(0x9E37_79B9_7F4A_7C15);
     pub(crate) fn child(self, key: impl Hash) -> Id {
@@ -716,7 +716,7 @@ impl Node {
             // A tap beside the content of a list row still activates the row.
             self.first_gesture(to_window * Affine::translate(-self.frame.origin().to_vec2()), out);
         }
-        let gesture = self.el.gesture(self);
+        let gesture = self.el.gesture(self).filter(|_| self.el.takes_touch_at(local));
         if !child && !(inside && (gesture.is_some() || self.el.is_opaque())) {
             return !out.is_empty() && inside;
         }
@@ -881,6 +881,10 @@ pub(crate) trait Element: 'static {
     fn animatable(&self, out: &mut Vec<f64>) {}
     fn gesture(&self, n: &Node) -> Option<Gesture> {
         None
+    }
+    /// Whether its gesture is for a touch at this point of the view.
+    fn takes_touch_at(&self, at: Point) -> bool {
+        true
     }
     /// Blocks touches from reaching what is behind.
     fn is_opaque(&self) -> bool {
@@ -1270,6 +1274,8 @@ pub struct PaintCx<'a> {
     pub(crate) text: &'a mut TextSystem,
     pub(crate) scene: &'a mut Scene,
     pub(crate) transform: Affine,
+    /// Pixels per point of the screen.
+    pub(crate) display_scale: f64,
     /// Visible window area.
     pub(crate) clip: Rect,
     /// The clip and opacity to return to as layers end.
@@ -1314,6 +1320,7 @@ impl<'a> PaintCx<'a> {
             text,
             scene,
             transform: Affine::IDENTITY,
+            display_scale: 1.0,
             clip: Rect::from_origin_size(Point::ZERO, window),
             layers: Vec::new(),
             alpha: 1.0,

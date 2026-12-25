@@ -10,7 +10,7 @@ use crate::geometry::*;
 use crate::resource::Locale;
 use crate::state::{Binding, Scope, request_repaint};
 use crate::style::{Font, TextAlignment};
-use crate::text::{ShapedSpan, TextLayout, TextSystem};
+use crate::text::{Paragraph, ShapedSpan, TextLayout, TextSystem};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -66,6 +66,8 @@ pub struct InputTraits {
     pub secure: bool,
     /// Return starts a new line instead of submitting.
     pub multiline: bool,
+    /// False for text that can only be selected and copied.
+    pub editable: bool,
 }
 impl Default for InputTraits {
     fn default() -> Self {
@@ -77,6 +79,7 @@ impl Default for InputTraits {
             content: None,
             secure: false,
             multiline: false,
+            editable: true,
         }
     }
 }
@@ -249,11 +252,13 @@ impl PartialEq for FocusLink {
 }
 
 /// How a field was last built.
+#[derive(Clone)]
 pub(crate) struct Setup {
     pub scope: Scope,
     pub value: Binding<String>,
     pub font: Font,
     pub align: TextAlignment,
+    pub line_spacing: f64,
     pub traits: InputTraits,
     /// The actions of `.on_submit`, innermost first.
     pub submit: Vec<Rc<dyn Fn()>>,
@@ -278,6 +283,8 @@ pub struct Editor {
     /// The end of the selection that stays, and the one that moves: the caret.
     selection: Cell<(usize, usize)>,
     marked: Cell<Option<(usize, usize)>>,
+    /// How text that is not edited here was laid out, whatever is in it.
+    pub(crate) laid_out: RefCell<Option<Rc<TextLayout>>>,
     history: RefCell<History>,
     /// When the caret last moved; it stays solid for a moment after that.
     pub(crate) touched: Cell<Option<f64>>,
@@ -314,6 +321,7 @@ impl Editor {
             placement: Cell::default(),
             selection: Cell::default(),
             marked: Cell::default(),
+            laid_out: RefCell::default(),
             history: RefCell::default(),
             touched: Cell::default(),
             reveal: Cell::default(),
@@ -433,6 +441,9 @@ impl Editor {
 
     /// Replaces `range` and puts the selection at `ends`.
     fn change(&self, range: Range<usize>, with: &str, ends: (usize, usize), kind: Change) {
+        if !self.traits().editable {
+            return;
+        }
         let mut text = self.text();
         let before = Moment { selection: self.ends(&text), text: text.clone() };
         text.replace_range(range.clone(), with);
@@ -560,6 +571,7 @@ impl Editor {
         let text = self.text();
         let (selected, secure) = (!self.selection_in(&text).is_empty(), self.traits().secure);
         match command {
+            EditCommand::Cut | EditCommand::Paste | EditCommand::Undo | EditCommand::Redo if !self.traits().editable => false,
             EditCommand::Cut | EditCommand::Copy => selected && !secure,
             EditCommand::Paste => pasteboard().has_text(),
             EditCommand::Select => !selected && !text.is_empty() && !secure,
@@ -576,7 +588,8 @@ impl Editor {
         let selection = self.selection_in(&text);
         match command {
             EditCommand::Copy => {
-                pasteboard().write(&text[selection]);
+                // Pictures are not text.
+                pasteboard().write(&text[selection].replace(crate::text::PICTURE, ""));
                 self.close_menu();
             }
             EditCommand::Cut => {
@@ -685,7 +698,7 @@ impl Editor {
     }
     /// Brings the focus state and the focus itself in line. Returns what is to
     /// be written to the state once views have been built.
-    pub(crate) fn sync_focus(&self) -> Vec<Rc<dyn Fn()>> {
+    pub(crate) fn sync_focus(self: &Rc<Self>) -> Vec<Rc<dyn Fn()>> {
         let (links, scope) = {
             let s = self.setup.borrow();
             (s.links.clone(), s.scope)
@@ -709,17 +722,21 @@ impl Editor {
             }
             return Vec::new();
         }
-        self.linked.set(has);
-        let stale = links.into_iter().filter(|l| (l.is_on)() != has);
-        stale
-            .map(|l| {
-                Rc::new(move || {
-                    if (l.is_on)() != has {
-                        (l.set)(has)
-                    }
-                }) as Rc<dyn Fn()>
-            })
-            .collect()
+        let stale: Vec<_> = links.into_iter().filter(|l| (l.is_on)() != has).collect();
+        if stale.is_empty() {
+            self.linked.set(has);
+        }
+        // In line only once it is written, as the field may be built again before.
+        let write = |l: FocusLink| {
+            let this = self.clone();
+            Rc::new(move || {
+                this.linked.set(has);
+                if (l.is_on)() != has {
+                    (l.set)(has)
+                }
+            }) as Rc<dyn Fn()>
+        };
+        stale.into_iter().map(write).collect()
     }
 
     // Geometry
@@ -735,13 +752,16 @@ impl Editor {
         if self.traits().secure { text.grapheme_indices(true).nth(i / '•'.len_utf8()).map_or(text.len(), |(at, _)| at) } else { floor(text, i) }
     }
     pub(crate) fn layout(&self, text: &str, wrap: Option<f64>, system: &mut TextSystem) -> Rc<TextLayout> {
-        let (font, align) = {
+        if let Some(own) = self.laid_out.borrow().clone() {
+            return own;
+        }
+        let (font, align, line_spacing) = {
             let s = self.setup.borrow();
-            (s.font, s.align)
+            (s.font, s.align, s.line_spacing)
         };
         // Lines that do not wrap are placed by the field.
         let align = if wrap.is_some() { align } else { TextAlignment::Leading };
-        system.layout(&[ShapedSpan { text: self.shown(text), font }], wrap, usize::MAX, align)
+        system.layout(&[ShapedSpan::new(self.shown(text), font)], wrap, &Paragraph { line_spacing, ..Paragraph::new(usize::MAX, align) })
     }
     fn with_layout<R>(&self, text: &str, f: impl FnOnce(&TextLayout) -> R) -> R {
         let layout = self.layout(text, self.placement.get().wrap, &mut crate::host::measuring_text());
@@ -809,6 +829,15 @@ impl Editor {
         if !self.text().is_empty() {
             self.open_menu();
         }
+    }
+    /// Selects the word at a point, or goes on to the one that a finger has moved to.
+    pub(crate) fn select_words(&self, from: Point, to: Point) {
+        let text = self.text();
+        let (a, b) = (word_around(&text, self.index_at(from)), word_around(&text, self.index_at(to)));
+        if !self.is_focused() {
+            set_focus(Some(self.setup.borrow().scope));
+        }
+        self.set_ends(a.start.min(b.start), a.end.max(b.end));
     }
     /// Moves the caret, or one end of the selection, along with a finger.
     pub(crate) fn hold(&self, at: Point, end: Option<HeldEnd>) {

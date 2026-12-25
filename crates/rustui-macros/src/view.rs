@@ -10,6 +10,8 @@ enum Kind {
     /// With its first value, and the animation back to it.
     GestureState(Box<Expr>, Option<Box<Expr>>),
     Namespace,
+    /// Kept by the app or by its window, with the key and a default.
+    Stored(syn::Ident, Box<Expr>, Option<Box<Expr>>),
     /// With the key, for values that have one.
     Environment(Option<syn::Path>),
 }
@@ -63,10 +65,21 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
                     Some(e) => quote!(#e),
                     None => quote!(::core::default::Default::default()),
                 };
+                let equality = equality(&ty);
                 // Before the parameters move into the struct, so it can use them.
-                states.push(quote!(let #name = ::rustui::state::State::<#ty>::new(#initial);));
+                states.push(quote!(let #name = ::rustui::state::State::<#ty>::comparing(#initial, #equality);));
                 values.push(quote!(#name));
                 binds.push(quote!(cx.state(&mut self.#name);));
+            }
+            Kind::Stored(place, key, default) => {
+                f.ty = syn::parse_quote!(::rustui::state::AppStorage<#ty>);
+                let default = match default {
+                    Some(e) if is_string(&ty) => quote!(::core::convert::Into::<#ty>::into(#e)),
+                    Some(e) => quote!(#e),
+                    None => quote!(::core::default::Default::default()),
+                };
+                states.push(quote!(let #name = ::rustui::state::AppStorage::<#ty>::new(::rustui::storage::Place::#place, #key, #default);));
+                values.push(quote!(#name));
             }
             Kind::StateObject(initial) => {
                 f.ty = syn::parse_quote!(::rustui::state::StateObject<#ty>);
@@ -136,6 +149,15 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
     })
 }
 
+/// `==` for a type, if it has one.
+pub fn equality(ty: &Type) -> TokenStream {
+    quote!({
+        #[allow(unused_imports)]
+        use ::rustui::state::{HasEquality as _, HasNoEquality as _};
+        (&&::rustui::state::Equality::<#ty>(::core::marker::PhantomData)).same()
+    })
+}
+
 fn mentions(code: &TokenStream, name: &syn::Ident) -> bool {
     code.clone().into_iter().any(|t| match t {
         proc_macro2::TokenTree::Ident(i) => i == *name,
@@ -189,6 +211,23 @@ fn take_kind(f: &mut syn::Field) -> Result<Kind> {
                 },
             };
             if a.path().is_ident("state") { Kind::State(initial) } else { Kind::StateObject(initial) }
+        } else if a.path().is_ident("app_storage") || a.path().is_ident("scene_storage") {
+            let place = syn::Ident::new(if a.path().is_ident("app_storage") { "App" } else { "Scene" }, a.span());
+            let args = a.parse_args_with(syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated);
+            match args.map(|a| a.into_iter().map(Box::new).collect::<Vec<_>>()) {
+                Ok(args) if (1..=2).contains(&args.len()) => {
+                    let mut args = args.into_iter();
+                    Kind::Stored(place, args.next().expect("there is one"), args.next())
+                }
+                Ok(_) => {
+                    error = Some(syn::Error::new(a.span(), "this needs a key and perhaps a default, such as `#[app_storage(\"name\", \"Nobody\")]`"));
+                    return false;
+                }
+                Err(e) => {
+                    error = Some(e);
+                    return false;
+                }
+            }
         } else if a.path().is_ident("binding") {
             Kind::Binding
         } else if a.path().is_ident("environment") {

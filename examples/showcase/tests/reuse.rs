@@ -129,6 +129,7 @@ enum Screen {
     Data,
     Parts,
     Motion,
+    Content,
 }
 
 /// Plays the inputs, and returns what every frame drew.
@@ -138,6 +139,7 @@ fn play(inputs: Vec<Input>, screen: Screen, reuse: bool) -> Vec<Vec<String>> {
         let device = Snapshot::default();
         let mut h = match screen {
             Screen::App => device.host(showcase::Showcase),
+            Screen::Content => device.host(|| NavigationStack(showcase::content::ContentTour())),
             Screen::Data => device.host(|| NavigationStack(showcase::data::DataTour())),
             Screen::Motion => device.host(|| NavigationStack(showcase::motion::MotionTour())),
             Screen::Parts => device.host(|| NavigationStack(showcase::parts::PartsTour())),
@@ -207,6 +209,11 @@ fn nor_for_lists_sheets_and_the_other_parts() {
 fn nor_for_gestures_animation_and_graphics() {
     showcase::data::STEADY.store(true, std::sync::atomic::Ordering::Relaxed);
     compare(Screen::Motion);
+}
+
+#[test]
+fn nor_for_text_pictures_charts_and_search() {
+    compare(Screen::Content);
 }
 
 fn compare(screen: Screen) {

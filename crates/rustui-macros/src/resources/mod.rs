@@ -3,6 +3,7 @@
 //! file does not make every other name unknown as well.
 
 mod assets;
+mod drawings;
 mod strings;
 
 use proc_macro2::{Ident, Span, TokenStream};
@@ -26,6 +27,7 @@ struct Output<'a> {
     images: BTreeMap<String, Item>,
     strings: BTreeMap<String, Item>,
     catalog: Option<TokenStream>,
+    fonts: Vec<TokenStream>,
     /// Files whose changes must cause a new build.
     watched: Vec<String>,
     errors: Vec<String>,
@@ -40,14 +42,17 @@ type Result<T> = std::result::Result<T, String>;
 
 impl<'a> Output<'a> {
     fn new(root: &'a Path) -> Self {
-        Output { root, colors: BTreeMap::new(), images: BTreeMap::new(), strings: BTreeMap::new(), catalog: None, watched: Vec::new(), errors: Vec::new() }
+        let (colors, images, strings) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        Output { root, colors, images, strings, catalog: None, fonts: Vec::new(), watched: Vec::new(), errors: Vec::new() }
     }
 
     fn read_folder(&mut self, folder: &Path, name: &str) {
         if !folder.is_dir() {
             return self.error(
                 folder,
-                format!("there is no `{name}` folder next to Cargo.toml; create it, and put `colors.toml`, `images/` or `strings/en.toml` in it"),
+                format!(
+                    "there is no `{name}` folder next to Cargo.toml; create it, and put `colors.toml`, `images/`, `icons/`, `fonts/` or `strings/en.toml` in it"
+                ),
             );
         }
         for path in self.entries(folder) {
@@ -58,6 +63,8 @@ impl<'a> Output<'a> {
                     }
                 }
                 "images" if path.is_dir() => self.read_images(&path),
+                "icons" if path.is_dir() => self.read_icons(&path),
+                "fonts" if path.is_dir() => self.read_fonts(&path),
                 "strings" if path.is_dir() => {
                     let source = self.source_language();
                     self.read_strings(&path, &source);
@@ -66,7 +73,7 @@ impl<'a> Output<'a> {
                 "icon.png" | "icon.dark.png" => {}
                 _ => self.error(
                     &path,
-                    "only `colors.toml`, `images/`, `strings/`, `icon.png` and `icon.dark.png` are read from this folder; keep other files elsewhere and load them with `include_bytes!`",
+                    "only `colors.toml`, `images/`, `icons/`, `fonts/`, `strings/`, `icon.png` and `icon.dark.png` are read from this folder; keep other files elsewhere and load them with `include_bytes!`",
                 ),
             }
         }
@@ -108,7 +115,7 @@ impl<'a> Output<'a> {
     }
 
     fn finish(self) -> TokenStream {
-        let Output { colors, images, strings, catalog, watched, errors, .. } = self;
+        let Output { colors, images, strings, catalog, fonts, watched, errors, .. } = self;
         let checks = colors.iter().map(|(name, item)| {
             let (name, message) = (constant(name), format!("{}: `Color::{name}` is a built-in colour; rename this one", item.origin));
             quote!(
@@ -139,6 +146,7 @@ impl<'a> Output<'a> {
                     impl AppStrings for ::rustui::resource::LocalizedStringResource {}
                     #checks
                     #catalog
+                    #(#fonts)*
                     #(const _: &[u8] = ::core::include_bytes!(#watched);)*
                     #(::core::compile_error!(#errors);)*
                 }
@@ -154,6 +162,10 @@ fn file_name(path: &Path) -> &str {
 }
 fn extension(path: &Path) -> &str {
     path.extension().and_then(|n| n.to_str()).unwrap_or_default()
+}
+/// A file that says under which licence the others are.
+fn is_notice(path: &Path) -> bool {
+    ["txt", "md"].contains(&extension(path))
 }
 fn utf8(path: &Path) -> Result<String> {
     path.to_str().map(String::from).ok_or("the path has to be valid UTF-8".into())
@@ -246,6 +258,6 @@ mod tests {
     fn files_that_would_be_ignored_are_errors() {
         let (_, errors) = generate("files", &[("logo.png", ""), ("strings.toml", ""), ("icon.png", ""), (".DS_Store", "")]);
         assert_eq!(errors.len(), 2, "{errors:#?}");
-        assert!(errors[0].starts_with("resources/logo.png: only `colors.toml`, `images/`, `strings/`, `icon.png`"), "{errors:#?}");
+        assert!(errors[0].starts_with("resources/logo.png: only `colors.toml`, `images/`, `icons/`"), "{errors:#?}");
     }
 }

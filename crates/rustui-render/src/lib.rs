@@ -654,7 +654,8 @@ impl Canvas {
                 // Pictures, unlike outlines, are drawn from an atlas only.
                 b = b.atlas_cache(has_pictures(run.font.data.data(), run.font.index));
                 if run.skew != 0.0 {
-                    b = b.glyph_transform(Affine::skew(f64::from(run.skew).to_radians().tan(), 0.0));
+                    // To the right above the baseline, which has a smaller y.
+                    b = b.glyph_transform(Affine::skew(-f64::from(run.skew).to_radians().tan(), 0.0));
                 }
                 // A glyph the font cannot draw is left blank; the rest still show.
                 let _ = b.fill_glyphs(run.glyphs.iter().map(|g| glifo::Glyph { id: g.id, x: g.x, y: g.y }));
@@ -795,7 +796,10 @@ impl Snapshot {
         let size = ((self.size.width * self.scale) as u32, (self.size.height * self.scale) as u32);
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let target = gpu.texture("snapshot", size, format, Usage::RENDER_ATTACHMENT | Usage::TEXTURE_BINDING | Usage::COPY_SRC);
+        // A picture that is still being decoded would be missing.
+        rustui_core::picture::decode_at_once(true);
         let (scene, _) = host.frame(time);
+        rustui_core::picture::decode_at_once(false);
         RENDERER.with_borrow_mut(|r| r.get_or_insert_with(|| ManuallyDrop::new(Renderer::new(gpu, format))).render(scene, self.scale, &target));
         (size.0, size.1, read(gpu, &target))
     }

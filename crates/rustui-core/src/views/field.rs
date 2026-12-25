@@ -8,12 +8,13 @@ use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::animation::Animation;
 use crate::editing::{EditCommand, Editor, HeldEnd, InputTraits, Placement, Setup, has_system_menu};
 use crate::element::*;
+use crate::format::{FormatStyle, FormattedValue};
 use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
 use crate::scene::DrawOp;
 use crate::state::Binding;
 use crate::style::*;
-use crate::text::ShapedSpan;
+use crate::text::{Paragraph, ShapedSpan, TextLayout};
 use crate::view::{View, component};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -86,6 +87,60 @@ impl TextField {
     }
 }
 
+/// A field for a number, an amount of money, a percentage or a date. In `ui!`:
+/// `TextField("Price", value: $price, format: .currency(code: "EUR"))`.
+///
+/// The value changes with every key as long as it can be read. The text is put
+/// in order when the field loses focus.
+#[derive(Clone)]
+pub struct FormattedField<T: 'static> {
+    placeholder: LocalizedStringResource,
+    value: Binding<T>,
+    style: FormatStyle,
+}
+#[allow(non_snake_case)]
+pub fn FormattedField<T: FormattedValue>(
+    placeholder: impl Into<LocalizedStringResource>,
+    value: impl Into<Binding<T>>,
+    style: FormatStyle,
+) -> FormattedField<T> {
+    FormattedField { placeholder: placeholder.into(), value: value.into(), style }
+}
+component!([T: FormattedValue] FormattedField<T>, |this, cx| {
+    // What was typed since the field got focus.
+    let typed = cx.state(None::<String>);
+    let focused = cx.scope("focus", |cx| cx.state(false));
+    let FormattedField { value, style, placeholder } = this;
+    let locale = cx.env.locale.clone();
+    let write = {
+        let (value, style, locale) = (value.clone(), style.clone(), locale.clone());
+        move || value.get().input().map(|v| style.format(v, &locale)).unwrap_or_default()
+    };
+    let read = move |text: &str| {
+        let empty = text.trim().is_empty().then(T::empty).flatten();
+        if let Some(v) = empty.or_else(|| style.parse(text, &locale).and_then(T::output)) {
+            value.set(v);
+        }
+    };
+    let (read, shown) = (Rc::new(read), write.clone());
+    let change = read.clone();
+    let text = Binding::new(
+        move || typed.get().unwrap_or_else(&shown),
+        move |text: String| {
+            change(&text);
+            typed.set(Some(text));
+        },
+    );
+    let field = TextField(placeholder, text).focused(focused).on_change(focused.get(), move |_, now| {
+        if !now && typed.get().is_some() {
+            typed.set(None);
+            // A price of 9.505 is one of 9.50 now, as that is what it says.
+            read(&write());
+        }
+    });
+    field.build(cx);
+});
+
 component!([] TextField, |this, cx| {
     let (env, id) = (cx.env.clone(), cx.id);
     let font = env.resolved_font();
@@ -96,6 +151,7 @@ component!([] TextField, |this, cx| {
         value: this.text,
         font,
         align,
+        line_spacing: env.text.line_spacing,
         traits: InputTraits { secure: this.secure, multiline: this.kind != Kind::Line, ..env.input },
         submit: env.submit.clone(),
         links: env.focus_links.clone(),
@@ -125,7 +181,7 @@ component!([] TextField, |this, cx| {
         editor: editor.clone(),
         text: editor.text(),
         focused,
-        placeholder: ShapedSpan { text: this.placeholder.resolve(&env.locale), font },
+        placeholder: ShapedSpan::new(this.placeholder.plain(&env.locale), font),
         color: color.resolve(env.look()),
         faint: Color::TERTIARY.resolve(env.look()),
         colors,
@@ -137,19 +193,22 @@ component!([] TextField, |this, cx| {
         Kind::Line => text,
         _ => Node::new(id.child("scroll"), ScrollEl::for_text(scroll, env.scheme), vec![text]),
     };
+    // Building can go on during layout, when text cannot be measured here.
+    let line = if font.line_height > 0.0 { Some(font.line_height) } else { None };
     let bordered = env.text_field_style == TextFieldStyle::RoundedBorder;
     let inset = match this.height {
-        Some(h) => (0.0, (h - font.line_height) / 2.0),
+        Some(h) => (0.0, (h - line.unwrap_or(font.size * 1.2)) / 2.0),
         None if this.kind == Kind::Page => (5.0, 8.0),
         None if bordered => (8.0, 6.0),
         None => (0.0, 0.0),
     };
     let el = FieldEl {
         editor: editor.clone(),
-        label: this.placeholder.resolve(&env.locale),
+        label: this.placeholder.plain(&env.locale),
         kind: this.kind,
         inset,
-        line: font.line_height,
+        font,
+        spacing: env.text.line_spacing,
         lines: (env.min_lines, env.line_limit),
         disabled: env.disabled,
         on_focus: this.on_focus,
@@ -193,8 +252,9 @@ struct FieldEl {
     label: String,
     kind: Kind,
     inset: (f64, f64),
-    /// Height of a line.
-    line: f64,
+    font: Font,
+    /// Between lines.
+    spacing: f64,
     lines: (usize, Option<usize>),
     disabled: bool,
     on_focus: Option<Rc<dyn Fn()>>,
@@ -211,12 +271,14 @@ impl Element for FieldEl {
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let width = p.width.unwrap_or(200.0);
         let around = 2.0 * self.inset.1;
+        let line = cx.text.line_height(self.font);
+        let lines = |n: usize| n as f64 * line + (n as f64 - 1.0) * self.spacing;
         let tall = |cx: &mut LayoutCx| n.children[0].measure(Proposal::new(self.room(Size::new(width, 0.0)).width, None), cx).height;
         let height = match self.kind {
-            Kind::Line => self.line + around,
+            Kind::Line => line + around,
             Kind::Growing => {
-                let most = self.lines.1.map_or(f64::INFINITY, |n| n.max(1) as f64 * self.line);
-                tall(cx).max(self.lines.0 as f64 * self.line).min(most) + around
+                let most = self.lines.1.map_or(f64::INFINITY, |n| lines(n.max(1)));
+                tall(cx).max(lines(self.lines.0)).min(most) + around
             }
             Kind::Page => p.height.unwrap_or_else(|| tall(cx) + around),
         };
@@ -301,13 +363,13 @@ impl TextArea {
     }
     fn placeholder(&self, width: f64, cx: &mut crate::text::TextSystem) -> Rc<crate::text::TextLayout> {
         let lines = if self.wraps { usize::MAX } else { 1 };
-        cx.layout(std::slice::from_ref(&self.placeholder), Some((width - 2.0).max(1.0)), lines, self.align)
+        cx.layout(std::slice::from_ref(&self.placeholder), Some((width - 2.0).max(1.0)), &Paragraph::new(lines, self.align))
     }
 }
 impl Element for TextArea {
     fn measure(&self, _: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let width = p.width.unwrap_or(200.0);
-        let line = self.placeholder.font.line_height;
+        let line = cx.text.line_height(self.placeholder.font);
         if !self.wraps {
             return Size::new(width, line);
         }
@@ -351,12 +413,12 @@ impl Element for TextArea {
                 let after = if self.wraps { 0.0 } else { self.align.share() * (room - placeholder.size.width) - x };
                 cx.with_transform(Affine::translate((after, 0.0)), |cx| glyphs(cx, &placeholder, self.faint));
             } else if !self.focused && slack < 0.0 && !e.traits().secure {
-                let span = ShapedSpan { text: e.shown(text), font: self.placeholder.font };
-                let short = cx.text.layout(&[span], Some(room), 1, TextAlignment::Leading);
+                let span = ShapedSpan::new(e.shown(text), self.placeholder.font);
+                let short = cx.text.layout(&[span], Some(room), &Paragraph::new(1, TextAlignment::Leading));
                 glyphs(cx, &short, self.color);
             } else {
                 if self.focused {
-                    self.paint_areas(text, &layout, cx);
+                    paint_areas(e, self.colors, text, &layout, cx);
                 }
                 glyphs(cx, &layout, self.color);
             }
@@ -370,35 +432,34 @@ impl Element for TextArea {
         true
     }
 }
-impl TextArea {
-    /// The selection, and what an input method is composing.
-    fn paint_areas(&self, text: &str, layout: &crate::text::TextLayout, cx: &mut PaintCx) {
-        let e = &self.editor;
-        let shown = |r: std::ops::Range<usize>| e.to_shown(text, r.start)..e.to_shown(text, r.end);
-        let mut areas = layout.areas(shown(e.selection_in(text)));
-        // As tall as the caret, without covering anything twice.
-        let (top, bottom) = areas.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), r| (a.min(r.y0), b.max(r.y1)));
-        for r in &mut areas {
-            r.y0 -= if r.y0 == top { 1.0 } else { 0.0 };
-            r.y1 += if r.y1 == bottom { 1.0 } else { 0.0 };
-        }
-        // Lines that go on are covered to their end.
-        if let (Some(width), Some(last)) = (e.placement.get().wrap, areas.last().copied()) {
-            areas.iter_mut().filter(|r| r.y0 < last.y0).for_each(|r| r.x1 = r.x1.max(width));
-        }
-        let to_window = cx.transform;
-        let place = |r: Rect| to_window.transform_rect_bbox(r);
-        let line = |x: f64, r: &Rect| place(Rect::new(x - 1.0, r.y0, x + 1.0, r.y1));
-        let all = areas.iter().copied().reduce(|a, b| a.union(b)).unwrap_or_default();
-        let ends = areas.first().zip(areas.last()).map(|(a, b)| (line(a.x0, a), line(b.x1, b), place(all)));
-        // An input method moves its selection by itself.
-        e.selected.set(ends.filter(|_| e.marked_in(text).is_none()));
-        areas.iter().for_each(|r| cx.fill_rect(*r, self.colors.selection));
-        for r in e.marked_in(text).map(|m| layout.areas(shown(m))).unwrap_or_default() {
-            let line = Rect::new(r.x0, r.y1 - 2.8, r.x1, r.y1 - 0.8);
-            cx.fill(line.to_rounded_rect(1.0).to_path(0.05), solid(self.colors.underline));
-        }
+/// The selection, and what an input method is composing.
+fn paint_areas(e: &Editor, colors: Colors, text: &str, layout: &crate::text::TextLayout, cx: &mut PaintCx) {
+    let shown = |r: std::ops::Range<usize>| e.to_shown(text, r.start)..e.to_shown(text, r.end);
+    let mut areas = layout.areas(shown(e.selection_in(text)));
+    // As tall as the caret, without covering anything twice.
+    let (top, bottom) = areas.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), r| (a.min(r.y0), b.max(r.y1)));
+    for r in &mut areas {
+        r.y0 -= if r.y0 == top { 1.0 } else { 0.0 };
+        r.y1 += if r.y1 == bottom { 1.0 } else { 0.0 };
     }
+    // Lines that go on are covered to their end.
+    if let (Some(width), Some(last)) = (e.placement.get().wrap, areas.last().copied()) {
+        areas.iter_mut().filter(|r| r.y0 < last.y0).for_each(|r| r.x1 = r.x1.max(width));
+    }
+    let to_window = cx.transform;
+    let place = |r: Rect| to_window.transform_rect_bbox(r);
+    let line = |x: f64, r: &Rect| place(Rect::new(x - 1.0, r.y0, x + 1.0, r.y1));
+    let all = areas.iter().copied().reduce(|a, b| a.union(b)).unwrap_or_default();
+    let ends = areas.first().zip(areas.last()).map(|(a, b)| (line(a.x0, a), line(b.x1, b), place(all)));
+    // An input method moves its selection by itself.
+    e.selected.set(ends.filter(|_| e.marked_in(text).is_none()));
+    areas.iter().for_each(|r| cx.fill_rect(*r, colors.selection));
+    for r in e.marked_in(text).map(|m| layout.areas(shown(m))).unwrap_or_default() {
+        let line = Rect::new(r.x0, r.y1 - 2.8, r.x1, r.y1 - 0.8);
+        cx.fill(line.to_rounded_rect(1.0).to_path(0.05), solid(colors.underline));
+    }
+}
+impl TextArea {
     fn paint_caret(&self, text: &str, caret: Rect, cx: &mut PaintCx) {
         let e = &self.editor;
         let caret = Rect::new(caret.x0 - 1.0, caret.y0 - 1.0, caret.x0 + 1.0, caret.y1 + 1.0);
@@ -427,6 +488,74 @@ impl TextArea {
         }
         let left = if phase < 0.55 { 0.55 - phase } else { 1.0 - phase };
         cx.wake_at(now() + left + 0.001);
+    }
+}
+
+// Text that can only be selected
+
+/// What a [`Text`] needs for people to select a part of it.
+pub(super) struct Selecting {
+    editor: Rc<Editor>,
+    colors: Colors,
+    text: String,
+    focused: bool,
+}
+pub(super) fn selecting(cx: &mut BuildCx, spans: &[ShapedSpan], paragraph: Paragraph) -> Selecting {
+    let (env, id) = (cx.env.clone(), cx.id);
+    let scope = cx.store.scope(id);
+    let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+    let setup = Setup {
+        scope,
+        value: Binding::constant(text.clone()),
+        font: spans[0].font,
+        align: paragraph.align,
+        line_spacing: paragraph.line_spacing,
+        traits: InputTraits { editable: false, multiline: true, ..InputTraits::default() },
+        submit: Vec::new(),
+        links: Vec::new(),
+    };
+    let editor = (*cx.local(|| Rc::new(Editor::new(setup.clone())))).clone();
+    editor.set_up(setup);
+    editor.sync_focus();
+    cx.store.fields.insert(id, editor.clone());
+    let (focused, colors) = (focus() == Some(scope), Colors::new(&env));
+    if focused {
+        let tools = tools(cx, editor.clone(), colors);
+        cx.store.overlays.push(tools);
+    }
+    Selecting { editor, colors, text, focused }
+}
+impl Selecting {
+    /// Remembers where the text is.
+    pub fn follow(&self, layout: &Rc<TextLayout>, cx: &PaintCx) {
+        let e = &self.editor;
+        e.laid_out.replace(Some(layout.clone()));
+        e.frame.set(cx.transform);
+        let visible = cx.clip.intersect(cx.transform.transform_rect_bbox(cx.bounds()));
+        e.placement.set(Placement { to_window: cx.transform, wrap: Some(cx.size.width), visible });
+    }
+    pub fn paint_selection(&self, layout: &TextLayout, cx: &mut PaintCx) {
+        if self.focused {
+            paint_areas(&self.editor, self.colors, &self.text, layout, cx);
+        }
+    }
+    /// Holding selects a word, and a tap on a link opens it.
+    pub fn gesture(&self, links: Vec<(Vec<Rect>, Rc<str>)>, open: OpenUrlAction) -> Gesture {
+        let (tapped, held, released) = (self.editor.clone(), self.editor.clone(), self.editor.clone());
+        let drag = Drag {
+            axis: None,
+            min_distance: 0.0,
+            leading_edge: None,
+            accepts: None,
+            in_window: false,
+            changed: Rc::new(move |v| held.select_words(held.frame.get() * v.start_location, held.frame.get() * v.location)),
+            ended: Rc::new(move |_| released.let_go()),
+        };
+        let tap = move |p: Point| {
+            tapped.resign();
+            super::text::open_link(&links, &open, p);
+        };
+        Gesture { tap: Some(Rc::new(tap)), tap_count: 1, hold: Some((0.5, drag)), ..Gesture::default() }
     }
 }
 
@@ -476,6 +605,7 @@ fn menu_items(editor: &Rc<Editor>, locale: &crate::resource::Locale) -> impl Vie
 /// Where a handle, or the caret, is in the window while it can be touched.
 fn grip(e: &Editor, which: Option<HeldEnd>) -> Option<Rect> {
     let at = match (which, e.selected.get()) {
+        (None, _) if !e.traits().editable => return None,
         (None, None) => e.caret_shown.get(),
         (Some(HeldEnd::Start), Some((start, ..))) => start,
         (Some(HeldEnd::End), Some((_, end, _))) => end,

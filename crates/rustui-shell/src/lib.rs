@@ -2,6 +2,12 @@
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+mod decode;
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+mod fetch;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod files;
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -10,6 +16,7 @@ mod links;
 mod pasteboard;
 mod surface;
 
+use rustui_core::ScenePhase;
 use rustui_core::editing::{EditCommand, Motion, TextEvent};
 use rustui_core::geometry::{Insets, Point, Size, Vec2};
 use rustui_core::host::{Host, NextFrame};
@@ -65,13 +72,23 @@ fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: im
     {
         pasteboard::connect();
         links::connect();
+        fetch::connect();
+        decode::connect();
     }
+    #[cfg(target_os = "ios")]
+    ios::storage::connect();
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    files::connect();
+    #[cfg(target_os = "android")]
+    eprintln!("rustui: #[app_storage] and #[scene_storage] do not outlive the app on Android yet");
     let events = builder.build().expect("the event loop starts once, on the main thread");
     let proxy = events.create_proxy();
     task::set_waker(move || {
         let _ = proxy.send_event(());
     });
     let host = Rc::new(RefCell::new(Host::new(root)));
+    #[cfg(target_os = "ios")]
+    ios::watch_scene(&host);
     let mut app = App::new(host);
     events.run_app(&mut app).expect("the event loop runs");
 }
@@ -182,6 +199,10 @@ impl App {
 
     fn draw(&mut self) {
         let Some((size, scale)) = self.measure_window() else { return };
+        // The system ends apps that draw out of sight.
+        if self.host.borrow().scene_phase() == ScenePhase::Background {
+            return;
+        }
         if size.width == 0 || size.height == 0 || !self.screen.is_ready() {
             return;
         }
@@ -211,6 +232,7 @@ impl App {
         }
         #[cfg(not(target_os = "ios"))]
         {
+            let field = field.filter(|f| f.traits().editable);
             if field.is_some() != self.keyboard_shown {
                 self.keyboard_shown = field.is_some();
                 window.set_ime_allowed(self.keyboard_shown);
@@ -398,9 +420,15 @@ impl ApplicationHandler for App {
             ios::take_over_from_launch_screen(window);
         }
         self.next = NextFrame::Now;
+        if cfg!(target_os = "android") {
+            self.host.borrow_mut().set_scene_phase(ScenePhase::Active);
+        }
     }
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
+        if cfg!(target_os = "android") {
+            self.host.borrow_mut().set_scene_phase(ScenePhase::Background);
+        }
         self.host.borrow_mut().pointer_cancel();
         if cfg!(target_os = "android") {
             // The native window is about to be destroyed.
@@ -424,6 +452,13 @@ impl ApplicationHandler for App {
                 // winit reports every change of Android's configuration this way.
                 self.update_languages();
                 self.next = NextFrame::Now;
+            }
+            // On phones the system says more about it than this.
+            WindowEvent::Focused(on) if !cfg!(any(target_os = "ios", target_os = "android")) => {
+                self.host.borrow_mut().set_scene_phase(if on { ScenePhase::Active } else { ScenePhase::Inactive });
+                if on {
+                    rustui_core::storage::reload();
+                }
             }
             WindowEvent::ThemeChanged(theme) => self.host.borrow_mut().set_color_scheme(scheme_from(theme)),
             WindowEvent::Touch(t) => {

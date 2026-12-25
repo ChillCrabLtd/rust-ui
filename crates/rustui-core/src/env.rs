@@ -1,6 +1,7 @@
 //! Values that flow down the view tree.
 
 use crate::accessibility::AccessibilitySettings;
+use crate::attributed::AttributeContainer;
 use crate::editing::{FocusLink, InputTraits};
 use crate::geometry::Insets;
 use crate::resource::Locale;
@@ -23,6 +24,18 @@ pub(crate) enum Rows {
     Swipe(Rc<crate::views::RowState>),
 }
 
+/// What modifiers around a text ask of it, apart from its font.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TextStyle {
+    pub attributes: AttributeContainer,
+    pub case: Option<TextCase>,
+    pub line_spacing: f64,
+    /// How much smaller letters may get to fit, if at all.
+    pub minimum_scale: Option<f64>,
+    pub truncation: TruncationMode,
+    pub selectable: bool,
+}
+
 /// A view whose inputs have not changed still runs again when its environment
 /// is not equal to the last one, because the views it is made of depend on it.
 #[derive(Clone)]
@@ -30,6 +43,10 @@ pub struct Env {
     pub(crate) font: Font,
     pub(crate) weight: Option<FontWeight>,
     pub(crate) italic: bool,
+    pub(crate) text: TextStyle,
+    /// What charts look like, and the chart that marks are for.
+    pub(crate) chart: Rc<crate::views::charts::ChartSettings>,
+    pub(crate) chart_sink: Option<Rc<crate::views::charts::Sink>>,
     pub(crate) foreground: Option<Color>,
     pub(crate) tint: Color,
     pub(crate) scheme: ColorScheme,
@@ -47,6 +64,8 @@ pub struct Env {
     /// Direction of the innermost stack, which orients spacers and dividers.
     pub(crate) stack: Option<Axis>,
     pub(crate) in_list: bool,
+    /// How far the rows of a list are moved in, as parts of a group.
+    pub(crate) indent: f64,
     /// Inside a navigation bar, whose items are larger and not tinted.
     pub(crate) in_bar: bool,
     /// Above a tab bar, which leaves no screen edge below.
@@ -121,6 +140,9 @@ impl Default for Env {
             font: Font::BODY,
             weight: None,
             italic: false,
+            text: TextStyle::default(),
+            chart: Rc::default(),
+            chart_sink: None,
             foreground: None,
             tint: Color::BLUE,
             scheme: ColorScheme::Light,
@@ -134,6 +156,7 @@ impl Default for Env {
             text_alignment: TextAlignment::Leading,
             stack: None,
             in_list: false,
+            indent: 0.0,
             in_bar: false,
             in_tabs: false,
             in_sheet: false,
@@ -285,7 +308,7 @@ impl Env {
             font.weight = w;
         }
         font.italic |= self.italic;
-        self.scaled(font)
+        self.scaled(self.text.attributes.font_over(font))
     }
 }
 
@@ -302,6 +325,12 @@ impl Env {
     pub(crate) fn same_row(&self, other: &Env) -> bool {
         same(self.row.as_ref(), other.row.as_ref())
     }
+    pub(crate) fn same_chart(&self, other: &Env) -> bool {
+        same(self.chart_sink.as_ref(), other.chart_sink.as_ref())
+    }
+    pub(crate) fn same_tabs(&self, other: &Env) -> bool {
+        same(self.tab_items.as_ref().map(|t| &t.0), other.tab_items.as_ref().map(|t| &t.0))
+    }
     /// Whether what a view tells the containers above it goes to the same ones.
     pub(crate) fn same_containers(&self, other: &Env) -> bool {
         same(self.nav_info(), other.nav_info())
@@ -316,6 +345,9 @@ impl PartialEq for Env {
             font,
             weight,
             italic,
+            text,
+            chart,
+            chart_sink,
             foreground,
             tint,
             scheme,
@@ -334,6 +366,7 @@ impl PartialEq for Env {
             text_alignment,
             stack,
             in_list,
+            indent,
             in_bar,
             in_tabs,
             in_sheet,
@@ -375,6 +408,9 @@ impl PartialEq for Env {
             custom,
         } = self;
         self.same_containers(other)
+            && (text, indent) == (&other.text, &other.indent)
+            && (Rc::ptr_eq(chart, &other.chart) || chart == &other.chart)
+            && same(chart_sink.as_ref(), other.chart_sink.as_ref())
             && (font, weight, italic, foreground, tint, scheme) == (&other.font, &other.weight, &other.italic, &other.foreground, &other.tint, &other.scheme)
             && (locale, display_scale, settings, direction) == (&other.locale, &other.display_scale, &other.settings, &other.direction)
             && (disabled, line_limit, text_alignment, stack, in_list)
@@ -482,6 +518,24 @@ impl<K: EnvironmentKey> PartialEq for Keyed<K> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
     }
+}
+
+/// What the app's window is doing, read with `#[environment] phase: ScenePhase`.
+/// Watch it with `.onChange(of: *self.phase) { |_, phase| .. }` to save things
+/// before the app goes to the background.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ScenePhase {
+    /// Out of sight. The system may end the app at any time from now on.
+    Background,
+    /// In sight, but something else gets the touches, such as a call.
+    Inactive,
+    #[default]
+    Active,
+}
+impl ScenePhase {
+    pub const BACKGROUND: Self = Self::Background;
+    pub const INACTIVE: Self = Self::Inactive;
+    pub const ACTIVE: Self = Self::Active;
 }
 
 /// A closure that makes the view for a custom style. Two are the same only if

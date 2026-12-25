@@ -9,7 +9,7 @@ use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
 use crate::state::{Binding, with_animation};
 use crate::style::*;
-use crate::view::{View, primitive};
+use crate::view::{AnyView, View, component, primitive};
 use std::rc::Rc;
 
 /// Where an item of `.toolbar { .. }` goes.
@@ -259,6 +259,68 @@ impl Element for ToolbarEl {
 pub(crate) struct Search {
     pub text: Binding<String>,
     pub prompt: LocalizedStringResource,
+    /// Whether the user is searching, if the app wants to know or decide.
+    pub presented: Option<Binding<bool>>,
+}
+/// The choices of `.searchScopes(..)`, and when they show.
+#[derive(Clone)]
+pub(crate) struct Scopes {
+    pub picker: AnyView,
+    pub activation: SearchScopeActivation,
+}
+
+/// When the scopes of a search show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchScopeActivation {
+    /// Once something has been typed.
+    #[default]
+    Automatic,
+    OnTextEntry,
+    /// As soon as the search begins.
+    OnSearchPresentation,
+}
+impl SearchScopeActivation {
+    pub const AUTOMATIC: Self = Self::Automatic;
+    pub const ON_TEXT_ENTRY: Self = Self::OnTextEntry;
+    pub const ON_SEARCH_PRESENTATION: Self = Self::OnSearchPresentation;
+}
+
+/// How a suggestion gets into the search field it was made for.
+pub(crate) struct Completing(pub Rc<dyn Fn(&str)>);
+/// A suggestion that puts its text into the search field.
+#[derive(Clone)]
+pub(crate) struct Completion<V>(pub V, pub String);
+primitive!([V: View] Completion<V>, |this, cx| {
+    let completing = cx.env.custom::<Completing>();
+    let text = this.1;
+    let choose = move || completing.iter().for_each(|c| (c.0)(&text));
+    Button(this.0, choose).build(cx);
+});
+/// The suggestions in place of the page, unless there are none.
+pub(crate) fn suggestions(content: AnyView, choose: Rc<dyn Fn(&str)>, cx: &mut BuildCx) -> Option<Vec<Node>> {
+    let mut rows = Rows::new(cx, true);
+    content.clone().rows(&mut rows);
+    if rows.is_empty() {
+        return None;
+    }
+    let completing = (*cx.scope("completing", |cx| cx.local(|| Rc::new(Completing(choose))))).clone();
+    let key = std::any::TypeId::of::<Completing>();
+    let change = move |e: &mut crate::env::Env| {
+        (e.nav, e.folding, e.backdrop) = (None, None, Color::SYSTEM_BACKGROUND);
+        e.insert(completing, key);
+    };
+    Some(cx.with_env(change, |cx| cx.collect("suggestions", |cx| List(content).list_style(ListStyle::Plain).build(cx))))
+}
+
+/// A bar of a screen, for `.toolbar(.hidden, for: ..)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolbarPlacement {
+    NavigationBar,
+    TabBar,
+}
+impl ToolbarPlacement {
+    pub const NAVIGATION_BAR: Self = Self::NavigationBar;
+    pub const TAB_BAR: Self = Self::TabBar;
 }
 
 /// Height of a bar at the bottom of a page.
@@ -267,8 +329,23 @@ pub(crate) const BOTTOM: f64 = 48.0;
 /// The search field of a page, with a button that ends the search beside it
 /// while there is one. `searching` is true from the first tap to that button.
 pub(crate) fn search_field(search: Search, searching: Binding<bool>) -> impl View {
+    SearchField(search, searching)
+}
+#[derive(Clone)]
+struct SearchField(Search, Binding<bool>);
+component!([] SearchField, |this, cx| {
     const MOVE: crate::animation::Animation = crate::animation::Animation::spring(0.35, 1.0);
+    let SearchField(search, searching) = this;
     let (start, stop, text) = (searching.clone(), searching.clone(), search.text.clone());
+    // Typing begins when the app starts the search, too.
+    let typing = cx.state(false);
+    let is_empty = text.get().is_empty();
+    let clear = (!is_empty).then(|| {
+        let text = text.clone();
+        let icon = Image::system("xmark.circle.fill").font(Font::system(17)).foreground_style(Color::PRIMARY);
+        let button = Button(icon, move || text.set(String::new())).button_style(ButtonStyle::custom(|c| c.label));
+        button.accessibility_label("Clear text")
+    });
     let field = TextField(search.prompt, search.text).height(BOTTOM).on_focus(move || {
         if !start.get() {
             with_animation(MOVE, || start.set(true));
@@ -276,7 +353,8 @@ pub(crate) fn search_field(search: Search, searching: Binding<bool>) -> impl Vie
     });
     let icon = Image::system("magnifyingglass").font(Font::system(20)).foreground_style(Color::PRIMARY).accessibility_hidden(true);
     let field = field.submit_label(SubmitLabel::Search).accessibility_add_traits(AccessibilityTraits::IS_SEARCH_FIELD);
-    let inside = HStack((icon, field)).spacing(9.0).padding((Edge::HORIZONTAL, 12.0));
+    let field = field.focused(typing);
+    let inside = HStack((icon, field, clear)).spacing(9.0).padding((Edge::HORIZONTAL, 12.0));
     let bar = inside.frame(Frame::new().max_width(f64::INFINITY).height(BOTTOM)).glass_effect(Glass::REGULAR, Capsule());
     let close = searching.get().then(|| {
         let icon = Image::system("xmark").font(Font::system(20)).foreground_style(Color::PRIMARY);
@@ -289,5 +367,10 @@ pub(crate) fn search_field(search: Search, searching: Binding<bool>) -> impl Vie
         Button(label, end).button_style(ButtonStyle::custom(|c| c.label))
     });
     let slot = Slot { placement: ToolbarItemPlacement::BottomBar, is_space: false, grows: true };
-    HStack((bar, close)).spacing(GAP).element(SlotEl(slot))
-}
+    let begin = move |_, now: bool| {
+        if now && !typing.get() {
+            typing.set(true);
+        }
+    };
+    HStack((bar, close)).spacing(GAP).on_change(searching.get(), begin).element(SlotEl(slot)).build(cx);
+});

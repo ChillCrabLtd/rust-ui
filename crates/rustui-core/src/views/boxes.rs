@@ -125,13 +125,13 @@ impl Element for EqualEl {
 #[derive(Clone)]
 pub struct ContentUnavailableView {
     title: LocalizedStringResource,
-    icon: String,
+    icon: Symbol,
     description: Option<AnyView>,
     actions: Option<AnyView>,
 }
 #[allow(non_snake_case)]
-pub fn ContentUnavailableView(title: impl Into<LocalizedStringResource>, system_image: impl Into<String>) -> ContentUnavailableView {
-    ContentUnavailableView { title: title.into(), icon: system_image.into(), description: None, actions: None }
+pub fn ContentUnavailableView(title: impl Into<LocalizedStringResource>, icon: impl Into<Symbol>) -> ContentUnavailableView {
+    ContentUnavailableView { title: title.into(), icon: icon.into(), description: None, actions: None }
 }
 impl ContentUnavailableView {
     /// For a search that found nothing.
@@ -155,7 +155,7 @@ impl ContentUnavailableView {
     }
 }
 primitive!([] ContentUnavailableView, |this, cx| {
-    let icon = Image::system(this.icon).font(Font::system(48)).foreground_style(Color::GRAY).padding((Edge::BOTTOM, 14.0)).accessibility_hidden(true);
+    let icon = Image::symbol(this.icon).font(Font::system(48)).foreground_style(Color::GRAY).padding((Edge::BOTTOM, 14.0)).accessibility_hidden(true);
     let title = Text(this.title).font(Font::TITLE2.bold()).multiline_text_alignment(TextAlignment::Center);
     let about = this.description.map(|d| d.font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY).multiline_text_alignment(TextAlignment::Center));
     let actions = this.actions.map(|a| VStack(a).padding((Edge::TOP, 16.0)));

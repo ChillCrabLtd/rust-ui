@@ -5,3 +5,6 @@ seats_left = { zero = "No seats left", one = "{seats} seat left", other = "{seat
 
 "{birds} birds and {cats} cats" = { text = "{birds} and {cats}", birds = { one = "{birds} bird", other = "{birds} birds" }, cats = { one = "{cats} cat", other = "{cats} cats" } }
 "{count} guests" = { one = "{count} guest", other = "{count} guests" }
+"{count} times" = { one = "{count} time", other = "{count} times" }
+"{cups} cups" = { one = "{cups} cup", other = "{cups} cups" }
+"{day}: {cups} cups" = { text = "{day}: {cups}", cups = { one = "{cups} cup", other = "{cups} cups" } }
