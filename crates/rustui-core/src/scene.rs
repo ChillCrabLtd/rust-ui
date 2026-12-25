@@ -1,7 +1,7 @@
 //! The display list handed to a renderer. Coordinates are in points.
 
 use crate::text::GlyphRun;
-use kurbo::{Affine, BezPath, Point, Rect};
+use kurbo::{Affine, BezPath, Point, Rect, Stroke, Vec2};
 use peniko::{Brush, ImageData};
 use std::rc::Rc;
 
@@ -19,7 +19,7 @@ pub enum DrawOp {
     },
     Stroke {
         path: BezPath,
-        width: f64,
+        style: Stroke,
         brush: Brush,
         transform: Affine,
     },
@@ -54,11 +54,32 @@ pub enum DrawOp {
         lens: Lens,
         content: Rc<Vec<DrawOp>>,
     },
+    /// Drawn as one picture, which is then changed.
+    Group {
+        effect: Effect,
+        content: Rc<Vec<DrawOp>>,
+    },
+    /// An area that shows a blur of everything drawn so far.
+    Material {
+        path: BezPath,
+        material: Frost,
+        transform: Affine,
+    },
+    /// Something the renderer drew before, by its number. Only it makes these.
+    #[doc(hidden)]
+    Texture {
+        id: u64,
+        area: Rect,
+    },
     /// Blurs what is under a bar and washes it out.
     ScrollEdge {
         rect: Rect,
         /// The page's background.
         color: [f32; 4],
+        /// Fades instead of ending at a line.
+        soft: bool,
+        /// At the bottom of the screen instead of the top.
+        bottom: bool,
         transform: Affine,
     },
 }
@@ -75,15 +96,91 @@ impl DrawOp {
             | DrawOp::Shadow { transform, .. }
             | DrawOp::Image { transform, .. }
             | DrawOp::PushClip { transform, .. }
+            | DrawOp::Material { transform, .. }
             | DrawOp::ScrollEdge { transform, .. } => *transform = by * *transform,
+            DrawOp::Group { effect, content } => {
+                *content = moved(content, by);
+                effect.transform(by);
+            }
             DrawOp::Glass(layer) => Rc::make_mut(layer).shapes.iter_mut().for_each(|s| s.transform = by * s.transform),
             DrawOp::Lens { lens, content } => {
                 lens.transform = by * lens.transform;
-                *content = Rc::new(content.iter().map(|op| op.transformed(by)).collect());
+                *content = moved(content, by);
             }
-            DrawOp::PushOpacity(_) | DrawOp::Pop => {}
+            DrawOp::PushOpacity(_) | DrawOp::Pop | DrawOp::Texture { .. } => {}
         }
         op
+    }
+}
+
+fn moved(ops: &[DrawOp], by: Affine) -> Rc<Vec<DrawOp>> {
+    Rc::new(ops.iter().map(|op| op.transformed(by)).collect())
+}
+
+/// What [`DrawOp::Group`] does to a picture. Lengths are in the window's points.
+#[derive(Clone)]
+pub enum Effect {
+    /// Nothing, except that blend modes inside do not see what is outside.
+    Isolate,
+    /// With this standard deviation.
+    Blur(f64),
+    /// Puts a shadow of the picture beneath it.
+    Shadow {
+        color: [f32; 4],
+        blur: f64,
+        offset: Vec2,
+    },
+    Blend(peniko::BlendMode),
+    /// Keeps the picture where these are opaque.
+    Mask(Rc<Vec<DrawOp>>),
+    Color(ColorMatrix),
+    /// Maps places in the window as a projection does: rows of a 3 by 3 matrix.
+    Project([f64; 9]),
+}
+impl Effect {
+    fn transform(&mut self, by: Affine) {
+        let scale = crate::element::scale_of(by);
+        match self {
+            Effect::Blur(blur) => *blur *= scale,
+            Effect::Shadow { blur, offset, .. } => {
+                *blur *= scale;
+                *offset = (by * offset.to_point()) - (by * Point::ZERO);
+            }
+            Effect::Mask(ops) => *ops = moved(ops, by),
+            Effect::Project(m) => *m = multiply(&multiply(&projection(by), m), &projection(by.inverse())),
+            Effect::Isolate | Effect::Blend(_) | Effect::Color(_) => {}
+        }
+    }
+}
+/// An affine transform as a projection.
+pub(crate) fn projection(t: Affine) -> [f64; 9] {
+    let c = t.as_coeffs();
+    [c[0], c[2], c[4], c[1], c[3], c[5], 0.0, 0.0, 1.0]
+}
+pub(crate) fn multiply(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
+    std::array::from_fn(|i| (0..3).map(|k| a[i / 3 * 3 + k] * b[k * 3 + i % 3]).sum())
+}
+/// Red, green and blue of a colour as sums of what they were, each with a
+/// constant at the end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColorMatrix(pub [[f32; 4]; 3]);
+
+/// The kind of a [`DrawOp::Material`]: how colours come through it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frost {
+    /// The brightness it gives to greys of brightness 0, ¼, ½, ¾ and 1.
+    pub greys: [f32; 5],
+    /// How much of the difference between a colour and its brightness is left.
+    pub chroma: f32,
+}
+impl Frost {
+    /// What an even colour behind it looks like.
+    pub fn over(&self, c: [f32; 3]) -> [f32; 3] {
+        let y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let at = (y * 4.0).clamp(0.0, 3.999);
+        let (i, share) = (at as usize, at.fract());
+        let grey = self.greys[i] + (self.greys[i + 1] - self.greys[i]) * share;
+        c.map(|v| (grey + self.chroma * (v - y)).clamp(0.0, 1.0))
     }
 }
 

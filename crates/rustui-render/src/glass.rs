@@ -3,7 +3,7 @@
 use crate::gpu::Gpu;
 use bytemuck::{Pod, Zeroable};
 use rustui_core::geometry::{Affine, Rect};
-use rustui_core::scene::{GlassLayer, GlassTone, Lens};
+use rustui_core::scene::{Frost, GlassLayer, GlassTone, Lens};
 use wgpu::TextureUsages as Usage;
 
 /// Colour format of the blurred copies.
@@ -54,10 +54,27 @@ struct LensUniform {
     unused: [f32; 3],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct ChangeUniform {
+    bounds: [f32; 4],
+    target_size: [f32; 2],
+    unused: [f32; 2],
+    rows: [[f32; 4]; 3],
+}
+/// What to do with a picture that was drawn on its own.
+pub enum Change {
+    Keep,
+    /// Rows of a matrix for red, green, blue and one.
+    Color([[f32; 4]; 3]),
+    /// The place in the picture, in pixels, that is seen at another place.
+    Project([[f32; 4]; 3]),
+}
+
 /// What a glass pass draws. Areas are in points.
 pub enum Pane<'a> {
     Glass(&'a GlassLayer),
-    Edge { rect: Rect, color: [f32; 4] },
+    Edge { rect: Rect, color: [f32; 4], soft: bool, bottom: bool },
 }
 pub struct Placed<'a> {
     pub pane: Pane<'a>,
@@ -132,6 +149,9 @@ pub struct Glass {
     glass: wgpu::RenderPipeline,
     edge: wgpu::RenderPipeline,
     lens: wgpu::RenderPipeline,
+    material: wgpu::RenderPipeline,
+    recolor: wgpu::RenderPipeline,
+    project: wgpu::RenderPipeline,
     format: wgpu::TextureFormat,
     layers: wgpu::Buffer,
     layer_binding: wgpu::BindGroup,
@@ -146,7 +166,7 @@ impl Glass {
             device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) })
         };
         let (blur, glass) = (shader("blur", include_str!("blur.wgsl")), shader("glass", include_str!("glass.wgsl")));
-        let lens = shader("lens", include_str!("lens.wgsl"));
+        let (lens, effect) = (shader("lens", include_str!("lens.wgsl")), shader("effect", include_str!("effect.wgsl")));
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("uniforms"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -217,6 +237,9 @@ impl Glass {
             glass: pipeline(&glass, "pane", "glass", &result_layout, format, over, true),
             edge: pipeline(&glass, "pane", "scroll_edge", &result_layout, format, over, true),
             lens: pipeline(&lens, "pane", "magnify", &source_layout, format, over, true),
+            material: pipeline(&glass, "pane", "material", &result_layout, format, None, true),
+            recolor: pipeline(&effect, "pane", "recolor", &source_layout, format, None, true),
+            project: pipeline(&effect, "pane", "project", &source_layout, format, None, true),
             format,
             gpu: gpu.clone(),
             sampler,
@@ -276,6 +299,61 @@ impl Glass {
                 pass.draw(0..4, 0..1);
             }
         }
+    }
+
+    fn push_uniform(&mut self, uniform: &impl Pod) -> u32 {
+        let offset = self.data.len() as u32;
+        self.data.extend_from_slice(bytemuck::bytes_of(uniform));
+        self.data.resize(self.data.len().next_multiple_of(SLOT as usize), 0);
+        offset
+    }
+
+    /// Fills an area of `to`, in pixels, with a material over the picture.
+    pub fn material(&mut self, encoder: &mut wgpu::CommandEncoder, picture: &wgpu::TextureView, frost: Frost, area: Rect, to: &wgpu::TextureView) {
+        let Some(copies) = &self.copies else { return };
+        let (size, scale) = (copies.size, copies.scale);
+        self.blur(encoder, copies, picture, &[area], false);
+        let [a, b, c, d, e] = frost.greys;
+        let bounds = [area.x0 as f32, area.y0 as f32, area.x1 as f32, area.y1 as f32];
+        let u = LayerUniform {
+            bounds,
+            target_size: [size.0 as f32, size.1 as f32],
+            scale: scale as f32,
+            look: [a, b, c, d],
+            more: [e, frost.chroma, 0.0, 0.0],
+            ..Zeroable::zeroed()
+        };
+        let offset = self.push_uniform(&u);
+        let Some(copies) = &self.copies else { return };
+        let mut pass = begin(encoder, to, wgpu::LoadOp::Load);
+        pass.set_pipeline(&self.material);
+        pass.set_bind_group(0, &self.layer_binding, &[offset]);
+        pass.set_bind_group(1, &copies.results, &[]);
+        if scissor(&mut pass, area, size.0, size.1) {
+            pass.draw(0..4, 0..1);
+        }
+    }
+
+    /// Draws a changed copy of a picture into an area of `to`, in pixels.
+    pub fn change(&mut self, encoder: &mut wgpu::CommandEncoder, from: &wgpu::TextureView, change: &Change, area: Rect, to: &wgpu::TextureView) {
+        let size = (to.texture().width(), to.texture().height());
+        let rows = match change {
+            Change::Keep => std::array::from_fn(|i| std::array::from_fn(|j| f32::from(u8::from(i == j)))),
+            Change::Color(rows) | Change::Project(rows) => *rows,
+        };
+        let bounds = [area.x0 as f32, area.y0 as f32, area.x1 as f32, area.y1 as f32];
+        let offset = self.push_uniform(&ChangeUniform { bounds, target_size: [size.0 as f32, size.1 as f32], unused: [0.0; 2], rows });
+        let source = self.source(from);
+        let mut pass = begin(encoder, to, wgpu::LoadOp::Load);
+        pass.set_pipeline(if matches!(change, Change::Color(_)) { &self.recolor } else { &self.project });
+        pass.set_bind_group(0, &self.layer_binding, &[offset]);
+        pass.set_bind_group(1, &source, &[]);
+        if scissor(&mut pass, area, size.0, size.1) {
+            pass.draw(0..4, 0..1);
+        }
+    }
+    pub fn clear(&self, encoder: &mut wgpu::CommandEncoder, to: &wgpu::TextureView) {
+        drop(begin(encoder, to, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)));
     }
 
     /// Draws a lens over the picture in `target`. `inside` draws what is seen
@@ -487,10 +565,10 @@ fn uniform(p: &Placed, area: Rect, size: (u32, u32), scale: f64) -> LayerUniform
     let f = |r: Rect| [r.x0 as f32, r.y0 as f32, r.x1 as f32, r.y1 as f32];
     let mut u = LayerUniform { bounds: f(area), target_size: [size.0 as f32, size.1 as f32], scale: scale as f32, ..Zeroable::zeroed() };
     match &p.pane {
-        Pane::Edge { rect, color } => {
+        Pane::Edge { rect, color, soft, bottom } => {
             u.bounds = f(rect.scale_from_origin(scale));
             u.look = *color;
-            u.more[0] = p.opacity;
+            u.more = [p.opacity, f32::from(u8::from(*soft)), f32::from(u8::from(*bottom)), 0.0];
         }
         Pane::Glass(l) => {
             let shapes = &l.shapes[..l.shapes.len().min(GlassLayer::MAX_SHAPES)];
@@ -506,9 +584,11 @@ fn uniform(p: &Placed, area: Rect, size: (u32, u32), scale: f64) -> LayerUniform
                 let half = (s.rect.width() / 2.0, s.rect.height() / 2.0);
                 let shortest = half.0.min(half.1).max(0.01);
                 let radius = s.radius.clamp(0.01, shortest);
-                // Continuous corners start further from the corner than round ones.
-                let reach = (radius * 1.3).min(shortest);
-                let exponent = 2.0 + 2.0 * (reach / radius - 1.0);
+                // The power curve that is closest to Apple's continuous corners,
+                // whose curve starts later on short sides.
+                let room = shortest / radius;
+                let stretch = if room < 1.19 { room } else { (1.19 + (room - 1.19) * 0.17).min(1.26) };
+                let (reach, exponent) = (radius * stretch, 2.0 + 2.5 * (stretch - 1.0));
                 let local = (Affine::scale(scale) * s.transform * Affine::translate(s.rect.center().to_vec2())).inverse().as_coeffs();
                 let c = local.map(|v| v as f32);
                 *to = ShapeUniform {

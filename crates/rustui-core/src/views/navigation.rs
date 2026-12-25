@@ -25,7 +25,14 @@ pub(crate) fn page_margin(width: f64) -> f64 {
 /// Space above the bar's items in a sheet.
 const SHEET_LEAD: f64 = 16.0;
 const LARGE: f64 = 52.0;
-const PUSH: Animation = Animation::spring(0.42, 1.0);
+const PUSH: Animation = Animation::spring(0.3, 1.0);
+/// How a page grows out of a view, and shrinks back into it.
+const ZOOM_IN: Animation = Animation::spring(0.35, 1.0);
+const ZOOM_OUT: Animation = Animation::spring(0.32, 0.92);
+/// How the glass of the bars changes from that of one page to that of another.
+const MORPH: Animation = Animation::spring(0.38, 0.82);
+/// Corners of the screen, which pages have while they move.
+const SCREEN_CORNER: f64 = 62.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitleDisplayMode {
@@ -53,6 +60,71 @@ pub(crate) struct NavInfo {
     /// The content blurs what is under the bar itself, together with a header
     /// that rests below it.
     pub edge_done: Cell<bool>,
+    /// The bars of this page and another one are drawn as one.
+    bars_apart: Cell<bool>,
+    /// A search has taken the place of the bar.
+    searching: Cell<bool>,
+    /// The view that the page grows out of.
+    zoom: Cell<Option<MatchKey>>,
+    /// What content under the top and the bottom bar looks like.
+    pub edge_styles: Cell<(ScrollEdgeEffectStyle, ScrollEdgeEffectStyle)>,
+    /// How much content is still to come below.
+    pub below: Cell<f64>,
+}
+
+/// What happens to content that scrolls under a bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollEdgeEffectStyle {
+    /// Hard under a navigation bar, and nothing above the bottom.
+    #[default]
+    Automatic,
+    /// Fades into the page's background.
+    Soft,
+    /// Ends at a line.
+    Hard,
+}
+impl ScrollEdgeEffectStyle {
+    pub const AUTOMATIC: Self = Self::Automatic;
+    pub const SOFT: Self = Self::Soft;
+    pub const HARD: Self = Self::Hard;
+}
+
+/// How a page appears, for `.navigationTransition(..)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NavigationTransition(Option<MatchKey>);
+impl NavigationTransition {
+    pub const AUTOMATIC: Self = NavigationTransition(None);
+    /// Grows out of the view with `.matchedTransitionSource(id: .., in: ..)`, and
+    /// goes back into it. The page can be dragged down to close it.
+    pub fn zoom(source_id: impl std::hash::Hash, within: Namespace) -> Self {
+        NavigationTransition(Some(MatchKey(within.0, hash_of(&source_id))))
+    }
+}
+pub(crate) fn set_transition(info: &NavInfo, transition: NavigationTransition) {
+    info.zoom.set(transition.0);
+}
+impl NavInfo {
+    /// Whether dragging down closes the page.
+    pub fn closes_downwards(&self) -> bool {
+        self.zoom.get().is_some()
+    }
+}
+/// Marks the view that a page grows out of.
+pub(crate) struct TransitionSourceEl(pub MatchKey);
+impl Element for TransitionSourceEl {
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        if cx.zooming != Some(self.0) {
+            return n.paint_children(cx);
+        }
+        let below = std::mem::take(&mut cx.scene.ops);
+        n.paint_children(cx);
+        let ops = std::mem::replace(&mut cx.scene.ops, below);
+        let place = cx.transform.transform_rect_bbox(cx.bounds());
+        cx.zoomed = Some(Zoomed { ops, place, corner: self.silhouette(n, n.frame.size()).unwrap_or(0.0) });
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone)]
@@ -184,6 +256,12 @@ pub(crate) struct Controller {
     next_key: Cell<u64>,
     /// How far the top page has come in, from 0 to 1.
     progress: Cell<Tween>,
+    /// The same for a page that grows out of a view, and for the bars.
+    zoom: Cell<Tween>,
+    bars: Cell<Tween>,
+    /// How far such a page is dragged, and where the finger landed.
+    pull: Cell<(Tween, Tween)>,
+    grabbed: Cell<Point>,
     /// The last page is on its way out, and only still drawn.
     popping: Cell<bool>,
     path: RefCell<Option<PathBinding>>,
@@ -197,6 +275,10 @@ impl Controller {
             pages: RefCell::default(),
             next_key: Cell::new(1),
             progress: Cell::new(Tween::at(1.0)),
+            zoom: Cell::new(Tween::at(1.0)),
+            bars: Cell::new(Tween::at(1.0)),
+            pull: Cell::default(),
+            grabbed: Cell::default(),
             popping: Cell::new(false),
             path: RefCell::default(),
             destinations: RefCell::default(),
@@ -213,9 +295,13 @@ impl Controller {
         self.owner.refresh();
     }
     fn come_in(&self) {
-        let mut t = Tween::at(0.0);
-        t.retarget(1.0, PUSH);
-        self.progress.set(t);
+        self.rest(0.0);
+        self.animate_to(1.0);
+    }
+    /// Puts the top page somewhere at once.
+    fn rest(&self, at: f64) {
+        [&self.progress, &self.zoom, &self.bars].into_iter().for_each(|t| t.set(Tween::at(at)));
+        self.pull.take();
     }
     /// Shows the page for a value: through the path, if there is one.
     fn push_value(&self, value: PathValue) {
@@ -251,7 +337,7 @@ impl Controller {
             let mut pages = self.pages.borrow_mut();
             if hurried {
                 pages.pop();
-                self.progress.set(Tween::at(1.0));
+                self.rest(1.0);
             }
             let gone = pages[count..].to_vec();
             let last = pages.len() - 1;
@@ -275,15 +361,20 @@ impl Controller {
         }
     }
     fn animate_to(&self, target: f64) {
-        let mut t = self.progress.get();
-        t.retarget(target, PUSH);
-        self.progress.set(t);
+        let head = |tween: &Cell<Tween>, animation: Animation| {
+            let mut t = tween.get();
+            t.retarget(target, animation);
+            tween.set(t);
+        };
+        head(&self.progress, PUSH);
+        head(&self.zoom, if target > 0.0 { ZOOM_IN } else { ZOOM_OUT });
+        head(&self.bars, MORPH);
         request_repaint();
     }
     fn finish_pop(&self) {
         if self.popping.replace(false) {
             self.pages.borrow_mut().pop();
-            self.progress.set(Tween::at(1.0));
+            self.rest(1.0);
             self.owner.refresh();
         }
     }
@@ -355,15 +446,16 @@ component!([C: View] NavigationStack<C>, |this, cx| {
     controller.follow(this.path, first);
     controller.destinations.borrow_mut().clear();
     let mut pages = Vec::new();
-    cx.scope(("page", 0u64), |cx| pages.push(page(cx, &controller, this.root, false)));
+    let mut infos = Vec::new();
+    cx.scope(("page", 0u64), |cx| pages.push(page(cx, &controller, this.root, false, &mut infos)));
     // Pages can say what to show for the values after them.
     let pushed = controller.pages.borrow().clone();
     for p in pushed {
         let content = controller.view(&p.origin);
-        cx.scope(("page", p.key), |cx| pages.push(page(cx, &controller, content, true)));
+        cx.scope(("page", p.key), |cx| pages.push(page(cx, &controller, content, true, &mut infos)));
     }
     let tab = cx.env.tab_top.clone();
-    cx.push(StackEl { controller, tab }, pages);
+    cx.push(StackEl { controller, tab, infos, still: cx.env.settings.reduce_motion, bleed: Cell::new(Insets::ZERO) }, pages);
 });
 
 /// Registers what to show for values of a type.
@@ -409,13 +501,15 @@ pub(crate) fn bound_destination(cx: &mut BuildCx, shown: Binding<bool>, content:
 }
 
 /// Builds a page and its bar. `back` is true for pages that were pushed.
-fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back: bool) -> Node {
+fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back: bool, infos: &mut Vec<Rc<NavInfo>>) -> Node {
     let info: Rc<NavInfo> = (*cx.local(|| Rc::new(NavInfo::default()))).clone();
     info.title.take();
     info.toolbar.take();
     info.search.take();
     info.inline.set(false);
     info.scroll.set(0.0);
+    info.zoom.set(None);
+    infos.push(info.clone());
     let context = NavContext { info: info.clone(), controller: controller.clone() };
     let popper = controller.clone();
     let inside = context.clone();
@@ -471,6 +565,7 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
         let mut field = cx.collect("search", |cx| field.build(cx));
         if hidden { bottom = field } else { bottom.append(&mut field) }
     }
+    info.searching.set(hidden);
     let has_bottom = !bottom.is_empty();
     if let Some(node) = principal.into_iter().next() {
         children[1] = node;
@@ -503,11 +598,24 @@ pub(super) fn edge_line(look: Appearance) -> Option<[f32; 4]> {
 }
 /// Blurs what scrolls under a bar or a header, or covers it above a line.
 pub(super) fn scroll_edge(cx: &mut PaintCx, rect: Rect, color: [f32; 4], line: Option<[f32; 4]>) {
-    let Some(line) = line else {
-        return cx.scene.ops.push(DrawOp::ScrollEdge { rect, color, transform: cx.transform });
-    };
-    cx.fill_rect(rect, color);
-    cx.fill_rect(Rect { y0: rect.y1 - super::stacks::HAIRLINE, ..rect }, line);
+    screen_edge(cx, rect, (ScrollEdgeEffectStyle::Hard, false), color, line);
+}
+/// How far a soft edge reaches past the bar.
+const SOFT_EDGE: f64 = 24.0;
+/// The same with either style, and with the bar at the bottom of the screen if
+/// `bottom`.
+fn screen_edge(cx: &mut PaintCx, rect: Rect, (style, bottom): (ScrollEdgeEffectStyle, bool), color: [f32; 4], line: Option<[f32; 4]>) {
+    if let Some(line) = line {
+        cx.fill_rect(rect, color);
+        let hair = super::stacks::HAIRLINE;
+        let edge = if bottom { Rect { y1: rect.y0 + hair, ..rect } } else { Rect { y0: rect.y1 - hair, ..rect } };
+        return cx.fill_rect(edge, line);
+    }
+    let soft = style == ScrollEdgeEffectStyle::Soft;
+    // A soft edge begins before the bar.
+    let more = if soft { SOFT_EDGE } else { 0.0 };
+    let rect = if bottom { Rect { y0: rect.y0 - more, ..rect } } else { Rect { y1: rect.y1 + more, ..rect } };
+    cx.scene.ops.push(DrawOp::ScrollEdge { rect, color, soft, bottom, transform: cx.transform });
 }
 
 /// Children: content, inline title, large title, back button, then the items
@@ -599,11 +707,26 @@ impl Element for PageEl {
         if covered > 0.0 && !self.info.edge_done.get() {
             let rect = Rect::new(-o.x0, -o.y0, cx.size.width + o.x1, self.lead + BAR);
             cx.push_opacity(covered);
-            scroll_edge(cx, rect, self.info.backdrop.get(), self.edge);
+            screen_edge(cx, rect, (self.info.edge_styles.get().0, false), self.info.backdrop.get(), self.edge);
+            cx.pop();
+        }
+        // The same above what is at the bottom, if it is asked for.
+        let style = self.info.edge_styles.get().1;
+        let more = (self.info.below.get() / 8.0).clamp(0.0, 1.0);
+        if style != ScrollEdgeEffectStyle::Automatic && more > 0.0 {
+            let top = if self.has_bottom { bottom.frame.y0 } else { cx.size.height } - 10.0;
+            cx.push_opacity(more);
+            let rect = Rect::new(-o.x0, top, cx.size.width + o.x1, cx.size.height + o.y1);
+            screen_edge(cx, rect, (style, true), self.info.backdrop.get(), self.edge);
             cx.pop();
         }
         if !self.hidden {
             faded(cx, inline, shown);
+        }
+        if self.info.bars_apart.get() {
+            return;
+        }
+        if !self.hidden {
             back.paint(cx);
             leading.paint(cx);
             toolbar.paint(cx);
@@ -639,12 +762,164 @@ struct StackEl {
     controller: Rc<Controller>,
     /// Told that this is what a tap on the current tab goes back in.
     tab: Option<Rc<super::TabTop>>,
+    infos: Vec<Rc<NavInfo>>,
+    /// The user wants less motion.
+    still: bool,
+    bleed: Cell<Insets>,
+}
+impl StackEl {
+    /// The view that the top page grows out of.
+    fn zoom(&self) -> Option<MatchKey> {
+        self.infos.last().filter(|_| self.infos.len() > 1).and_then(|i| i.zoom.get())
+    }
+    /// The whole page, also under the bars at the edges of the screen, and the
+    /// radius of the screen's corners.
+    fn page(&self, size: Size) -> (Rect, f64) {
+        let o = self.bleed.get();
+        (Rect::new(-o.x0, -o.y0, size.width + o.x1, size.height + o.y1), if o.y0 >= 44.0 { SCREEN_CORNER } else { 0.0 })
+    }
+
+    fn paint_push(&self, p: f64, previous: &Node, top: &Node, rtl: bool, cx: &mut PaintCx) {
+        // Pages come from where text ends.
+        let w = cx.size.width * if rtl { -1.0 } else { 1.0 };
+        let (page, corner) = self.page(cx.size);
+        cx.with_transform(Affine::translate((-0.3 * w * p, 0.0)), |cx| previous.paint(cx));
+        cx.fill_rect(page, [0.0, 0.0, 0.0, 0.1 * p as f32]);
+        cx.with_transform(Affine::translate((w * (1.0 - p), 0.0)), |cx| {
+            cx.shadow(page, corner, 24.0, [0.0, 0.0, 0.0, 0.12 * p.min(1.0) as f32]);
+            cx.push_clip(super::shapes::smooth_rect(page, [corner; 4]));
+            top.paint(cx);
+            cx.pop();
+        });
+    }
+
+    /// A page on its way out of a view, or back. A finger may hold it.
+    fn paint_zoom(&self, key: MatchKey, p: f64, previous: &Node, top: &Node, cx: &mut PaintCx) {
+        let (page, corner) = self.page(cx.size);
+        if self.still {
+            // Without movement it fades.
+            previous.paint(cx);
+            cx.push_opacity(p.clamp(0.0, 1.0));
+            top.paint(cx);
+            return cx.pop();
+        }
+        let c = page.center().to_vec2();
+        let back = Affine::translate(c) * Affine::scale(1.0 - 0.08 * p) * Affine::translate(-c);
+        let outer = (cx.zooming.replace(key), cx.zoomed.take());
+        cx.with_transform(back, |cx| previous.paint(cx));
+        let source = std::mem::replace(&mut cx.zoomed, outer.1);
+        cx.zooming = outer.0;
+        cx.fill_rect(page, [0.0, 0.0, 0.0, 0.15 * p.clamp(0.0, 1.0) as f32]);
+        let to_here = (cx.transform * back).inverse();
+        // Without the view it comes from the middle.
+        let small = Rect::from_center_size(page.center(), page.size() * 0.4);
+        let (from, round) = source.as_ref().map_or((small, 30.0), |s| (to_here.transform_rect_bbox(s.place), s.corner));
+        let to = self.pulled(page);
+        let mix = |a: f64, b: f64| a + (b - a) * p;
+        let r = Rect::new(mix(from.x0, to.x0), mix(from.y0, to.y0), mix(from.x1, to.x1).max(mix(from.x0, to.x0) + 1.0), mix(from.y1, to.y1));
+        let scale = r.width() / page.width();
+        let radius = mix(round, corner.max(40.0 * (1.0 - to.width() / page.width()).min(1.0)) * scale).max(0.0);
+        cx.shadow(r, radius, 40.0, [0.0, 0.0, 0.0, 0.3 * p.clamp(0.0, 1.0) as f32]);
+        cx.push_clip(super::shapes::smooth_rect(r, [radius; 4]));
+        let shown = (p / 0.4).clamp(0.0, 1.0);
+        cx.push_opacity(shown);
+        cx.with_transform(Affine::translate(r.origin().to_vec2()) * Affine::scale(scale) * Affine::translate(-page.origin().to_vec2()), |cx| top.paint(cx));
+        cx.pop();
+        if let Some(s) = source.filter(|_| shown < 1.0) {
+            let place = cx.transform * Affine::translate(r.origin().to_vec2()) * Affine::scale(r.width() / s.place.width().max(1.0));
+            let by = place * Affine::translate(-s.place.origin().to_vec2());
+            cx.push_opacity(1.0 - shown);
+            cx.scene.ops.extend(s.ops.iter().map(|op| op.transformed(by)));
+            cx.pop();
+        }
+        cx.pop();
+    }
+    /// Where a finger has dragged the page to: smaller, and under the finger.
+    fn pulled(&self, page: Rect) -> Rect {
+        let (x, y) = self.controller.pull.get();
+        let pull = Vec2::new(x.value().0, y.value().0);
+        let scale = 1.0 - (0.64 * pull.hypot() / page.height().max(1.0)).min(0.5);
+        let grabbed = self.controller.grabbed.get();
+        Rect::from_origin_size(grabbed + pull - (grabbed - page.origin()) * scale, page.size() * scale)
+    }
+
+    /// Paints the bars of two pages while one takes over from the other: glass
+    /// stays where it is and changes its shape, and what is on it blurs over.
+    fn paint_bars(&self, t: f64, previous: &Node, top: &Node, cx: &mut PaintCx) {
+        let infos = &self.infos[self.infos.len() - 2..];
+        let part = |page: usize, index: usize| {
+            let node = if page == 0 { previous } else { top };
+            let hidden = infos[page].searching.get() && index != 6;
+            node.children.get(index).filter(|_| !hidden).map(|n| (n, node.frame.origin().to_vec2()))
+        };
+        let steady = t.clamp(0.0, 1.0);
+        // The old items are gone before the new ones are clear.
+        let shown = [(1.0 - steady / 0.5).max(0.0), ((steady - 0.35) / 0.65).max(0.0)];
+        let there = |b: &Option<(&Node, Vec2)>| b.is_some_and(|b| b.0.frame.width() > 0.0);
+        let (old, new) = (part(0, 3), part(1, 3));
+        match (there(&old), there(&new)) {
+            (_, true) | (true, _) => {
+                let ((n, at), alpha) = match (there(&old), new.filter(|_| there(&new)), old) {
+                    (true, Some(b), _) => (b, 1.0),
+                    (_, Some(b), _) => (b, steady),
+                    (_, _, Some(b)) => (b, 1.0 - steady),
+                    _ => return,
+                };
+                cx.push_opacity(alpha);
+                cx.with_transform(Affine::translate(at), |cx| n.paint(cx));
+                cx.pop();
+            }
+            _ => {}
+        }
+        for index in [4, 5, 6] {
+            let sides = [part(0, index), part(1, index)];
+            let glass = sides.map(|s| s.and_then(|(n, at)| Some((n.el.platters(n)?, at + n.frame.origin().to_vec2()))));
+            let look = glass.iter().flatten().map(|g| g.0.0).next();
+            let mut rects = glass.map(|g| g.map_or(vec![], |((_, all), at)| all.into_iter().map(|r| r + at).collect::<Vec<Rect>>()));
+            if index == 4 {
+                // Those at the end belong together.
+                rects.iter_mut().for_each(|r| r.reverse());
+            }
+            for i in 0..rects[0].len().max(rects[1].len()) {
+                let Some(look) = look else { break };
+                let swell = if self.still { 0.0 } else { 4.0 } * (std::f64::consts::PI * steady).sin();
+                let (r, alpha) = match (rects[0].get(i), rects[1].get(i)) {
+                    (Some(a), Some(b)) => {
+                        let mix = |a: f64, b: f64| a + (b - a) * t;
+                        (Rect::new(mix(a.x0, b.x0), mix(a.y0, b.y0), mix(a.x1, b.x1), mix(a.y1, b.y1)).inflate(swell, swell), 1.0)
+                    }
+                    (Some(a), None) => (a.inflate(-8.0 * steady, -8.0 * steady), 1.0 - steady),
+                    (None, Some(b)) => (b.inflate(-8.0 * (1.0 - steady), -8.0 * (1.0 - steady)), steady),
+                    _ => continue,
+                };
+                cx.push_opacity(alpha);
+                cx.glass(look, r, r.height() / 2.0, None);
+                cx.pop();
+            }
+            for (side, alpha) in sides.into_iter().zip(shown) {
+                let Some((n, at)) = side.filter(|_| alpha > 0.0) else { continue };
+                cx.with_transform(Affine::translate(at + n.frame.origin().to_vec2()), |cx| {
+                    for c in &n.children {
+                        cx.push_opacity(alpha);
+                        // Glass needs to see what is behind it.
+                        if c.wears_glass() || c.bar_slot().is_some_and(|s| s.grows) {
+                            c.paint(cx)
+                        } else {
+                            cx.blurred(7.0 * (1.0 - alpha), |cx| c.paint(cx))
+                        }
+                        cx.pop();
+                    }
+                });
+            }
+        }
+    }
 }
 impl Element for StackEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         p.or_default()
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
+        self.bleed.set(cx.overflow(size, Edge::ALL));
         n.children.iter_mut().for_each(|c| c.place(Point::ZERO, Proposal::exact(size), cx));
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
@@ -652,26 +927,28 @@ impl Element for StackEl {
         if let Some(tab) = &self.tab {
             tab.pages.replace(Rc::downgrade(&self.controller));
         }
-        let (p, moving) = if below.is_empty() { (1.0, false) } else { self.controller.progress.get().value() };
-        cx.animating |= moving;
-        if p < 1.0
-            && let Some(previous) = below.last()
-        {
-            // Pages come from where text ends.
-            let (w, side) = (cx.size.width, if n.rtl { -1.0 } else { 1.0 });
-            cx.with_transform(Affine::translate((-0.3 * w * p * side, 0.0)), |cx| previous.paint(cx));
-            let area = Rect::new(-0.0, -200.0, w, cx.size.height + 200.0);
-            cx.fill_rect(area, [0.0, 0.0, 0.0, 0.1 * p as f32]);
-            cx.with_transform(Affine::translate((w * (1.0 - p) * side, 0.0)), |cx| {
-                let edge = if n.rtl { Rect { x0: w - 40.0, ..area } } else { Rect { x1: 40.0, ..area } };
-                cx.shadow(edge, 0.0, 12.0, [0.0, 0.0, 0.0, 0.18 * p as f32]);
-                top.paint(cx);
-            });
-        } else {
-            top.paint(cx);
+        let c = &self.controller;
+        let Some(previous) = below.last() else { return top.paint(cx) };
+        let zoom = self.zoom();
+        let (p, sliding) = if zoom.is_some() { c.zoom.get().value() } else { c.progress.get().value() };
+        let (bars, morphing) = c.bars.get().value();
+        let (x, y) = c.pull.get();
+        let pulled = zoom.is_some() && (x.value() != (0.0, false) || y.value() != (0.0, false));
+        cx.animating |= sliding || morphing || x.value().1 || y.value().1;
+        let apart = sliding || morphing || pulled || p != 1.0;
+        let infos = &self.infos[self.infos.len() - 2..];
+        infos.iter().for_each(|i| i.bars_apart.set(apart));
+        match zoom {
+            _ if !sliding && !pulled && p >= 1.0 => top.paint(cx),
+            Some(key) => self.paint_zoom(key, p, previous, top, cx),
+            None => self.paint_push(p, previous, top, n.rtl, cx),
         }
-        if self.controller.popping.get() && !moving && p == 0.0 {
-            self.controller.finish_pop();
+        if apart {
+            self.paint_bars(bars, previous, top, cx);
+            infos.iter().for_each(|i| i.bars_apart.set(false));
+        }
+        if c.popping.get() && !sliding && !morphing && p == 0.0 {
+            c.finish_pop();
         }
     }
     fn child_visible(&self, n: &Node, index: usize) -> bool {
@@ -681,14 +958,40 @@ impl Element for StackEl {
         if n.children.len() < 2 {
             return None;
         }
-        let width = n.frame.width();
-        let side = if n.rtl { -1.0 } else { 1.0 };
         let (a, b) = (self.controller.clone(), self.controller.clone());
-        Some(Gesture {
-            drag: Some(Drag {
+        let drag = if self.zoom().is_some() {
+            let height = n.frame.height();
+            Drag {
+                axis: None,
+                min_distance: 10.0,
+                leading_edge: None,
+                accepts: Some(Rc::new(|by| by.y > by.x.abs() || by.x > by.y.abs())),
+                in_window: false,
+                changed: Rc::new(move |v| {
+                    a.grabbed.set(v.start_location);
+                    a.pull.set((Tween::at(v.translation.x), Tween::at(v.translation.y)));
+                    request_repaint();
+                }),
+                ended: Rc::new(move |v| {
+                    if (v.translation + v.velocity * 0.15).hypot() > height * 0.16 {
+                        return b.pop();
+                    }
+                    let (mut x, mut y) = b.pull.get();
+                    x.throw(0.0, v.velocity.x, ZOOM_IN);
+                    y.throw(0.0, v.velocity.y, ZOOM_IN);
+                    b.pull.set((x, y));
+                    request_repaint();
+                }),
+            }
+        } else {
+            let width = n.frame.width();
+            let side = if n.rtl { -1.0 } else { 1.0 };
+            Drag {
                 axis: Some(Axis::Horizontal),
                 min_distance: 8.0,
                 leading_edge: Some(if n.rtl { 24.0 - width } else { 24.0 }),
+                accepts: None,
+                in_window: false,
                 changed: Rc::new(move |v| {
                     a.progress.set(Tween::at(1.0 - (v.translation.x * side / width).clamp(0.0, 1.0)));
                     request_repaint();
@@ -697,9 +1000,9 @@ impl Element for StackEl {
                     // Judged by where the finger was heading, like iOS.
                     if (v.translation.x + v.velocity.x * 0.15) * side > width / 2.0 { b.pop() } else { b.animate_to(1.0) }
                 }),
-            }),
-            ..Gesture::default()
-        })
+            }
+        };
+        Some(Gesture { drag: Some(drag), ..Gesture::default() })
     }
     fn back(&self) -> Option<Rc<dyn Fn()>> {
         let c = self.controller.clone();

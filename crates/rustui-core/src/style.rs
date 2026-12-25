@@ -117,6 +117,10 @@ impl Color {
     pub const fn strong(self, strong: Color) -> Self {
         Color { strong_light: strong.strong_light, strong_dark: strong.strong_dark, ..self }
     }
+    pub const fn rgba(red: f32, green: f32, blue: f32, opacity: f32) -> Self {
+        let c = [red, green, blue, opacity];
+        Color::both(c, c)
+    }
     /// A colour such as `Color::hex(0xFF9500)`.
     pub const fn hex(rgb: u32) -> Self {
         dynamic(rgb, rgb)

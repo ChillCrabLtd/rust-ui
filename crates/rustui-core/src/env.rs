@@ -91,6 +91,11 @@ pub struct Env {
     /// The tint is not the default accent colour.
     pub(crate) tinted: bool,
     pub(crate) labels_hidden: bool,
+    /// What the next piece of glass inside is called.
+    pub(crate) glass_id: Option<crate::element::MatchKey>,
+    /// At the top and at the bottom of the scroll views inside.
+    pub(crate) scroll_edges: (crate::views::ScrollEdgeEffectStyle, crate::views::ScrollEdgeEffectStyle),
+    pub(crate) content_transition: crate::views::ContentTransition,
     pub(crate) toggle_style: crate::views::ToggleStyle,
     pub(crate) label_style: crate::views::LabelStyle,
     pub(crate) progress_view_style: crate::views::ProgressViewStyle,
@@ -157,6 +162,9 @@ impl Default for Env {
             scroll_ids: false,
             tinted: false,
             labels_hidden: false,
+            glass_id: None,
+            scroll_edges: Default::default(),
+            content_transition: Default::default(),
             toggle_style: Default::default(),
             label_style: Default::default(),
             progress_view_style: Default::default(),
@@ -354,6 +362,9 @@ impl PartialEq for Env {
             scroll_ids,
             tinted,
             labels_hidden,
+            glass_id,
+            scroll_edges,
+            content_transition,
             toggle_style,
             label_style,
             progress_view_style,
@@ -392,9 +403,10 @@ impl PartialEq for Env {
                 (Some(a), Some(b)) => a.same(b),
                 (a, b) => a.is_none() && b.is_none(),
             }
-            && (scroll_targets, scroll_ids, tinted, labels_hidden) == (&other.scroll_targets, &other.scroll_ids, &other.tinted, &other.labels_hidden)
+            && (scroll_targets, scroll_ids, tinted, labels_hidden, content_transition, glass_id)
+                == (&other.scroll_targets, &other.scroll_ids, &other.tinted, &other.labels_hidden, &other.content_transition, &other.glass_id)
             && (toggle_style, label_style, progress_view_style) == (&other.toggle_style, &other.label_style, &other.progress_view_style)
-            && (gauge_style, date_picker_style, open_url) == (&other.gauge_style, &other.date_picker_style, &other.open_url)
+            && (gauge_style, date_picker_style, open_url, scroll_edges) == (&other.gauge_style, &other.date_picker_style, &other.open_url, &other.scroll_edges)
             && custom.len() == other.custom.len()
             && custom.iter().zip(&*other.custom).all(|(a, b)| a.0 == b.0 && Rc::ptr_eq(&a.1, &b.1))
     }

@@ -24,7 +24,8 @@ fn ops(ops: &[DrawOp]) -> Vec<String> {
         .map(|op| match op {
             DrawOp::Fill { path, brush, transform } => format!("fill {:?} {brush:?} {transform:?}", path.elements()),
             DrawOp::FillRect { rect, color, transform } => format!("rect {rect:?} {:?} {transform:?}", c(color)),
-            DrawOp::Stroke { path, width, transform, .. } => format!("stroke {:?} {width} {transform:?}", path.elements()),
+            DrawOp::Group { .. } | DrawOp::Material { .. } | DrawOp::Texture { .. } => "effect".into(),
+            DrawOp::Stroke { path, style, transform, .. } => format!("stroke {:?} {style:?} {transform:?}", path.elements()),
             DrawOp::Glyphs { run, color, transform } => format!("text {:?} {} {:?} {transform:?}", run.glyphs, run.size, c(color)),
             DrawOp::Shadow { rect, radius, blur, color, transform } => format!("shadow {rect:?} {radius} {blur} {:?} {transform:?}", c(color)),
             DrawOp::Image { rect, transform, .. } => format!("image {rect:?} {transform:?}"),

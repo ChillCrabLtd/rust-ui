@@ -12,20 +12,21 @@ mod gpu;
 pub use gpu::Gpu;
 pub use wgpu;
 
-use glass::{Glass, Pane, Placed};
+use glass::{Change, Glass, Pane, Placed};
 use rustui_core::accessibility::AccessibilitySettings;
-use rustui_core::geometry::{Affine, Insets, Rect, Size};
+use rustui_core::geometry::{Affine, BezPath, Insets, KurboShape, Rect, Size};
 use rustui_core::host::Host;
 use rustui_core::resource::Locale;
-use rustui_core::scene::{DrawOp, Lens, Scene};
+use rustui_core::scene::{DrawOp, Effect, Lens, Scene};
 use rustui_core::style::ColorScheme;
 use rustui_core::view::View;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
+use std::rc::Rc;
 use vello_gpu::color::{AlphaColor, Srgb};
-use vello_gpu::kurbo::{Cap, Join, Stroke};
-use vello_gpu::peniko::{Brush, Extend, ImageAlphaType, ImageData, ImageQuality, ImageSampler};
+use vello_gpu::filter_effects::{EdgeMode, Filter, FilterPrimitive};
+use vello_gpu::peniko::{BlendMode, Brush, Compose, Extend, ImageAlphaType, ImageData, ImageQuality, ImageSampler, Mix};
 use vello_gpu::{Image, ImageSource, Resources, TargetInit, TextureBindings, TextureId, TextureRegion};
 use wgpu::TextureUsages as Usage;
 
@@ -35,11 +36,9 @@ pub struct Renderer {
     format: wgpu::TextureFormat,
     vello: vello_gpu::Renderer,
     resources: Resources,
-    /// What is below the glass being gathered, and what is above it.
-    below: Canvas,
-    above: Canvas,
-    /// What is seen only through a lens.
-    inside: Canvas,
+    /// Not in use.
+    canvases: Vec<Canvas>,
+    sheets: Vec<Sheet>,
     glass: Glass,
     #[cfg(target_vendor = "apple")]
     emoji: emoji::Emoji,
@@ -50,6 +49,17 @@ pub struct Renderer {
     frame: u64,
     size: (u32, u32),
 }
+/// A texture of the window's size with pictures that were drawn on their own,
+/// each where it belongs in the window.
+struct Sheet {
+    view: wgpu::TextureView,
+    /// Areas in use, in pixels.
+    taken: Vec<Rect>,
+    used: u64,
+}
+/// Where a sheet's number starts among those of images.
+const SHEETS: u64 = u64::MAX - 1024;
+
 struct CachedImage {
     opaque: bool,
     used: u64,
@@ -67,9 +77,8 @@ impl Renderer {
             format,
             vello,
             resources,
-            below: Canvas::new(1, 1),
-            above: Canvas::new(1, 1),
-            inside: Canvas::new(1, 1),
+            canvases: Vec::new(),
+            sheets: Vec::new(),
             picture: None,
             images: HashMap::new(),
             bindings: TextureBindings::new(),
@@ -81,11 +90,15 @@ impl Renderer {
     /// Draws a scene over the whole of `target`, `scale` pixels to the point.
     pub fn render(&mut self, scene: &Scene, scale: f64, target: &wgpu::Texture) {
         let size = (target.width(), target.height());
-        let (Ok(w), Ok(h)) = (u16::try_from(size.0), u16::try_from(size.1)) else { return };
         if self.size != size {
             self.size = size;
-            (self.below, self.above, self.inside) = (Canvas::new(w, h), Canvas::new(w, h), Canvas::new(w, h));
+            self.canvases.clear();
+            (0..self.sheets.len() as u64).for_each(|i| _ = self.bindings.remove(TextureId(SHEETS + i)));
+            self.sheets.clear();
             self.picture = None;
+        }
+        if u16::try_from(size.0).is_err() || u16::try_from(size.1).is_err() {
+            return;
         }
         self.frame += 1;
         let ops = &scene.ops[..];
@@ -94,9 +107,9 @@ impl Renderer {
         self.upload_images(ops);
 
         let target = target.create_view(&Default::default());
-        let panes = ops.iter().filter(|op| matches!(op, DrawOp::Glass(_) | DrawOp::Lens { .. } | DrawOp::ScrollEdge { .. })).count();
-        self.glass.begin(panes, size, scale);
-        let direct = panes == 0 || target.texture().usage().contains(Usage::TEXTURE_BINDING);
+        let passes = count_passes(ops);
+        self.glass.begin(passes, size, scale);
+        let direct = passes == 0 || target.texture().usage().contains(Usage::TEXTURE_BINDING);
         let picture = if direct {
             target.clone()
         } else {
@@ -105,74 +118,7 @@ impl Renderer {
             texture.create_view(&Default::default())
         };
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
-
-        let window = Rect::new(0.0, 0.0, size.0 as f64 / scale, size.1 as f64 / scale);
-        let mut open: Vec<Open> = Vec::new();
-        let mut waiting: Vec<Placed> = Vec::new();
-        let mut first = true;
-        self.below.begin(&open, scale);
-        for op in ops {
-            let clip = open.last().map_or(window, |o| o.clip);
-            let pane = match op {
-                DrawOp::Glass(layer) => Pane::Glass(layer),
-                DrawOp::Lens { lens, content } => {
-                    // Everything below has to be in the picture first.
-                    if !waiting.is_empty() {
-                        self.flush(&mut encoder, &picture, &mut first, &waiting);
-                        waiting.clear();
-                        std::mem::swap(&mut self.below, &mut self.above);
-                    }
-                    self.below.end(&open);
-                    self.flush(&mut encoder, &picture, &mut first, &[]);
-                    let opacity = open.last().map_or(1.0, |o| o.opacity);
-                    self.draw_lens(&mut encoder, &picture, (lens, clip, opacity), content, scale);
-                    self.below.begin(&open, scale);
-                    continue;
-                }
-                DrawOp::ScrollEdge { rect, color, transform } => Pane::Edge { rect: transform.transform_rect_bbox(*rect), color: *color },
-                DrawOp::PushClip { path, transform } => {
-                    let area = transform.transform_rect_bbox(path.control_box());
-                    open.push(Open { clip: clip.intersect(area), opacity: open.last().map_or(1.0, |o| o.opacity), op });
-                    self.top(&waiting).push(op, scale);
-                    continue;
-                }
-                DrawOp::PushOpacity(a) => {
-                    open.push(Open { clip, opacity: open.last().map_or(1.0, |o| o.opacity) * a, op });
-                    self.top(&waiting).push(op, scale);
-                    continue;
-                }
-                DrawOp::Pop => {
-                    if let Some(o) = open.pop() {
-                        self.top(&waiting).pop(o.op);
-                    }
-                    continue;
-                }
-                _ => {
-                    let images = &self.images;
-                    let canvas = if waiting.is_empty() { &mut self.below } else { &mut self.above };
-                    canvas.draw(op, scale, clip, &mut self.resources, images);
-                    continue;
-                }
-            };
-            let placed = Placed { pane, clip, opacity: open.last().map_or(1.0, |o| o.opacity) };
-            let area = placed.bounds();
-            let covers = |r: &Rect| r.intersect(area).area() > 0.0;
-            if !waiting.is_empty() && (self.above.drawn.iter().any(covers) || waiting.iter().any(|p| covers(&p.bounds()))) {
-                self.flush(&mut encoder, &picture, &mut first, &waiting);
-                waiting.clear();
-                std::mem::swap(&mut self.below, &mut self.above);
-            }
-            if waiting.is_empty() {
-                self.below.end(&open);
-                self.above.begin(&open, scale);
-            }
-            waiting.push(placed);
-        }
-        self.flush(&mut encoder, &picture, &mut first, &waiting);
-        if !waiting.is_empty() {
-            std::mem::swap(&mut self.below, &mut self.above);
-            self.flush(&mut encoder, &picture, &mut first, &[]);
-        }
+        self.compose(&mut encoder, ops, &picture, true, scale);
         if !direct {
             self.glass.present(&mut encoder, &picture, &target);
         }
@@ -186,22 +132,224 @@ impl Renderer {
             }
             keep
         });
+        self.sheets.iter_mut().for_each(|s| s.taken.clear());
+        while self.sheets.last().is_some_and(|s| frame - s.used >= 120) {
+            self.sheets.pop();
+            bindings.remove(TextureId(SHEETS + self.sheets.len() as u64));
+        }
     }
 
-    fn top(&mut self, waiting: &[Placed]) -> &mut Canvas {
-        if waiting.is_empty() { &mut self.below } else { &mut self.above }
+    /// Draws ops over a picture, whose old content does not matter if `first`.
+    fn compose(&mut self, encoder: &mut wgpu::CommandEncoder, ops: &[DrawOp], picture: &wgpu::TextureView, mut first: bool, scale: f64) {
+        // What is below the glass being gathered, and what is above it.
+        let (mut below, mut above) = (self.canvas(), self.canvas());
+        let window = self.window(scale);
+        let mut open: Vec<Open> = Vec::new();
+        let mut waiting: Vec<Placed> = Vec::new();
+        // Whether something is in the picture that is not in `below`.
+        let mut drawn = !first;
+        below.begin(&open, scale);
+        // Puts everything so far in the picture.
+        macro_rules! draw_below {
+            () => {
+                if !waiting.is_empty() {
+                    self.flush(encoder, picture, &mut first, &below, &waiting);
+                    waiting.clear();
+                    std::mem::swap(&mut below, &mut above);
+                }
+                below.end(&open);
+                self.flush(encoder, picture, &mut first, &below, &[]);
+                drawn = true;
+            };
+        }
+        for op in ops {
+            let clip = open.last().map_or(window, |o| o.clip);
+            let pane = match op {
+                DrawOp::Glass(layer) => Pane::Glass(layer),
+                DrawOp::Lens { lens, content } => {
+                    draw_below!();
+                    let opacity = open.last().map_or(1.0, |o| o.opacity);
+                    self.draw_lens(encoder, picture, (lens, clip, opacity), content, scale);
+                    below.begin(&open, scale);
+                    continue;
+                }
+                DrawOp::Material { path, material, transform } => {
+                    let seen = bounds(op).intersect(clip);
+                    let area = pixels(seen, scale).intersect(self.pixels());
+                    if seen.area() > 0.0 && area.area() > 0.0 {
+                        draw_below!();
+                        below.begin(&open, scale);
+                        let sheet = self.sheet(encoder, area);
+                        self.glass.material(encoder, picture, *material, area, &self.sheets[sheet].view);
+                        below.fill_from_sheet(path, Affine::scale(scale) * *transform, sheet);
+                        below.drawn.push(seen);
+                    }
+                    continue;
+                }
+                DrawOp::Group { effect, .. } => {
+                    let resolved = self.resolve(encoder, op, scale);
+                    let op = resolved.as_ref().unwrap_or(op);
+                    if matches!(effect, Effect::Blend(_)) && (drawn || !waiting.is_empty()) {
+                        // Blending needs what is behind in the same scene.
+                        draw_below!();
+                        below.begin(&[], scale);
+                        let area = pixels(bounds(op).intersect(clip), scale).intersect(self.pixels());
+                        if area.area() > 0.0 {
+                            let sheet = self.sheet(encoder, area);
+                            self.glass.change(encoder, picture, &Change::Keep, area, &self.sheets[sheet].view);
+                            below.fill_from_sheet(&area.to_path(0.1), Affine::IDENTITY, sheet);
+                        }
+                        open.iter().for_each(|o| below.push(o.op, scale));
+                    }
+                    let canvas = if waiting.is_empty() { &mut below } else { &mut above };
+                    canvas.draw(op, scale, clip, &mut self.resources, &self.images);
+                    continue;
+                }
+                DrawOp::ScrollEdge { rect, color, soft, bottom, transform } => {
+                    Pane::Edge { rect: transform.transform_rect_bbox(*rect), color: *color, soft: *soft, bottom: *bottom }
+                }
+                DrawOp::PushClip { path, transform } => {
+                    let area = transform.transform_rect_bbox(path.control_box());
+                    open.push(Open { clip: clip.intersect(area), opacity: open.last().map_or(1.0, |o| o.opacity), op });
+                    if waiting.is_empty() { &mut below } else { &mut above }.push(op, scale);
+                    continue;
+                }
+                DrawOp::PushOpacity(a) => {
+                    open.push(Open { clip, opacity: open.last().map_or(1.0, |o| o.opacity) * a, op });
+                    if waiting.is_empty() { &mut below } else { &mut above }.push(op, scale);
+                    continue;
+                }
+                DrawOp::Pop => {
+                    if let Some(o) = open.pop() {
+                        if waiting.is_empty() { &mut below } else { &mut above }.pop(o.op);
+                    }
+                    continue;
+                }
+                _ => {
+                    let canvas = if waiting.is_empty() { &mut below } else { &mut above };
+                    canvas.draw(op, scale, clip, &mut self.resources, &self.images);
+                    continue;
+                }
+            };
+            let placed = Placed { pane, clip, opacity: open.last().map_or(1.0, |o| o.opacity) };
+            let area = placed.bounds();
+            let covers = |r: &Rect| r.intersect(area).area() > 0.0;
+            if !waiting.is_empty() && (above.drawn.iter().any(covers) || waiting.iter().any(|p| covers(&p.bounds()))) {
+                self.flush(encoder, picture, &mut first, &below, &waiting);
+                waiting.clear();
+                drawn = true;
+                std::mem::swap(&mut below, &mut above);
+            }
+            if waiting.is_empty() {
+                below.end(&open);
+                above.begin(&open, scale);
+            }
+            waiting.push(placed);
+        }
+        self.flush(encoder, picture, &mut first, &below, &waiting);
+        if !waiting.is_empty() {
+            self.flush(encoder, picture, &mut first, &above, &[]);
+        }
+        self.canvases.extend([below, above]);
+    }
+
+    fn canvas(&mut self) -> Canvas {
+        self.canvases.pop().unwrap_or_else(|| Canvas::new(self.size.0 as u16, self.size.1 as u16))
+    }
+    fn pixels(&self) -> Rect {
+        Rect::new(0.0, 0.0, self.size.0.into(), self.size.1.into())
+    }
+    fn window(&self, scale: f64) -> Rect {
+        self.pixels().scale_from_origin(1.0 / scale)
+    }
+
+    /// Finds an empty area for a picture, given in pixels.
+    fn sheet(&mut self, encoder: &mut wgpu::CommandEncoder, area: Rect) -> usize {
+        let free = |s: &Sheet| s.taken.iter().all(|t| t.inflate(2.0, 2.0).intersect(area).area() <= 0.0);
+        let at = self.sheets.iter().position(free).unwrap_or_else(|| {
+            let texture = self.gpu.texture("sheet", self.size, self.format, Usage::RENDER_ATTACHMENT | Usage::TEXTURE_BINDING);
+            let view = texture.create_view(&Default::default());
+            self.bindings.insert(TextureId(SHEETS + self.sheets.len() as u64), view.clone());
+            self.sheets.push(Sheet { view, taken: Vec::new(), used: 0 });
+            self.sheets.len() - 1
+        });
+        let sheet = &mut self.sheets[at];
+        if sheet.taken.is_empty() {
+            self.glass.clear(encoder, &sheet.view);
+        }
+        sheet.taken.push(area);
+        sheet.used = self.frame;
+        at
+    }
+
+    /// Draws what a scene cannot draw by itself, and returns what to draw
+    /// instead of `op`, if that is something else.
+    fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder, op: &DrawOp, scale: f64) -> Option<DrawOp> {
+        let DrawOp::Group { effect, content } = op else { return None };
+        if !needs_pictures(op) {
+            return None;
+        }
+        let change = match effect {
+            Effect::Color(m) => Some(Change::Color(m.0)),
+            Effect::Project(m) => Some(Change::Project(looking_back(m, scale))),
+            _ => None,
+        };
+        let effect = match effect {
+            Effect::Mask(mask) => Effect::Mask(self.resolve_all(encoder, mask, scale)),
+            effect => effect.clone(),
+        };
+        if change.is_none() && !content.iter().any(is_pane) {
+            return Some(DrawOp::Group { effect, content: self.resolve_all(encoder, content, scale) });
+        }
+        let window = self.pixels();
+        let within = |r: Rect| pixels(r, scale).intersect(window);
+        let area = within(all_bounds(content));
+        if area.area() <= 0.0 {
+            return Some(DrawOp::Group { effect: Effect::Isolate, content: Rc::default() });
+        }
+        let drawn = self.sheet(encoder, area);
+        let view = self.sheets[drawn].view.clone();
+        self.compose(encoder, content, &view, false, scale);
+        let picture = |sheet: usize, area: Rect| DrawOp::Texture { id: SHEETS + sheet as u64, area: area.scale_from_origin(1.0 / scale) };
+        let Some(change) = change else {
+            return Some(DrawOp::Group { effect, content: Rc::new(vec![picture(drawn, area)]) });
+        };
+        let to = within(bounds(op));
+        if to.area() <= 0.0 {
+            return Some(DrawOp::Group { effect: Effect::Isolate, content: Rc::default() });
+        }
+        let changed = self.sheet(encoder, to.union(area));
+        let target = self.sheets[changed].view.clone();
+        self.glass.change(encoder, &view, &change, to, &target);
+        Some(picture(changed, to))
+    }
+    fn resolve_all(&mut self, encoder: &mut wgpu::CommandEncoder, ops: &Rc<Vec<DrawOp>>, scale: f64) -> Rc<Vec<DrawOp>> {
+        if ops.iter().any(is_pane) {
+            let area = pixels(all_bounds(ops), scale).intersect(self.pixels());
+            if area.area() <= 0.0 {
+                return Rc::default();
+            }
+            let sheet = self.sheet(encoder, area);
+            let view = self.sheets[sheet].view.clone();
+            self.compose(encoder, ops, &view, false, scale);
+            return Rc::new(vec![DrawOp::Texture { id: SHEETS + sheet as u64, area: area.scale_from_origin(1.0 / scale) }]);
+        }
+        if !ops.iter().any(needs_pictures) {
+            return ops.clone();
+        }
+        Rc::new(ops.iter().map(|op| self.resolve(encoder, op, scale).unwrap_or_else(|| op.clone())).collect())
     }
 
     /// Draws what is below, then the glass over it.
-    fn flush(&mut self, encoder: &mut wgpu::CommandEncoder, picture: &wgpu::TextureView, first: &mut bool, panes: &[Placed]) {
-        if *first || !self.below.drawn.is_empty() {
+    fn flush(&mut self, encoder: &mut wgpu::CommandEncoder, picture: &wgpu::TextureView, first: &mut bool, below: &Canvas, panes: &[Placed]) {
+        if *first || !below.drawn.is_empty() {
             let mut options = vello_gpu::RenderOptions::default();
             if !std::mem::take(first) {
                 options.target_init = TargetInit::SrcOver;
             }
             let target = vello_gpu::RenderTarget { view: picture, depth_view: None };
             // A scene too complex for the device is dropped rather than fatal.
-            if let Err(e) = self.vello.render(&self.below.scene, &mut self.resources, encoder, target, &self.bindings, options) {
+            if let Err(e) = self.vello.render(&below.scene, &mut self.resources, encoder, target, &self.bindings, options) {
                 eprintln!("rustui: part of a frame was not drawn: {e}");
             }
         }
@@ -211,20 +359,13 @@ impl Renderer {
     }
 
     fn draw_lens(&mut self, encoder: &mut wgpu::CommandEncoder, picture: &wgpu::TextureView, placed: (&Lens, Rect, f32), content: &[DrawOp], scale: f64) {
-        self.inside.begin(&[], scale);
-        let clip = Rect::new(0.0, 0.0, f64::from(self.size.0) / scale, f64::from(self.size.1) / scale);
-        let mut layers = Vec::new();
-        for op in content {
-            match op {
-                DrawOp::PushClip { .. } | DrawOp::PushOpacity(_) => {
-                    self.inside.push(op, scale);
-                    layers.push(op);
-                }
-                DrawOp::Pop => layers.pop().into_iter().for_each(|o| self.inside.pop(o)),
-                _ => self.inside.draw(op, scale, clip, &mut self.resources, &self.images),
-            }
-        }
-        let (vello, resources, inside, bindings) = (&mut self.vello, &mut self.resources, &self.inside, &self.bindings);
+        // What is seen only through it.
+        let mut inside = self.canvas();
+        inside.begin(&[], scale);
+        let clip = self.window(scale);
+        let resolved: Vec<Option<DrawOp>> = content.iter().map(|op| self.resolve(encoder, op, scale)).collect();
+        inside.draw_all(content.iter().zip(&resolved).map(|(op, new)| new.as_ref().unwrap_or(op)), scale, clip, &mut self.resources, &self.images);
+        let (vello, resources, bindings) = (&mut self.vello, &mut self.resources, &self.bindings);
         self.glass.draw_lens(encoder, picture, placed, |encoder, view| {
             if !inside.drawn.is_empty() {
                 let mut options = vello_gpu::RenderOptions::default();
@@ -235,12 +376,16 @@ impl Renderer {
                 }
             }
         });
+        self.canvases.push(inside);
     }
 
     fn upload_images(&mut self, ops: &[DrawOp]) {
         for op in ops {
-            if let DrawOp::Lens { content, .. } = op {
+            if let DrawOp::Lens { content, .. } | DrawOp::Group { content, .. } = op {
                 self.upload_images(content);
+            }
+            if let DrawOp::Group { effect: Effect::Mask(mask), .. } = op {
+                self.upload_images(mask);
             }
             let DrawOp::Image { image, .. } = op else { continue };
             let id = image.data.id();
@@ -258,6 +403,123 @@ impl Renderer {
             });
             cached.used = frame;
         }
+    }
+}
+
+/// Whether drawing this takes a picture of what is below.
+fn is_pane(op: &DrawOp) -> bool {
+    match op {
+        DrawOp::Glass(_) | DrawOp::Lens { .. } | DrawOp::ScrollEdge { .. } | DrawOp::Material { .. } => true,
+        // Those inside get pictures of their own.
+        _ => false,
+    }
+}
+/// Whether something in a group has to be drawn on its own first.
+fn needs_pictures(op: &DrawOp) -> bool {
+    let DrawOp::Group { effect, content } = op else { return false };
+    let any = |ops: &[DrawOp]| ops.iter().any(|op| is_pane(op) || needs_pictures(op));
+    match effect {
+        Effect::Color(_) | Effect::Project(_) => true,
+        Effect::Mask(mask) => any(mask) || any(content),
+        _ => any(content),
+    }
+}
+/// At most how many times a scene asks for a pass of its own.
+fn count_passes(ops: &[DrawOp]) -> usize {
+    let one = |op: &DrawOp| match op {
+        DrawOp::Lens { content, .. } => 1 + count_passes(content),
+        DrawOp::Group { effect, content } => {
+            let inside = count_passes(content) + if let Effect::Mask(mask) = effect { count_passes(mask) } else { 0 };
+            inside + usize::from(matches!(effect, Effect::Color(_) | Effect::Project(_) | Effect::Blend(_)))
+        }
+        op => usize::from(is_pane(op)),
+    };
+    ops.iter().map(one).sum()
+}
+
+/// Whole pixels around an area given in points.
+fn pixels(area: Rect, scale: f64) -> Rect {
+    // Numbers beyond the window say nothing more.
+    let near = Rect::new(-1e5, -1e5, 1e5, 1e5);
+    let r = area.intersect(near).scale_from_origin(scale);
+    Rect::new(r.x0.floor() - 1.0, r.y0.floor() - 1.0, r.x1.ceil() + 1.0, r.y1.ceil() + 1.0)
+}
+
+/// The inverse of a projection in points, as one in pixels.
+fn looking_back(m: &[f64; 9], scale: f64) -> [[f32; 4]; 3] {
+    let k = |a: usize, b: usize, c: usize, d: usize| m[a] * m[d] - m[b] * m[c];
+    let inverse =
+        [[k(4, 5, 7, 8), -k(1, 2, 7, 8), k(1, 2, 4, 5)], [-k(3, 5, 6, 8), k(0, 2, 6, 8), -k(0, 2, 3, 5)], [k(3, 4, 6, 7), -k(0, 1, 6, 7), k(0, 1, 3, 4)]];
+    let determinant = m[0] * inverse[0][0] + m[1] * inverse[1][0] + m[2] * inverse[2][0];
+    // Its last row stays positive in front of the eye.
+    let sign = 1.0 / if determinant.abs() < 1e-12 { 1e-12 } else { determinant };
+    let v = |i: usize, j: usize| {
+        let to_points = if j < 2 { 1.0 / scale } else { 1.0 };
+        let to_pixels = if i < 2 { scale } else { 1.0 };
+        (inverse[i][j] * sign * to_points * to_pixels) as f32
+    };
+    std::array::from_fn(|i| [v(i, 0), v(i, 1), v(i, 2), 0.0])
+}
+
+fn all_bounds(ops: &[DrawOp]) -> Rect {
+    // What a clip leaves of what is in it.
+    let mut clips: Vec<Rect> = Vec::new();
+    let mut all: Option<Rect> = None;
+    let whole = Rect::new(-1e6, -1e6, 1e6, 1e6);
+    for op in ops {
+        let clip = clips.last().copied().unwrap_or(whole);
+        match op {
+            DrawOp::PushClip { path, transform } => clips.push(clip.intersect(transform.transform_rect_bbox(path.control_box()))),
+            DrawOp::PushOpacity(_) => clips.push(clip),
+            DrawOp::Pop => _ = clips.pop(),
+            op => {
+                let r = bounds(op).intersect(clip);
+                if r.area() > 0.0 {
+                    all = Some(all.map_or(r, |a| a.union(r)));
+                }
+            }
+        }
+    }
+    all.unwrap_or_default()
+}
+/// The area that something is drawn in, in points.
+fn bounds(op: &DrawOp) -> Rect {
+    match op {
+        DrawOp::Fill { path, transform, .. } | DrawOp::Material { path, transform, .. } => transform.transform_rect_bbox(path.control_box()),
+        DrawOp::FillRect { rect, transform, .. } | DrawOp::Image { rect, transform, .. } | DrawOp::ScrollEdge { rect, transform, .. } => {
+            transform.transform_rect_bbox(*rect)
+        }
+        // Corners and square ends reach further than half the width.
+        DrawOp::Stroke { path, style, transform, .. } => transform.transform_rect_bbox(path.control_box().inflate(style.width * 2.0, style.width * 2.0)),
+        DrawOp::Glyphs { run, transform, .. } => {
+            let size = f64::from(run.size);
+            let spots = run.glyphs.iter().map(|g| Rect::new(g.x.into(), g.y.into(), g.x.into(), g.y.into()));
+            let line = spots.reduce(|a, b| a.union(b)).unwrap_or_default();
+            transform.transform_rect_bbox(Rect::new(line.x0 - size * 0.3, line.y0 - size, line.x1 + size * 1.3, line.y1 + size * 0.4))
+        }
+        DrawOp::Shadow { rect, blur, transform, .. } => transform.transform_rect_bbox(rect.inflate(*blur * 1.5, *blur * 1.5)),
+        DrawOp::Glass(layer) => layer.bounds(),
+        DrawOp::Lens { lens, .. } => lens.bounds(),
+        DrawOp::Texture { area, .. } => *area,
+        DrawOp::Group { effect, content } => {
+            let r = all_bounds(content);
+            match effect {
+                Effect::Isolate | Effect::Blend(_) | Effect::Color(_) => r,
+                Effect::Blur(blur) => r.inflate(blur * 3.0, blur * 3.0),
+                Effect::Shadow { blur, offset, .. } => r.union((r + *offset).inflate(blur * 3.0, blur * 3.0)),
+                Effect::Mask(mask) => r.intersect(all_bounds(mask)),
+                Effect::Project(m) => {
+                    let corners = [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)].map(|(x, y)| {
+                        // Behind the eye it goes on for ever.
+                        let w = (m[6] * x + m[7] * y + m[8]).max(1e-3);
+                        ((m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w)
+                    });
+                    let first = Rect::from_points(corners[0], corners[1]);
+                    first.union(Rect::from_points(corners[2], corners[3]))
+                }
+            }
+        }
+        DrawOp::PushClip { .. } | DrawOp::PushOpacity(_) | DrawOp::Pop => Rect::ZERO,
     }
 }
 
@@ -334,15 +596,29 @@ impl Canvas {
         }
     }
 
+    /// Draws ops with their clips and layers.
+    fn draw_all<'a>(&mut self, ops: impl Iterator<Item = &'a DrawOp>, scale: f64, clip: Rect, resources: &mut Resources, images: &HashMap<u64, CachedImage>) {
+        let mut layers = Vec::new();
+        for op in ops {
+            match op {
+                DrawOp::PushClip { .. } | DrawOp::PushOpacity(_) => {
+                    self.push(op, scale);
+                    layers.push(op);
+                }
+                DrawOp::Pop => layers.pop().into_iter().for_each(|o| self.pop(o)),
+                _ => self.draw(op, scale, clip, resources, images),
+            }
+        }
+    }
+
     fn draw(&mut self, op: &DrawOp, scale: f64, clip: Rect, resources: &mut Resources, images: &HashMap<u64, CachedImage>) {
         let cx = &mut self.scene;
         let base = Affine::scale(scale);
-        let area = match op {
+        match op {
             DrawOp::Fill { path, brush, transform } => {
                 cx.set_transform(base * *transform);
                 set_brush(cx, brush);
                 cx.fill_path(path);
-                transform.transform_rect_bbox(path.control_box())
             }
             DrawOp::FillRect { rect, color, transform } => {
                 cx.set_paint(AlphaColor::<Srgb>::new(*color));
@@ -357,14 +633,12 @@ impl Canvas {
                         cx.fill_rect(rect);
                     }
                 }
-                transform.transform_rect_bbox(*rect)
             }
-            DrawOp::Stroke { path, width, brush, transform } => {
+            DrawOp::Stroke { path, style, brush, transform } => {
                 cx.set_transform(base * *transform);
-                cx.set_stroke(Stroke::new(*width).with_caps(Cap::Butt).with_join(Join::Miter));
+                cx.set_stroke(style.clone());
                 set_brush(cx, brush);
                 cx.stroke_path(path);
-                transform.transform_rect_bbox(path.control_box().inflate(*width, *width))
             }
             DrawOp::Glyphs { run, color, transform } => {
                 let mut t = base * *transform;
@@ -384,16 +658,11 @@ impl Canvas {
                 }
                 // A glyph the font cannot draw is left blank; the rest still show.
                 let _ = b.fill_glyphs(run.glyphs.iter().map(|g| glifo::Glyph { id: g.id, x: g.x, y: g.y }));
-                let size = f64::from(run.size);
-                let spots = run.glyphs.iter().map(|g| Rect::new(g.x.into(), g.y.into(), g.x.into(), g.y.into()));
-                let line = spots.reduce(|a, b| a.union(b)).unwrap_or_default();
-                transform.transform_rect_bbox(Rect::new(line.x0 - size * 0.3, line.y0 - size, line.x1 + size * 1.3, line.y1 + size * 0.4))
             }
             DrawOp::Shadow { rect, radius, blur, color, transform } => {
                 cx.set_transform(base * *transform);
                 cx.set_paint(AlphaColor::<Srgb>::new(*color));
                 cx.fill_blurred_rounded_rect(rect, *radius as f32, (*blur * 0.5) as f32);
-                transform.transform_rect_bbox(rect.inflate(*blur * 1.5, *blur * 1.5))
             }
             DrawOp::Image { image, rect, transform } => {
                 let Some(cached) = images.get(&image.data.id()) else { return };
@@ -407,14 +676,53 @@ impl Canvas {
                 cx.set_paint(Image { image: source, sampler });
                 cx.fill_rect(rect);
                 cx.reset_paint_transform();
-                transform.transform_rect_bbox(*rect)
+            }
+            DrawOp::Texture { id, area } => {
+                let area = area.scale_from_origin(scale);
+                self.fill_from_sheet(&area.to_path(0.1), Affine::IDENTITY, (id - SHEETS) as usize);
+            }
+            DrawOp::Group { effect, content } => {
+                let isolated = || (None, None);
+                let (blend, filter) = match effect {
+                    Effect::Isolate | Effect::Mask(_) => isolated(),
+                    Effect::Blend(mode) => (Some(*mode), None),
+                    Effect::Blur(blur) => (None, Some(FilterPrimitive::gaussian_blur((blur * scale) as f32, EdgeMode::None))),
+                    Effect::Shadow { color, blur, offset } => {
+                        let (dx, dy, std_deviation) = ((offset.x * scale) as f32, (offset.y * scale) as f32, (blur * scale) as f32);
+                        (None, Some(FilterPrimitive::DropShadow { dx, dy, std_deviation, color: AlphaColor::new(*color), edge_mode: EdgeMode::None }))
+                    }
+                    // These became pictures.
+                    Effect::Color(_) | Effect::Project(_) => return,
+                };
+                // Blurs are given in pixels.
+                cx.set_transform(Affine::IDENTITY);
+                cx.push_layer(None, blend, None, None, filter.map(Filter::from_primitive));
+                self.draw_all(content.iter(), scale, clip, resources, images);
+                if let Effect::Mask(mask) = effect {
+                    self.scene.push_blend_layer(BlendMode::new(Mix::Normal, Compose::DestIn));
+                    self.draw_all(mask.iter(), scale, clip, resources, images);
+                    self.scene.pop_layer();
+                }
+                self.scene.pop_layer();
             }
             _ => return,
-        };
-        let area = area.intersect(clip);
+        }
+        let area = bounds(op).intersect(clip);
         if area.area() > 0.0 {
             self.drawn.push(area);
         }
+    }
+
+    /// Fills a path with what is in the same place on a sheet.
+    fn fill_from_sheet(&mut self, path: &BezPath, transform: Affine, sheet: usize) {
+        let cx = &mut self.scene;
+        cx.set_transform(transform);
+        cx.set_paint_transform(transform.inverse());
+        let sampler = ImageSampler { x_extend: Extend::Pad, y_extend: Extend::Pad, quality: ImageQuality::Low, alpha: 1.0 };
+        let source = ImageSource::external_texture(TextureId(SHEETS + sheet as u64), TextureRegion::Full, true);
+        cx.set_paint(Image { image: source, sampler });
+        cx.fill_path(path);
+        cx.reset_paint_transform();
     }
 }
 

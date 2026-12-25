@@ -46,6 +46,7 @@ thread_local! {
     static REPAINT: Cell<bool> = const { Cell::new(true) };
     static TRANSACTION: Cell<Option<Animation>> = const { Cell::new(None) };
     static PENDING: Cell<Option<Animation>> = const { Cell::new(None) };
+    static COMPLETIONS: RefCell<Vec<Completion>> = RefCell::default();
     static MARKS: RefCell<HashMap<Scope, Mark>> = RefCell::default();
     static MARK_COUNT: Cell<u64> = const { Cell::new(0) };
     static READER: Cell<Option<Scope>> = const { Cell::new(None) };
@@ -340,6 +341,22 @@ pub fn with_animation<R>(animation: Animation, body: impl FnOnce() -> R) -> R {
     let result = body();
     TRANSACTION.set(previous);
     result
+}
+
+/// The same, and calls `completion` when the animation seems to be done: a
+/// spring may still settle for a moment. At once if nothing on screen changed.
+///
+/// In `ui!`: `withAnimation(.bouncy) { .. } completion: { .. }`.
+pub fn with_animation_completion<R>(animation: Animation, body: impl FnOnce() -> R, completion: impl FnOnce() + 'static) -> R {
+    let result = with_animation(animation, body);
+    COMPLETIONS.with_borrow_mut(|c| c.push((animation, Box::new(completion))));
+    request_repaint();
+    result
+}
+pub(crate) type Completion = (Animation, Box<dyn FnOnce()>);
+/// What waits for the animations of the next update.
+pub(crate) fn take_completions() -> Vec<Completion> {
+    COMPLETIONS.take()
 }
 
 /// The animation of the [`with_animation`] that is running.

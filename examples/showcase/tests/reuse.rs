@@ -4,7 +4,7 @@ use rustui::Snapshot;
 use rustui::geometry::{KurboShape, Point, Rect, Vec2};
 use rustui::host::Host;
 use rustui::prelude::NavigationStack;
-use rustui::scene::DrawOp;
+use rustui::scene::{DrawOp, Effect};
 use rustui::style::ColorScheme;
 
 #[derive(Clone, Copy, Debug)]
@@ -59,7 +59,7 @@ impl Random {
 fn is_outside(op: &DrawOp) -> bool {
     let area = match op {
         DrawOp::Fill { path, transform, .. } => transform.transform_rect_bbox(path.bounding_box()),
-        DrawOp::Stroke { path, width, transform, .. } => transform.transform_rect_bbox(path.bounding_box().inflate(*width, *width)),
+        DrawOp::Stroke { path, style, transform, .. } => transform.transform_rect_bbox(path.bounding_box().inflate(style.width, style.width)),
         DrawOp::FillRect { rect, transform, .. } | DrawOp::Image { rect, transform, .. } => transform.transform_rect_bbox(*rect),
         // A line of text and what may stick out of it.
         DrawOp::Glyphs { run, transform, .. } => {
@@ -78,7 +78,7 @@ fn describe(ops: &[DrawOp], out: &mut Vec<String>) {
         let line = match op {
             DrawOp::Fill { path, brush, transform } => format!("fill {:?} {brush:?} {transform:?}", path.elements()),
             DrawOp::FillRect { rect, color, transform } => format!("rect {rect:?} {color:?} {transform:?}"),
-            DrawOp::Stroke { path, width, brush, transform } => format!("stroke {:?} {width} {brush:?} {transform:?}", path.elements()),
+            DrawOp::Stroke { path, style, brush, transform } => format!("stroke {:?} {style:?} {brush:?} {transform:?}", path.elements()),
             DrawOp::Glyphs { run, color, transform } => format!("text {:?} {} {color:?} {transform:?}", run.glyphs, run.size),
             DrawOp::Shadow { rect, radius, blur, color, transform } => format!("shadow {rect:?} {radius} {blur} {color:?} {transform:?}"),
             DrawOp::Image { rect, transform, .. } => format!("image {rect:?} {transform:?}"),
@@ -86,7 +86,29 @@ fn describe(ops: &[DrawOp], out: &mut Vec<String>) {
             DrawOp::PushOpacity(a) => format!("opacity {a}"),
             DrawOp::Pop => "pop".into(),
             DrawOp::Glass(layer) => format!("{layer:?}"),
-            DrawOp::ScrollEdge { rect, color, transform } => format!("scroll edge {rect:?} {color:?} {transform:?}"),
+            DrawOp::ScrollEdge { rect, color, soft, bottom, transform } => format!("scroll edge {rect:?} {color:?} {soft} {bottom} {transform:?}"),
+            DrawOp::Material { path, material, transform } => format!("material {:?} {material:?} {transform:?}", path.elements()),
+            DrawOp::Texture { .. } => unreachable!("only the renderer makes these"),
+            DrawOp::Group { effect, content } => {
+                let mut inside = Vec::new();
+                describe(content, &mut inside);
+                if inside.is_empty() {
+                    continue;
+                }
+                out.append(&mut inside);
+                match effect {
+                    Effect::Isolate => "group".into(),
+                    Effect::Blur(radius) => format!("blur {radius}"),
+                    Effect::Shadow { color, blur, offset } => format!("shadow of group {color:?} {blur} {offset:?}"),
+                    Effect::Blend(mode) => format!("blend {mode:?}"),
+                    Effect::Mask(mask) => {
+                        describe(mask, out);
+                        "mask".into()
+                    }
+                    Effect::Color(matrix) => format!("{matrix:?}"),
+                    Effect::Project(matrix) => format!("project {matrix:?}"),
+                }
+            }
             DrawOp::Lens { lens, content } => {
                 describe(content, out);
                 format!("{lens:?}")
@@ -106,6 +128,7 @@ enum Screen {
     App,
     Data,
     Parts,
+    Motion,
 }
 
 /// Plays the inputs, and returns what every frame drew.
@@ -116,6 +139,7 @@ fn play(inputs: Vec<Input>, screen: Screen, reuse: bool) -> Vec<Vec<String>> {
         let mut h = match screen {
             Screen::App => device.host(showcase::Showcase),
             Screen::Data => device.host(|| NavigationStack(showcase::data::DataTour())),
+            Screen::Motion => device.host(|| NavigationStack(showcase::motion::MotionTour())),
             Screen::Parts => device.host(|| NavigationStack(showcase::parts::PartsTour())),
         };
         if !reuse {
@@ -177,6 +201,12 @@ fn neither_does_it_for_data_and_long_lists() {
 #[test]
 fn nor_for_lists_sheets_and_the_other_parts() {
     compare(Screen::Parts);
+}
+
+#[test]
+fn nor_for_gestures_animation_and_graphics() {
+    showcase::data::STEADY.store(true, std::sync::atomic::Ordering::Relaxed);
+    compare(Screen::Motion);
 }
 
 fn compare(screen: Screen) {

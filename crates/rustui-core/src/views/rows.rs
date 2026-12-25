@@ -491,7 +491,15 @@ impl Mover {
     }
     fn gesture(self: &Rc<Self>) -> Drag {
         let (a, b) = (self.clone(), self.clone());
-        Drag { axis: None, min_distance: 1.0, leading_edge: None, changed: Rc::new(move |v| a.drag(v.translation.y)), ended: Rc::new(move |_| b.let_go()) }
+        Drag {
+            axis: None,
+            min_distance: 1.0,
+            leading_edge: None,
+            accepts: None,
+            in_window: false,
+            changed: Rc::new(move |v| a.drag(v.translation.y)),
+            ended: Rc::new(move |_| b.let_go()),
+        }
     }
 }
 /// Three lines that a row can be moved by.
@@ -871,8 +879,15 @@ impl Element for RowEl {
                 }
                 if allowed[side] && (x + v.velocity.x * way * 0.15) * sign > open / 2.0 { list.open(&b, side) } else { b.close() }
             };
-            gesture.drag =
-                Some(Drag { axis: Some(Axis::Horizontal), min_distance: 10.0, leading_edge: None, changed: Rc::new(changed), ended: Rc::new(ended) });
+            gesture.drag = Some(Drag {
+                axis: Some(Axis::Horizontal),
+                min_distance: 10.0,
+                leading_edge: None,
+                accepts: None,
+                in_window: false,
+                changed: Rc::new(changed),
+                ended: Rc::new(ended),
+            });
         }
         // Rows can be moved without edit mode too, by holding them.
         if let Some(m) = self.mover.as_ref().filter(|_| !self.editing) {

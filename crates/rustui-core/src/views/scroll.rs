@@ -73,6 +73,7 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
         spinner: crate::style::Color::GRAY.resolve(cx.env.look()),
         sheet: cx.env.sheet.clone().filter(|_| vertical),
         tab: cx.env.tab_top.clone().filter(|_| vertical),
+        edges: cx.env.scroll_edges,
     };
     let inside = |e: &mut crate::env::Env| {
         (e.stack, e.scroll) = (Some(this.axis), Some(scroll));
@@ -102,6 +103,10 @@ pub(crate) struct ScrollState {
     last_step: Cell<f64>,
     last_active: Cell<f64>,
     pub max: Cell<f64>,
+    /// Offset at the last frame, and how far it has gone down without turning
+    /// back, for tab bars that fold.
+    seen: Cell<Option<f64>>,
+    down: Cell<f64>,
     pub viewport: Cell<f64>,
     /// How far the view extends past its frame, under bars.
     insets: Cell<(f64, f64)>,
@@ -341,6 +346,7 @@ impl ScrollState {
     }
 
     fn start_refresh(self: &Rc<Self>, refresh: &Refresh) {
+        crate::platform::feedback(crate::platform::SensoryFeedback::IMPACT);
         self.refreshing.set(Some(now()));
         self.rest.set(-REFRESHING);
         let (work, state) = (refresh.0.borrow().clone(), Rc::downgrade(self));
@@ -448,6 +454,18 @@ impl Scroller {
         };
         self.to_window.transform_rect_bbox(area)
     }
+    /// How much of an area of the window is out of sight, from 0 to 1, negative
+    /// at the start. `None` for the other axis.
+    pub fn beyond(&self, area: Rect, axis: Option<Axis>) -> Option<f64> {
+        if axis.is_some_and(|a| a != self.axis) {
+            return None;
+        }
+        let r = self.to_window.inverse().transform_rect_bbox(area);
+        let (start, end) = if self.axis == Axis::Horizontal { (r.x0, r.x1) } else { (r.y0, r.y1) };
+        let (from, length) = (self.state.offset.get(), (end - start).max(1.0));
+        let (before, after) = (from - start, end - from - self.state.viewport.get());
+        Some(if before > 0.0 { -(before / length).min(1.0) } else { (after / length).clamp(0.0, 1.0) })
+    }
     /// Scrolls an area of the window into view.
     pub fn show(&self, area: Rect) {
         let r = self.to_window.inverse().transform_rect_bbox(area);
@@ -488,6 +506,7 @@ struct Extras {
     sheet: Option<Rc<SheetState>>,
     /// Told that this is what a tap on the current tab scrolls.
     tab: Option<Rc<super::TabTop>>,
+    edges: (super::ScrollEdgeEffectStyle, super::ScrollEdgeEffectStyle),
 }
 impl ScrollEl {
     fn pick(&self, p: Point) -> f64 {
@@ -722,9 +741,16 @@ impl Element for ScrollEl {
         if let Some(bar) = &self.bar {
             bar.scroll.set(offset);
             bar.backdrop.set(self.backdrop);
+            bar.edge_styles.set(self.extras.edges);
+            bar.below.set(self.state.max.get() - offset);
         }
         if let Some(f) = &self.folding {
-            f.scrolled(offset, self.state.max.get());
+            // Bouncing at either end is not scrolling.
+            let now = offset.clamp(0.0, self.state.max.get());
+            let before = self.state.seen.replace(Some(now)).unwrap_or(now);
+            if now != before {
+                f.scrolled(before, now, &self.state.down);
+            }
         }
         let (top, bottom) = self.state.insets.get();
         let clip = Rect::new(0.0, -top, cx.size.width, cx.size.height + bottom);
@@ -750,6 +776,10 @@ impl Element for ScrollEl {
         let pick = move |v: Vec2| if axis == Axis::Horizontal { v.x * side } else { v.y };
         let (a, b, c, d) = (self.state.clone(), self.state.clone(), self.state.clone(), self.state.clone());
         let (refresh, sheet) = (self.extras.refresh.clone(), self.extras.sheet.clone());
+        // Pulling down a page that can be closed that way is not for its content.
+        let closes = self.bar.as_ref().is_some_and(|b| b.closes_downwards()) && refresh.is_none();
+        let start = self.state.clone();
+        let closing = closes.then(|| Rc::new(move |by: Vec2| by.y < 0.0 || start.offset.get() > 0.0) as Rc<dyn Fn(Vec2) -> bool>);
         // Whether this drag moves the sheet around the content.
         let lifts = Rc::new(Cell::new(None));
         let (sheet_too, lifted) = (sheet.clone(), lifts.clone());
@@ -758,6 +788,8 @@ impl Element for ScrollEl {
                 axis: Some(axis),
                 min_distance: 10.0,
                 leading_edge: None,
+                accepts: closing,
+                in_window: false,
                 changed: Rc::new(move |v| {
                     let dismiss = match dismisses {
                         _ if axis == Axis::Horizontal => false,

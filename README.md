@@ -99,8 +99,9 @@ The [showcase](examples/showcase) app shows what RustUI can do so far. In a copy
 - **Text input:** fields and editors with selection, an edit menu, undo, `#[focus_state]`, and the system's keyboards on iOS, including those that compose text
 - **Screens:** navigation by links or values, tabs with badges, toolbars, search, sheets with several heights, full-screen covers, alerts, nested menus, popovers
 - **Resources:** colours, images and translations with plurals, in plain files
-- **Look:** Liquid Glass, light and dark mode, shapes, gradients, shadows, images, about 60 icons
-- **Motion:** springs, transitions, and tap, long press and drag gestures
+- **Look:** Liquid Glass, blurred materials, light and dark mode, shapes, gradients, shadows, masks, blend modes, colour effects, drawing with `Canvas`, images, about 60 icons
+- **Gestures:** tap, long press, drag, pinch and turn, alone or combined, `#[gesture_state]`, pictures that zoom, drag and drop, haptic feedback on iOS
+- **Motion:** springs that keep their speed, transitions, phases and keyframes, rolling digits, `#[animatable]` shapes and views, matched geometry, pages that grow out of a card
 - **Accessibility:** VoiceOver on iOS, text sizes, bold text, contrast, less motion and transparency, right-to-left languages, numbers and dates as each language writes them
 - **Testing:** drive an app, take screenshots and check labels, contrast and touch areas in ordinary tests, without a window
 

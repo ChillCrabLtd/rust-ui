@@ -3,7 +3,7 @@
 //! each size and they are shown as images.
 
 use rustui_core::geometry::{Affine, Point, Rect};
-use rustui_core::scene::DrawOp;
+use rustui_core::scene::{DrawOp, Effect};
 use rustui_core::text::GlyphRun;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -36,6 +36,13 @@ impl Emoji {
             match op {
                 DrawOp::Glyphs { run, transform, .. } if is_emoji(run) => self.place(run, *transform, scale, &mut out),
                 DrawOp::Lens { lens, content } => out.push(DrawOp::Lens { lens: *lens, content: Rc::new(self.drawn(content, scale).into_owned()) }),
+                DrawOp::Group { effect, content } => {
+                    let mut effect = effect.clone();
+                    if let Effect::Mask(mask) = &mut effect {
+                        *mask = Rc::new(self.drawn(mask, scale).into_owned());
+                    }
+                    out.push(DrawOp::Group { effect, content: Rc::new(self.drawn(content, scale).into_owned()) });
+                }
                 op => out.push(op.clone()),
             }
         }
@@ -68,6 +75,7 @@ fn has_emoji(op: &DrawOp) -> bool {
     match op {
         DrawOp::Glyphs { run, .. } => is_emoji(run),
         DrawOp::Lens { content, .. } => content.iter().any(has_emoji),
+        DrawOp::Group { effect, content } => content.iter().any(has_emoji) || matches!(effect, Effect::Mask(m) if m.iter().any(has_emoji)),
         _ => false,
     }
 }

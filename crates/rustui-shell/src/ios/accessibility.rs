@@ -43,14 +43,14 @@ pub fn attach(window: &Window, host: Rc<RefCell<Host>>, origin: Instant) {
 
 /// The CGColor of Core Graphics.
 #[repr(C)]
-struct Color([u8; 0]);
+pub struct CgColor([u8; 0]);
 // SAFETY: the name of the struct that the type stands for in C.
-unsafe impl objc2::RefEncode for Color {
+unsafe impl objc2::RefEncode for CgColor {
     const ENCODING_REF: objc2::Encoding = objc2::Encoding::Pointer(&objc2::Encoding::Struct("CGColor", &[]));
 }
 #[link(name = "Accessibility", kind = "framework")]
 unsafe extern "C" {
-    fn AXNameFromColor(color: *const Color) -> *mut NSString;
+    fn AXNameFromColor(color: *const CgColor) -> *mut NSString;
 }
 /// Such as "dark blue", in the language of the system.
 fn color_name(color: [f32; 4]) -> String {

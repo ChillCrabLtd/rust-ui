@@ -1,5 +1,6 @@
 //! Procedural macros for rustui. Use them through the `rustui` crate.
 
+mod animatable;
 mod builder;
 mod observable;
 mod resources;
@@ -19,6 +20,8 @@ use proc_macro::TokenStream;
 ///     #[accessibility_focus_state] heard: bool, // the same for VoiceOver and `.accessibilityFocused($heard)`
 ///     #[environment] dismiss: Dismiss,  // supplied by an ancestor
 ///     #[environment(Density)] scale: f64, // the same, for an `EnvironmentKey`
+///     #[gesture_state(1.0)] zoom: f64,  // goes back to 1.0 when the gesture ends
+///     #[namespace] space: Namespace,    // for `.matchedGeometryEffect(id: .., in: self.space)`
 ///     #[state_object] cart: Cart,       // an `#[observable]` model of its own
 /// }
 /// ```
@@ -26,8 +29,33 @@ use proc_macro::TokenStream;
 /// It also defines a function named after the struct that takes the plain and
 /// bound fields in order: `Counter("Apples", is_on.binding())`.
 #[proc_macro_attribute]
-pub fn view(_: TokenStream, item: TokenStream) -> TokenStream {
-    view::expand(item.into()).unwrap_or_else(|e| e.to_compile_error()).into()
+pub fn view(attribute: TokenStream, item: TokenStream) -> TokenStream {
+    view::expand(attribute.into(), item.into()).unwrap_or_else(|e| e.to_compile_error()).into()
+}
+
+/// Has the numbers in a shape or a view follow the animation when they change,
+/// like SwiftUI's `@Animatable`.
+///
+/// ```ignore
+/// #[animatable]
+/// struct Wedge {
+///     end: f64,
+///     #[animatable_ignored]
+///     clockwise: bool,
+/// }
+/// impl Shape for Wedge { .. }
+///
+/// #[animatable]
+/// #[view]
+/// struct Amount { value: f64 }
+/// ```
+///
+/// It also defines a function named after a shape that takes its fields in
+/// order: `Wedge(90.0, true)`. Numbers, points, sizes and colours can animate. The `body` of a view runs
+/// for every frame of the animation, with the values in between.
+#[proc_macro_attribute]
+pub fn animatable(_: TokenStream, item: TokenStream) -> TokenStream {
+    animatable::expand(item.into()).unwrap_or_else(|e| e.to_compile_error()).into()
 }
 
 /// Turns a struct into a model that views can share, like SwiftUI's

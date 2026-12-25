@@ -63,6 +63,10 @@ impl VerticalAlignment {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Alignment(pub f64, pub f64);
 impl Alignment {
+    /// The point on the other side, where the leading edge is on the right.
+    pub(crate) fn on_screen(self, rtl: bool) -> Self {
+        if rtl { Self(1.0 - self.0, self.1) } else { self }
+    }
     pub const TOP_LEADING: Self = Self(0.0, 0.0);
     pub const TOP: Self = Self(0.5, 0.0);
     pub const TOP_TRAILING: Self = Self(1.0, 0.0);
@@ -78,6 +82,11 @@ impl Alignment {
     }
     pub(crate) fn point(self, size: Size) -> Point {
         Point::new(size.width * self.0, size.height * self.1)
+    }
+}
+impl Default for Alignment {
+    fn default() -> Self {
+        Self::CENTER
     }
 }
 /// Gradient end points share the vocabulary of alignment.

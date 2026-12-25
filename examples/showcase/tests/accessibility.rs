@@ -69,7 +69,17 @@ impl App {
 
 /// Blue on grey, as iOS draws bordered buttons, and white where the banner is pink.
 /// Apple's own audit has the same to say about such buttons.
-const PALE: [&str; 5] = ["−", "More", "Call", "The same pixels on iOS and Android, from pure Rust.", "Write once, beautiful on both"];
+const PALE: [&str; 9] = [
+    "Put it back",
+    "0 likes",
+    "Less",
+    "More points",
+    "−",
+    "More",
+    "Call",
+    "The same pixels on iOS and Android, from pure Rust.",
+    "Write once, beautiful on both",
+];
 
 /// Buttons that are only a line of text, and as high as that on iOS too.
 const SMALL: [&str; 3] = ["More", "Open a web page", "Share…"];
@@ -92,6 +102,28 @@ const PARTS: [&str; 17] = [
     "Pages and cards",
     "Grids",
     "A layout of your own",
+];
+
+/// The pages about gestures, animation and graphics.
+const MOTION: [&str; 18] = [
+    "Pinch, turn and move",
+    "One gesture after another",
+    "A picture up close",
+    "Drag and drop",
+    "Springs and curves",
+    "Phases and keyframes",
+    "Coming and going",
+    "Numbers and shapes",
+    "Into sight",
+    "Cards that grow",
+    "Pages out of cards",
+    "Glass that changes",
+    "Effects",
+    "Materials and masks",
+    "Gradients and lines",
+    "Drawn with code",
+    "In space",
+    "Soft and hard edges",
 ];
 
 const TABS: [&str; 4] = ["Home", "Controls", "Motion", "Settings"];
@@ -122,6 +154,11 @@ fn every_screen_passes_the_audit() {
         app.open(page);
         issues.extend(app.audit(page));
     }
+    for page in MOTION {
+        let mut app = App::with(Snapshot::default(), || NavigationStack(showcase::motion::MotionTour()));
+        app.open(page);
+        issues.extend(app.audit(page));
+    }
     issues.retain(|i| !PALE.iter().any(|name| i.contains(&format!("Contrast {name:?}"))));
     issues.retain(|i| !SMALL.iter().any(|name| i.contains(&format!("HitRegion {name:?}"))));
     assert!(issues.is_empty(), "{issues:#?}");
@@ -136,6 +173,11 @@ fn the_largest_text_stays_on_screen() {
         for tab in TABS {
             app.open(tab);
             app.nothing_sticks_out(tab);
+        }
+        for page in MOTION {
+            let mut app = App::with(shot(), move || NavigationStack(showcase::motion::MotionTour()).environment(direction));
+            app.open(page);
+            app.nothing_sticks_out(page);
         }
         // Cards scroll sideways, and a table with three columns is too wide.
         for page in PARTS.into_iter().filter(|p| !["Pages and cards", "Grids"].contains(p)) {

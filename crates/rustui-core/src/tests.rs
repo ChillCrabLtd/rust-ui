@@ -971,8 +971,21 @@ fn pushed_pages_slide_in_without_fading() {
     h.frame(1.0);
     with_animation(Animation::linear(1.0), || h.pointer_up(link.center(), 1.1));
     h.frame(1.1);
-    let clear = |op: &crate::scene::DrawOp| matches!(op, crate::scene::DrawOp::PushOpacity(a) if *a < 0.29);
-    assert!(!h.frame(1.15).0.ops.iter().any(clear), "the page must be opaque from the start");
+    use crate::scene::DrawOp;
+    let (mut layers, mut pages) = (vec![1.0], 0);
+    for op in &h.frame(1.15).0.ops {
+        match op {
+            DrawOp::PushOpacity(a) => layers.push(layers[layers.len() - 1] * a),
+            DrawOp::PushClip { .. } => layers.push(layers[layers.len() - 1]),
+            DrawOp::Pop => _ = layers.pop(),
+            DrawOp::FillRect { rect, .. } if rect.width() >= W => {
+                pages += 1;
+                assert_eq!(layers[layers.len() - 1], 1.0, "the page must be opaque from the start");
+            }
+            _ => {}
+        }
+    }
+    assert!(pages >= 2);
 }
 
 #[test]
@@ -1244,9 +1257,11 @@ fn a_search_replaces_the_bar_until_it_ends() {
 }
 
 #[test]
-fn a_tab_bar_folds_on_the_way_down_and_opens_on_the_way_up() {
-    let mut h = host(|| {
-        let page = || ScrollView(Color::BLUE.frame(Frame::new().height(5000)));
+fn a_tab_bar_folds_on_the_way_down_and_opens_at_the_top() {
+    let push = State::new(false);
+    let mut h = host(move || {
+        let long = || ScrollView(Color::BLUE.frame(Frame::new().height(5000)));
+        let page = move || NavigationStack(long().navigation_destination_presented(push, long));
         TabView((Tab("A", "star", page()), Tab("B", "star", page()), Tab("Search", "magnifyingglass", page()).searches()))
             .tab_bar_minimize_behavior(TabBarMinimizeBehavior::OnScrollDown)
     });
@@ -1256,14 +1271,24 @@ fn a_tab_bar_folds_on_the_way_down_and_opens_on_the_way_up() {
         })
     };
     settle(&mut h, 0.0);
-    assert_eq!(glass(&mut h, 1.5)[0].shapes.len(), 1);
+    let folded = |h: &mut Host, t: f64| glass(h, t).iter().any(|l| l.shapes.iter().map(|s| s.rect.width()).eq([48.0, 48.0]));
+    assert!(!folded(&mut h, 1.5));
     h.wheel(Point::new(150.0, 200.0), Vec2::new(0.0, -200.0), 2.0);
     settle(&mut h, 2.0);
-    let layer = glass(&mut h, 3.5)[0].clone();
-    assert_eq!(layer.shapes.iter().map(|s| s.rect.width()).collect::<Vec<_>>(), [48.0, 48.0]);
-    h.wheel(Point::new(150.0, 200.0), Vec2::new(0.0, 60.0), 4.0);
+    assert!(folded(&mut h, 3.5));
+    // Neither other pages nor scrolling back a little open it.
+    push.set(true);
     settle(&mut h, 4.0);
-    assert_eq!(glass(&mut h, 5.5)[0].shapes.len(), 1);
+    assert!(folded(&mut h, 5.5));
+    push.set(false);
+    settle(&mut h, 6.0);
+    assert!(folded(&mut h, 7.5));
+    h.wheel(Point::new(150.0, 200.0), Vec2::new(0.0, 60.0), 8.0);
+    settle(&mut h, 8.0);
+    assert!(folded(&mut h, 9.5));
+    h.wheel(Point::new(150.0, 200.0), Vec2::new(0.0, 300.0), 10.0);
+    settle(&mut h, 10.0);
+    assert!(!folded(&mut h, 11.5));
 }
 
 #[test]
@@ -1282,7 +1307,8 @@ fn glass_that_appears_flows_out_of_its_neighbour() {
         x[1] - x[0]
     };
     assert!(apart(&mut h, 1.05) < 15.0);
-    assert!((apart(&mut h, 1.5) - 40.0).abs() < 6.0);
+    // Half of what is left: the neighbour is itself still on its way.
+    assert!((apart(&mut h, 1.5) - 30.0).abs() < 6.0);
     assert!((apart(&mut h, 2.5) - 80.0).abs() < 0.1);
 }
 

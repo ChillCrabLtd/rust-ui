@@ -59,6 +59,7 @@ fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: im
     {
         ios::register_classes();
         rustui_core::editing::use_system_menu();
+        rustui_core::platform::set_feedback(ios::feedback);
     }
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     {
@@ -85,7 +86,8 @@ struct App {
     last_frame: Option<Instant>,
     next: NextFrame,
     cursor: Point,
-    touch: Option<u64>,
+    /// The mouse stands for two fingers.
+    pinching: bool,
     modifiers: ModifiersState,
     #[cfg(not(target_os = "ios"))]
     keyboard_shown: bool,
@@ -127,7 +129,7 @@ impl App {
             last_frame: None,
             next: NextFrame::Now,
             cursor: Point::ZERO,
-            touch: None,
+            pinching: false,
             modifiers: ModifiersState::empty(),
             #[cfg(not(target_os = "ios"))]
             keyboard_shown: false,
@@ -242,6 +244,13 @@ impl App {
     fn to_points(&self, p: PhysicalPosition<f64>) -> Point {
         let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
         Point::new(p.x / scale, p.y / scale)
+    }
+
+    /// Across the middle of the window from the mouse.
+    fn opposite(&self) -> Point {
+        let Some(window) = &self.window else { return self.cursor };
+        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+        Point::new(size.width - self.cursor.x, size.height - self.cursor.y)
     }
 
     fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
@@ -385,13 +394,14 @@ impl ApplicationHandler for App {
                 Ok(()) => {}
                 Err(e) => panic!("this device cannot run rustui: {e}"),
             }
+            #[cfg(target_os = "ios")]
+            ios::take_over_from_launch_screen(window);
         }
         self.next = NextFrame::Now;
     }
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.host.borrow_mut().pointer_cancel();
-        self.touch = None;
         if cfg!(target_os = "android") {
             // The native window is about to be destroyed.
             self.screen.detach();
@@ -419,30 +429,34 @@ impl ApplicationHandler for App {
             WindowEvent::Touch(t) => {
                 let at = self.to_points(t.location);
                 match t.phase {
-                    TouchPhase::Started if self.touch.is_none() => {
-                        self.touch = Some(t.id);
-                        self.host.borrow_mut().pointer_down(at, time);
-                    }
-                    TouchPhase::Moved if self.touch == Some(t.id) => self.host.borrow_mut().pointer_move(at, time),
-                    TouchPhase::Ended if self.touch == Some(t.id) => {
-                        self.touch = None;
-                        self.host.borrow_mut().pointer_up(at, time);
-                    }
-                    TouchPhase::Cancelled if self.touch == Some(t.id) => {
-                        self.touch = None;
-                        self.host.borrow_mut().pointer_cancel();
-                    }
-                    _ => {}
+                    TouchPhase::Started => self.host.borrow_mut().touch_down(t.id, at, time),
+                    TouchPhase::Moved => self.host.borrow_mut().touch_move(t.id, at, time),
+                    TouchPhase::Ended => self.host.borrow_mut().touch_up(t.id, at, time),
+                    TouchPhase::Cancelled => self.host.borrow_mut().touch_cancel(t.id),
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = self.to_points(position);
                 self.host.borrow_mut().pointer_move(self.cursor, time);
+                if self.pinching {
+                    self.host.borrow_mut().touch_move(1, self.opposite(), time);
+                }
             }
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
-                ElementState::Pressed => self.host.borrow_mut().pointer_down(self.cursor, time),
-                ElementState::Released => self.host.borrow_mut().pointer_up(self.cursor, time),
-            },
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                self.host.borrow_mut().pointer_down(self.cursor, time);
+                // As in Apple's simulator, the option key adds a second finger
+                // on the other side of the middle.
+                self.pinching = self.modifiers.alt_key();
+                if self.pinching {
+                    self.host.borrow_mut().touch_down(1, self.opposite(), time);
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                if std::mem::take(&mut self.pinching) {
+                    self.host.borrow_mut().touch_up(1, self.opposite(), time);
+                }
+                self.host.borrow_mut().pointer_up(self.cursor, time);
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => Vec2::new(f64::from(x), f64::from(y)) * 20.0,

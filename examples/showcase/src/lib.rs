@@ -3,6 +3,7 @@
 pub mod access;
 pub mod data;
 mod glass;
+pub mod motion;
 pub mod parts;
 pub mod resources;
 pub mod writing;
@@ -30,7 +31,7 @@ impl View for Showcase {
             TabView(selection: $tab) {
                 HomeScreen().tabItem("Home", systemImage: "house.fill")
                 ControlsScreen().tabItem("Controls", systemImage: "square.grid.2x2")
-                AnimationScreen().tabItem("Motion", systemImage: "bolt.fill")
+                NavigationStack { motion::MotionTour() }.tabItem("Motion", systemImage: "bolt.fill")
                 SettingsScreen($dark, $player).tabItem("Settings", systemImage: "gearshape")
                 Tab(role: .search) { NavigationStack { SearchScreen() } }
             }
@@ -151,7 +152,7 @@ impl View for Banner {
                 RoundedRectangle(cornerRadius: 20)
                     .fill(LinearGradient([Color::INDIGO, Color::PURPLE, Color::PINK], UnitPoint::TOP_LEADING, UnitPoint::BOTTOM_TRAILING))
             }
-            .shadow(color: .purple.opacity(0.35), radius: 16, y: 8, cornerRadius: 20)
+            .shadow(color: .purple.opacity(0.35), radius: 16, y: 8)
         }
     }
 }
@@ -460,11 +461,14 @@ impl View for AnimationScreen {
                     .padding(16)
                     .background(Capsule().fill(.orange))
                     .offset(x: drag.x, y: drag.y)
-                    .onDragGesture(
-                        { let drag = self.drag; move |v: DragValue| drag.set(v.translation) },
-                        { let drag = self.drag; move |_: DragValue| with_animation(Animation::BOUNCY, || drag.set(Vec2::ZERO)) }
+                    .gesture(
+                        DragGesture()
+                            .onChanged { |v| self.drag = v.translation }
+                            .onEnded { |_| withAnimation(.bouncy) { self.drag = Vec2::ZERO } }
                     )
             }
+            .navigationTitle("Springs and curves")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

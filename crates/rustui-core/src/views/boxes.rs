@@ -596,7 +596,15 @@ impl Element for GridEl {
             choose(Color::rgb(r, g, b));
         });
         let (tap, drag) = (pick.clone(), pick);
-        let drag = Drag { axis: None, min_distance: 1.0, leading_edge: None, changed: Rc::new(move |v| drag(v.location)), ended: Rc::new(|_| {}) };
+        let drag = Drag {
+            axis: None,
+            min_distance: 1.0,
+            leading_edge: None,
+            accepts: None,
+            in_window: false,
+            changed: Rc::new(move |v| drag(v.location)),
+            ended: Rc::new(|_| {}),
+        };
         Some(Gesture { tap: Some(Rc::new(move |p| tap(p))), tap_count: 1, drag: Some(drag), ..Gesture::default() })
     }
 }

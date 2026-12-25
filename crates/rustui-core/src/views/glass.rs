@@ -12,6 +12,7 @@ use crate::state::{Binding, Scope, request_repaint};
 use crate::style::*;
 use crate::view::{View, primitive};
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 /// A kind of glass, for [`ViewExt::glass_effect`]. As on iOS, it belongs on
@@ -59,6 +60,7 @@ impl GlassOutline {
         Self::Rect(corner_radius.into())
     }
 }
+impl Animatable for GlassOutline {}
 impl Shape for GlassOutline {
     fn mirrors(&self) -> bool {
         false
@@ -139,25 +141,41 @@ impl Look {
 pub(crate) enum Gathering {
     /// Every piece is drawn where it is.
     Off,
-    /// Pieces are collected instead of drawn, with how far each has appeared.
-    On(Vec<(Look, GlassShape, f64)>),
-    /// Pieces were drawn already.
-    Done,
+    /// Pieces are collected instead of drawn.
+    On(Vec<Piece>),
+    /// Pieces were drawn already. These are how they were moved, and how far
+    /// each has appeared, in turn.
+    Done(VecDeque<(Affine, f64)>),
+}
+
+/// Glass in a container.
+pub(crate) struct Piece {
+    look: Look,
+    shape: GlassShape,
+    /// How far it has appeared.
+    shown: f64,
+    /// What `.glass_effect_id(..)` calls it.
+    id: Option<MatchKey>,
+    leaves: bool,
 }
 
 impl PaintCx<'_> {
     /// Glass over everything painted so far. `touch` is where a finger lights
     /// it up, and how brightly.
     pub(crate) fn glass(&mut self, look: Look, rect: Rect, radius: f64, touch: Option<(f64, Point)>) {
+        self.glass_piece(look, rect, radius, touch, None);
+    }
+    /// The same for a piece that may have an id. Returns how its content moves
+    /// along with it, and how clear that is.
+    fn glass_piece(&mut self, look: Look, rect: Rect, radius: f64, touch: Option<(f64, Point)>, id: Option<MatchKey>) -> Option<(Affine, f64)> {
         let (glow, glow_at) = touch.unwrap_or_default();
         let shape = GlassShape { rect, radius, transform: self.transform, tint: look.tint, glow: glow.clamp(0.0, 1.0) as f32, glow_at };
         match &mut self.gathering {
             Gathering::Off => self.push_glass(look, vec![shape], 0.0),
-            Gathering::On(pieces) => {
-                pieces.push((look, shape, self.alpha));
-            }
-            Gathering::Done => {}
+            Gathering::On(pieces) => pieces.push(Piece { look, shape, shown: self.alpha, id, leaves: self.leaving }),
+            Gathering::Done(moves) => return moves.pop_front().filter(|m| m.1 < 1.0),
         }
+        None
     }
 
     /// What stands for glass when the user wants nothing transparent.
@@ -185,7 +203,7 @@ impl PaintCx<'_> {
         let color = if matches!(look.tone, GlassTone::Dark) { [1.0, 1.0, 1.0, 0.22] } else { [0.0, 0.0, 0.0, 0.3] };
         for s in shapes {
             let path = s.rect.inset(-0.25).to_rounded_rect((s.radius - 0.25).max(0.0)).to_path(0.05);
-            self.scene.ops.push(DrawOp::Stroke { path, width: 0.5, brush: solid(color), transform: s.transform });
+            self.scene.ops.push(DrawOp::Stroke { path, style: kurbo::Stroke::new(0.5), brush: solid(color), transform: s.transform });
         }
     }
 
@@ -242,18 +260,47 @@ primitive!([C: View] GlassEffectContainer<C>, |this, cx| {
 struct ContainerEl {
     spacing: f64,
 }
-/// Moves pieces that are appearing or going away out of, or into, the nearest
-/// piece that stays.
-fn emerge(pieces: &mut [(Look, GlassShape, f64)]) {
-    let center = |s: &GlassShape| s.transform * s.rect.center();
-    let settled: Vec<Point> = pieces.iter().filter(|p| p.2 >= 1.0).map(|p| center(&p.1)).collect();
-    for (_, shape, shown) in pieces.iter_mut().filter(|p| p.2 < 1.0) {
-        let from = center(shape);
-        let to = settled.iter().min_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from))).copied().unwrap_or(from);
-        let (scale, c) = (shown.max(0.01), shape.rect.center().to_vec2());
-        shape.transform =
-            Affine::translate((to - from) * (1.0 - *shown)) * shape.transform * Affine::translate(c) * Affine::scale(scale) * Affine::translate(-c);
+/// Moves pieces that are appearing or going away: from or to the piece with
+/// the same id that they take turns with, or else out of or into the nearest one
+/// that stays. Returns how each was moved.
+fn emerge(pieces: &mut Vec<Piece>) -> VecDeque<(Affine, f64)> {
+    let place = |s: &GlassShape| s.transform.transform_rect_bbox(s.rect);
+    let settled: Vec<Point> = pieces.iter().filter(|p| p.shown >= 1.0).map(|p| place(&p.shape).center()).collect();
+    let leaving: Vec<(MatchKey, Rect, f64, f64)> =
+        pieces.iter().filter(|p| p.leaves).filter_map(|p| Some((p.id?, place(&p.shape), p.shape.radius * scale_of(p.shape.transform), p.shown))).collect();
+    let arriving: Vec<(MatchKey, Rect, f64)> =
+        pieces.iter().filter(|p| !p.leaves && p.shown < 1.0).filter_map(|p| Some((p.id?, place(&p.shape), p.shown))).collect();
+    let mut moves = VecDeque::new();
+    for p in pieces.iter_mut() {
+        if p.shown >= 1.0 {
+            moves.push_back((Affine::IDENTITY, 1.0));
+            continue;
+        }
+        let (own, before) = (place(&p.shape), p.shape.transform);
+        if p.leaves
+            && let Some((_, to, share)) = p.id.and_then(|id| arriving.iter().find(|a| a.0 == id))
+        {
+            // The other one draws the glass for both.
+            moves.push_back((Affine::translate((to.center() - own.center()) * *share), p.shown));
+            p.shape.rect = Rect::ZERO;
+        } else if let Some((_, from, round, _)) = p.id.filter(|_| !p.leaves).and_then(|id| leaving.iter().find(|l| l.0 == id)) {
+            let mix = |a: f64, b: f64| a + (b - a) * p.shown;
+            let r = Rect::new(mix(from.x0, own.x0), mix(from.y0, own.y0), mix(from.x1, own.x1), mix(from.y1, own.y1));
+            let radius = mix(*round, p.shape.radius * scale_of(before));
+            moves.push_back((Affine::translate(r.center() - own.center()), p.shown));
+            (p.shape.rect, p.shape.radius, p.shape.transform) = (r, radius, Affine::IDENTITY);
+        } else if p.look.still {
+            moves.push_back((Affine::IDENTITY, p.shown));
+        } else {
+            let from = own.center();
+            let to = settled.iter().min_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from))).copied().unwrap_or(from);
+            let (scale, c) = (p.shown.max(0.01), p.shape.rect.center().to_vec2());
+            p.shape.transform = Affine::translate((to - from) * (1.0 - p.shown)) * before * Affine::translate(c) * Affine::scale(scale) * Affine::translate(-c);
+            moves.push_back((p.shape.transform * before.inverse(), p.shown));
+        }
     }
+    pieces.retain(|p| p.shape.rect.area() > 0.0);
+    moves
 }
 impl Element for ContainerEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
@@ -265,17 +312,28 @@ impl Element for ContainerEl {
         let mark = cx.scene.ops.len();
         let alpha = std::mem::replace(&mut cx.alpha, 1.0);
         cx.gathering = Gathering::On(Vec::new());
-        n.paint_children(cx);
+        // With those that are on their way out.
+        let paint = |cx: &mut PaintCx| {
+            n.paint_children(cx);
+            cx.leaving = true;
+            cx.paint_ghosts(Some(n.id));
+            cx.leaving = false;
+        };
+        paint(cx);
         cx.scene.ops.truncate(mark);
         cx.alpha = alpha;
-        let Gathering::On(mut pieces) = std::mem::replace(&mut cx.gathering, Gathering::Done) else { return };
-        emerge(&mut pieces);
+        let Gathering::On(mut pieces) = std::mem::replace(&mut cx.gathering, Gathering::Off) else { return };
+        let moves = emerge(&mut pieces);
         for group in pieces.chunks(GlassLayer::MAX_SHAPES) {
-            let shapes = group.iter().map(|(_, s, _)| s.clone()).collect();
-            cx.push_glass(group[0].0, shapes, self.spacing * 0.8);
+            let shapes = group.iter().map(|p| p.shape.clone()).collect();
+            cx.push_glass(group[0].look, shapes, self.spacing * 0.8);
         }
-        n.paint_children(cx);
+        cx.gathering = Gathering::Done(moves);
+        paint(cx);
         cx.gathering = Gathering::Off;
+    }
+    fn gathers_glass(&self) -> bool {
+        true
     }
     fn is_modifier(&self) -> bool {
         true
@@ -292,13 +350,32 @@ primitive!([V: View] GlassModified<V>, |this, cx| {
     let touch = this.glass.interactive.then(|| (*cx.local(|| Rc::new(Touch::default()))).clone());
     let look = Look::new(this.glass, cx.env.look());
     let grey = this.glass.accent.then(|| super::controls::INACTIVE_GLASS.resolve(cx.env.look()));
-    this.content.element(GlassEl { look, grey, outline: this.outline, touch }).build(cx);
+    let id = cx.env.glass_id;
+    // It is for this piece, and not for one inside it.
+    cx.with_env(|e| e.glass_id = None, |cx| this.content.element(GlassEl { look, grey, outline: this.outline, touch, id }).build(cx));
 });
 struct GlassEl {
     look: Look,
     grey: Option<[f32; 4]>,
     outline: GlassOutline,
     touch: Option<Rc<Touch>>,
+    id: Option<MatchKey>,
+}
+/// How unsharp the content of glass is while it appears.
+const CONTENT_BLUR: f64 = 8.0;
+impl GlassEl {
+    fn paint_glass(&self, look: Look, rect: Rect, radius: f64, touch: Option<(f64, Point)>, n: &Node, cx: &mut PaintCx) {
+        match cx.glass_piece(look, rect, radius, touch, self.id) {
+            Some((by, shown)) => {
+                let outer = cx.transform;
+                cx.transform = by * outer;
+                let blur = if look.still { 0.0 } else { CONTENT_BLUR * (1.0 - shown) };
+                cx.blurred(blur, |cx| n.paint_children(cx));
+                cx.transform = outer;
+            }
+            None => n.paint_children(cx),
+        }
+    }
 }
 impl Element for GlassEl {
     fn animatable(&self, out: &mut Vec<f64>) {
@@ -316,14 +393,12 @@ impl Element for GlassEl {
         let bounds = cx.bounds();
         let radius = cx.data.get(4).copied().unwrap_or(f64::MAX).min(bounds.width().min(bounds.height()) / 2.0);
         let Some(touch) = &self.touch else {
-            cx.glass(look, bounds, radius, None);
-            return n.paint_children(cx);
+            return self.paint_glass(look, bounds, radius, None, n, cx);
         };
         let lift = touch.step(cx);
         let give = if look.still { Affine::IDENTITY } else { touch.transform(bounds.size(), lift) };
         cx.with_transform(give, |cx| {
-            cx.glass(look, bounds, radius, Some((lift, touch.at.get())));
-            n.paint_children(cx);
+            self.paint_glass(look, bounds, radius, Some((lift, touch.at.get())), n, cx);
         });
     }
     fn gesture(&self, _: &Node) -> Option<Gesture> {
@@ -651,6 +726,8 @@ impl Choice {
                 axis: Some(Axis::Horizontal),
                 min_distance: 4.0,
                 leading_edge: None,
+                accepts: None,
+                in_window: false,
                 changed: Rc::new(move |v| moved.drag_to(a2(v.location.x))),
                 ended: Rc::new(move |v| {
                     let nearest = b(v.location.x).round();

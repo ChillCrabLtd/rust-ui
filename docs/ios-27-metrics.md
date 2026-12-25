@@ -13,7 +13,7 @@ Các số này lấy từ app SwiftUI chạy trên simulator iPhone 18 Pro (402 
 | Nội dung cuộn dưới thanh | Chỉ hiện khi tiêu đề lớn đã thu lại, cắt thẳng ở đáy thanh bằng một đường 1 pixel (10% đen, hoặc trắng ở chế độ tối). Màu = 0,5 × nền trang + 0,18 × lớp nhòe nhẹ (bão hòa 1,2) + lớp nhòe rộng (σ 27, bão hòa 1,5) × 0,287 + 0,056; chế độ tối là × 0,204 + 0,03. σ của lớp nhẹ tăng từ 1,1 ở đáy thanh lên 3,8 ở cách đáy 44. Nội dung được soi gương ở đáy thanh, nên phần bên dưới không lọt vào |
 | Tab bar | Viên thuốc cao 62, cách đáy và hai bên 21. Tới 3 tab: mỗi tab cách nhau 86, vùng chọn 94 × 54. Từ 4 tab: trải hết bề ngang, vùng chọn phủ lên nhau 13,33 |
 | Vùng chọn khi để yên | Sáng: 1,133·c − 0,203; tối: 0,84·c − 0,063, với `c` là màu của thanh |
-| Tab bar thu nhỏ | Nút tròn 48 cách mép và đáy 28, chỉ còn icon. Tab tìm kiếm thành nút tròn riêng bên phải |
+| Tab bar thu nhỏ | Thu lại sau khi cuộn xuống liên tục 64; chỉ mở ra khi về tới đầu trang hoặc chạm vào icon, không mở khi cuộn ngược giữa chừng. Đổi trang giữ nguyên trạng thái. Nút tròn 48 cách mép và đáy 28, chỉ còn icon. Tab tìm kiếm thành nút tròn riêng bên phải |
 | Phụ kiện của tab bar | Viên thuốc cao 48, trên thanh 8; khi thanh thu nhỏ thì nằm giữa hai nút, cách mỗi nút 14 |
 | Thanh đáy, ô tìm kiếm | Cao 48, cách mép và đáy 28. Khi có bàn phím: cách mép và bàn phím 8, thêm nút đóng tròn cách 12; thanh điều hướng ẩn đi |
 | Lề trang | 16, hoặc 20 khi màn hình rộng từ 414 |
@@ -136,6 +136,56 @@ Chỉ phần **tô màu** chuyển sang xám; chữ màu nhấn giữ nguyên. M
 | Bóng | Trong và ngoài đều thấp hơn viền 7, đậm nhất 6% |
 | Nhấn tab khác | Thấu kính bay tới ngay khi chạm, lò xo 0,28 giây không nảy; chỉ chọn khi nhấc tay |
 | Khi chạy | Rộng thêm 9, thấp đi 6. Khi dừng thì cao thêm 10 đến 15 và hẹp lại, khoảng 0,6 giây mới hết |
+
+## Chuyển động
+
+Đo trên iPhone 18 Pro Max: đường cong lấy từ giá trị mà SwiftUI đưa cho một view `Animatable` ở từng khung hình, phần còn lại từ quay màn hình.
+
+| Mục | Số đo |
+|---|---|
+| Lò xo có sẵn (chu kỳ, độ tắt) | Mặc định, `.spring` và `.smooth`: 0,5 và 1. `.snappy`: 0,5 và 0,85. `.bouncy`: 0,5 và 0,7. `.interactiveSpring`: 0,15 và 0,85 |
+| Đổi hướng giữa chừng | Lò xo đi tiếp với vận tốc đang có. Đường cong khác thì xuất phát từ giá trị vẫn đang chạy của animation cũ |
+| `completion:` | Gọi sau đúng một chu kỳ của lò xo, dù nó còn rung; gọi ngay nếu không có gì đổi |
+| Chuyển trang | Lò xo 0,3 không nảy; trang dưới lùi 30%, tối thêm 10%. Trang đang chạy bo góc 62 như màn hình. Vuốt quay lại được từ bất cứ đâu |
+| Thanh điều hướng khi chuyển trang | Kính đứng yên và đổi hình, giữa chừng phồng thêm 4 mỗi phía. Nút cũ nhòe đi trước, nút mới rõ dần sau; tiêu đề trượt theo trang. Khi ngón tay còn kéo thì nút chưa đổi |
+| Trang mở ra từ thẻ (`.zoom`) | Vào: lò xo 0,35 không nảy; ra: 0,32 và 0,92. Trang thu theo bề ngang, canh đỉnh, cắt theo khung. Trang dưới thu còn 0,92 và tối thêm 15% |
+| Kéo trang đó xuống | Trang nằm dưới ngón tay, nhỏ đi 0,64 × (quãng kéo / chiều cao màn hình) |
+| `.numericText` | Mỗi chữ số sau bắt đầu trễ 0,1 giây, lăn khoảng 0,42 cỡ chữ và nhòe; không theo thời lượng của `withAnimation` |
+| Chữ thường khi đổi trong animation | Chữ cũ mờ dần thành chữ mới |
+| `.scrollTransition` | Theo phần nhìn thấy của view trong vùng an toàn, qua đường cong `easeInOut` |
+| Transition | `.scale` thu về 0 và không mờ. `.slide` vào từ đầu dòng, ra ở cuối dòng. View mới hiện đúng chỗ của nó dù khung chứa còn đang chạy |
+
+## Cử chỉ
+
+| Mục | Số đo |
+|---|---|
+| Chạm | Chờ 0,35 giây nếu bên trong còn có thể có lần chạm thứ hai |
+| Kéo trong `ScrollView` | `.gesture`, `.highPriorityGesture` và cả `.simultaneousGesture` trên view con đều giữ ngón tay lại, trang không cuộn. "Simultaneous" chỉ có nghĩa với cử chỉ của nội dung bên trong |
+| `translation` lần đầu | Tính từ chỗ chạm, không trừ 10 pt đầu |
+| Nhấn giữ rồi kéo | `.first(true)` ngay khi chạm, `.second(true, nil)` khi đủ giờ |
+| Kéo thả | Giữ 0,5 giây; view phóng 1,12 và có bóng, khi rời chỗ còn 1,07 và trong 80%. View gốc vẫn ở chỗ cũ. Thả trúng thì thu còn 0,65 và mờ đi |
+
+## Hiệu ứng
+
+| Mục | Số đo |
+|---|---|
+| `.blur(radius:)`, `.shadow(radius:)` | Bán kính chính là σ |
+| `.saturation`, `.grayscale` | Độ sáng 0,2126 / 0,7152 / 0,0722 |
+| `.hueRotation` | Ma trận của SVG và CSS |
+| `rotation3DEffect` | Mắt cách view (cạnh dài nhất của view / `perspective`) |
+| Vật liệu | Nhòe σ ≈ 23. Màu = độ sáng tra theo bảng dưới + chroma × hệ số |
+| Mép mềm khi cuộn | Bắt đầu trước thanh 24, đậm đều dần tới gần hết sau 80 (trên) hoặc 108 (dưới). Mép tự động: cứng ở trên, không có ở dưới |
+| Góc bo liên tục | Đường cong của Apple, bắt đầu cách góc 1,528665 lần bán kính. Kính dùng đường lũy thừa gần nhất với nó, lệch tối đa 0,3% bán kính |
+
+Độ sáng sau vật liệu, khi nền có độ sáng 0, ¼, ½, ¾ và 1:
+
+| Vật liệu | Sáng | Hệ số | Tối | Hệ số |
+|---|---|---|---|---|
+| `ultraThin` | 0,345 · 0,51 · 0,667 · 0,82 · 0,96 | 0,55 | 0,121 · 0,25 · 0,391 · 0,536 · 0,693 | 0,545 |
+| `thin` | 0,555 · 0,684 · 0,786 · 0,873 · 0,959 | 0,544 | 0,12 · 0,214 · 0,296 · 0,382 · 0,488 | 0,535 |
+| `regular` | 0,775 · 0,818 · 0,88 · 0,935 · 0,963 | 0,38 | 0,122 · 0,208 · 0,251 · 0,278 · 0,325 | 0,38 |
+| `thick`, `ultraThick` | 0,915 · 0,926 · 0,95 · 0,966 · 0,962 | 0,18 | 0,122 · 0,154 · 0,166 · 0,162 · 0,146 | 0,184 |
+| `bar` | 0,701 · 0,826 · 0,94 · 1 · 0,972 | 0,28 | 0,075 · 0,234 · 0,293 · 0,313 · 0,344 | 0,505 |
 
 ## Kính
 

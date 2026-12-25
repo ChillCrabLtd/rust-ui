@@ -176,14 +176,17 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
     // The wide blur bends less, so the rim picks up colour from outside.
     let near = (p - normal * bend * 0.35 * px) / layer.target_size;
     let wide = textureSampleLevel(wide_blur, smooth_sampler, near, 0.0);
-    let detail = (sharp.rgb - wide.rgb) * layer.look.y;
-    var behind = wide.rgb + detail;
+    // Where nothing is behind, as in a picture of its own, light glass is light.
+    let bare = select(0.0, 1.0, layer.more.y < 0.5);
+    let far = wide.rgb + bare * (1.0 - wide.a);
+    let detail = (sharp.rgb + bare * (1.0 - sharp.a) - far) * layer.look.y;
+    var behind = far + detail;
     // Light glass keeps only what is lighter than its surroundings, and dark
     // glass only what is darker.
     if layer.more.y < 0.5 {
-        behind = wide.rgb + max(detail, vec3f(0.0)) * 1.69;
+        behind = far + max(detail, vec3f(0.0)) * 1.69;
     } else if dark {
-        behind = wide.rgb + min(detail, vec3f(0.0)) * 1.56;
+        behind = far + min(detail, vec3f(0.0)) * 1.56;
     }
 
     var color = clamp(toned(behind), vec3f(0.0), vec3f(1.0));
@@ -208,27 +211,33 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
 }
 
 // Blurs what is under a bar and washes it out. `look` holds the page's
-// background, which tells light from dark. Two blurs add up: a faint one that
-// grows from almost nothing at the bar's lower edge, and a wide one.
+// background, which tells light from dark, and `more` whether the edge is soft
+// and whether the bar is at the bottom. Two blurs add up: a faint one that
+// grows from almost nothing at the bar's inner edge, and a wide one.
 @fragment
 fn scroll_edge(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let page = layer.look.rgb;
     let uv = at.xy / layer.target_size;
-    // Points above the lower edge.
-    let up = (layer.bounds.w - at.y) / layer.scale;
-    let sigma = 1.1 + 2.7 * smoothstep(8.0, 44.0, up);
+    let soft = layer.more.y > 0.5;
+    let flipped = layer.more.z > 0.5;
+    let inner = select(layer.bounds.w, layer.bounds.y, flipped);
+    // Points from the inner edge.
+    let depth = abs(inner - at.y) / layer.scale;
+    let sigma = 1.1 + 2.7 * smoothstep(8.0, 44.0, depth);
     let softness = clamp((sigma * sigma - 1.0) / 11.5, 0.0, 1.0);
     let near = mix(textureSampleLevel(quarter_blur, smooth_sampler, uv, 0.0), textureSampleLevel(soft_blur, smooth_sampler, uv, 0.0), softness).rgb;
     // Widens the widest copy from 12 points to 29. The bar is mirrored at its
-    // edges, so that what is below it does not show.
-    let top = layer.bounds.y;
-    let bottom = layer.bounds.w - 10.0 * layer.scale;
+    // edges, so that what is beside it does not show.
+    let low = layer.bounds.y;
+    let high = layer.bounds.w;
+    let margin = 10.0 * layer.scale;
     var wide = vec3f(0.0);
     var total = 0.0;
     for (var i = -2; i <= 2; i++) {
         var y = at.y + f32(i) * 26.0 * layer.scale;
-        y = top + abs(y - top);
-        y = clamp(layer.bounds.w - abs(layer.bounds.w - y), top, max(bottom, top));
+        y = low + abs(y - low);
+        y = high - abs(high - y);
+        y = clamp(y, select(low, min(low + margin, high), flipped), select(max(high - margin, low), high, flipped));
         for (var j = -2; j <= 2; j++) {
             let x = at.x + f32(j) * 26.0 * layer.scale;
             let w = exp(-0.5 * f32(i * i + j * j));
@@ -242,9 +251,39 @@ fn scroll_edge(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let dark = 0.03 + 0.5 * page + detail + 0.204 * wide;
     let bright = luminance(page) > 0.5;
     var shown = clamp(select(dark, light, bright), vec3f(0.0), vec3f(1.0));
-    // A line one pixel thick closes the bar.
-    if layer.bounds.w - at.y < 1.0 {
+    if soft {
+        let sharp = textureSampleLevel(full_picture, smooth_sampler, uv, 0.0).rgb;
+        let below = mix(sharp, near, smoothstep(0.0, 18.0, depth));
+        shown = mix(below, shown, min(depth / select(80.0, 108.0, flipped), 0.95));
+    } else if abs(inner - at.y) < 1.0 {
+        // A line one pixel thick closes the bar.
         shown = mix(shown, select(vec3f(1.0), vec3f(0.0), bright), 0.1);
     }
     return vec4f(shown, 1.0) * layer.more.x;
+}
+
+// A blur of what is behind, in the colours of a material: `look` and `more.x`
+// are the brightness that five greys get, and `more.y` how much colour is left.
+@fragment
+fn material(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    // Widens the widest copy from 12 points to 23.
+    let step = 17.0 * layer.scale;
+    let low = max(layer.bounds.xy - 34.0 * layer.scale, vec2f(0.0));
+    let high = min(layer.bounds.zw + 34.0 * layer.scale, layer.target_size) - 1.0;
+    var sum = vec3f(0.0);
+    var total = 0.0;
+    for (var i = -2; i <= 2; i++) {
+        for (var j = -2; j <= 2; j++) {
+            let p = clamp(at.xy + vec2f(f32(j), f32(i)) * step, low, high);
+            let w = exp(-0.32 * f32(i * i + j * j));
+            sum += w * textureSampleLevel(wide_blur, smooth_sampler, p / layer.target_size, 0.0).rgb;
+            total += w;
+        }
+    }
+    let c = sum / total;
+    let y = luminance(c);
+    var greys = array<f32, 5>(layer.look.x, layer.look.y, layer.look.z, layer.look.w, layer.more.x);
+    let k = clamp(y * 4.0, 0.0, 3.999);
+    let grey = mix(greys[i32(k)], greys[i32(k) + 1], fract(k));
+    return vec4f(clamp(grey + layer.more.y * (c - y), vec3f(0.0), vec3f(1.0)), 1.0);
 }

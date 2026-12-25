@@ -226,6 +226,9 @@ impl Element for ToolbarEl {
         }
         n.paint_children(cx);
     }
+    fn platters(&self, n: &Node) -> Option<(Look, Vec<Rect>)> {
+        Some((self.look, self.platters(n, n.frame.width())))
+    }
     /// Items are as easy to hit as their glass is large.
     fn gesture(&self, n: &Node) -> Option<Gesture> {
         let cells = self.cells(n);

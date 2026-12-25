@@ -10,7 +10,7 @@ use crate::accessibility::{AccessibilityNode, AccessibilitySettings, Accessibili
 use crate::element::now;
 use crate::geometry::*;
 use crate::host::Host;
-use crate::scene::{DrawOp, GlassLayer, GlassTone};
+use crate::scene::{DrawOp, Effect, GlassLayer, GlassTone};
 use peniko::{Brush, GradientKind};
 use std::fmt;
 
@@ -91,7 +91,7 @@ impl Host {
     fn pale_text(&mut self, settings: AccessibilitySettings) -> Vec<AccessibilityIssue> {
         self.set_accessibility_settings(settings);
         let window = Rect::from_origin_size(Point::ZERO, self.window);
-        let ops = self.frame(now()).0.ops.clone();
+        let ops = flat(&self.frame(now()).0.ops);
         let tree = self.accessibility();
         let elements = tree.elements();
         let mut bars = Vec::new();
@@ -130,6 +130,16 @@ impl Host {
         }
         out.into_iter().map(|(_, issue)| issue).collect()
     }
+}
+
+/// The scene without groups that leave colours as they are.
+fn flat(ops: &[DrawOp]) -> Vec<DrawOp> {
+    ops.iter()
+        .flat_map(|op| match op {
+            DrawOp::Group { effect: Effect::Isolate | Effect::Shadow { .. }, content } => flat(content),
+            op => vec![op.clone()],
+        })
+        .collect()
 }
 
 /// The smallest element around a point.
@@ -193,12 +203,21 @@ impl Canvas {
         match op {
             DrawOp::FillRect { rect, color, transform } if rect.contains(transform.inverse() * at) => paint(*color),
             DrawOp::Fill { path, brush, transform } if path.contains(transform.inverse() * at) => paint(brush_at(brush, transform.inverse() * at)),
-            DrawOp::ScrollEdge { rect, color, transform } if rect.contains(transform.inverse() * at) => paint(*color),
+            DrawOp::ScrollEdge { rect, color, transform, .. } if rect.contains(transform.inverse() * at) => paint(*color),
             DrawOp::Image { rect, transform, .. } if rect.contains(transform.inverse() * at) => self.known = false,
             DrawOp::Glass(layer) => {
                 if let Some(tint) = glass_at(layer, at) {
                     self.color = mix(self.color, through_glass(self.color, layer.tone, tint), opacity);
                 }
+            }
+            DrawOp::Material { path, material, transform } if path.contains(transform.inverse() * at) => {
+                self.color = mix(self.color, material.over(self.color), opacity);
+            }
+            DrawOp::Group { content, .. } => {
+                // What effects make of colours is not known.
+                let mut inside = Canvas { color: self.color, layers: vec![(true, 1.0)], known: true };
+                content.iter().for_each(|op| inside.draw(op, at));
+                self.known &= inside.known && inside.color == self.color;
             }
             _ => {}
         }

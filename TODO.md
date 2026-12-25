@@ -37,7 +37,7 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 - [x] **0.2** Danh tính view theo cấu trúc và theo khóa `ForEach`; state tồn tại đúng vòng đời view
 - [x] **0.3** Layout: stack, `Spacer`, `frame`, `padding`, `overlay`, `background`, `aspectRatio`, `layoutPriority`, `GeometryReader`, vùng an toàn
 - [x] **0.4** Điều khiển: `Button`, `Toggle`, `Slider`, `Stepper`, `Picker` (segmented, inline), `ProgressView`, `TextField`, `SecureField`
-- [x] **0.5** Khung màn hình: `NavigationStack` với tiêu đề lớn và vuốt cạnh để quay lại, `TabView`, `List`/`Form`/`Section`, sheet, alert
+- [x] **0.5** Khung màn hình: `NavigationStack` với tiêu đề lớn và vuốt để quay lại, `TabView`, `List`/`Form`/`Section`, sheet, alert
 - [x] **0.6** Cuộn với quán tính và độ nảy kiểu iOS, `LazyVStack`
 - [x] **0.7** Animation: lò xo, đường cong, `withAnimation`, `.animation(_:value:)`, transition
 - [x] **0.8** Cử chỉ: chạm, chạm đúp, nhấn giữ, kéo
@@ -161,30 +161,32 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 
 ## 6. Cử chỉ, animation và đồ họa
 
-- [ ] **6.1** Cảm ứng nhiều ngón. Hiện chỉ theo dõi một ngón
-- [ ] **6.2** `MagnifyGesture`, `RotateGesture`; `ScrollView` phóng to được cho ảnh
-- [ ] **6.3** Kết hợp cử chỉ: `simultaneousGesture`, `highPriorityGesture`, `sequenced`, `@GestureState`
-- [ ] **6.4** Kéo thả trong app và giữa các app
-- [ ] **6.5** Phản hồi rung (`.sensoryFeedback`), gồm cả rung có sẵn của `Toggle`, `Picker`, nhấn giữ
-- [ ] **6.6** `matchedGeometryEffect` và chuyển trang kiểu phóng to
-- [ ] **6.7** `PhaseAnimator`, `KeyframeAnimator`, `.repeatForever`, báo khi animation xong
-- [ ] **6.8** `Animatable` cho hình và view tự viết; `.contentTransition` cho số đếm; transition vào và ra khác nhau
-- [~] **6.9** `.blur` và vật liệu mờ (`.ultraThinMaterial`) cho view bất kỳ. Bar, sheet và alert đã có kính
-- [ ] **6.10** Bóng theo đúng hình của view. Hiện theo khung chữ nhật bo góc
-- [ ] **6.11** `RadialGradient`, `AngularGradient`, `mask`, `blendMode`, chỉnh độ sáng, độ bão hòa, tương phản
-- [ ] **6.12** `Canvas` vẽ trực tiếp và `TimelineView`
-- [ ] **6.13** Nét vẽ: kiểu đầu nét, nét đứt, `strokeBorder`, bo từng góc riêng
-- [ ] **6.14** `rotation3DEffect` và phối cảnh
-- [ ] **6.15** Màu dải rộng Display P3
-- [ ] **6.16** So từng cử chỉ và animation với SwiftUI thật trên máy, chỉnh thông số cho khớp
+Ví dụ nằm ở tab Motion của showcase ([motion.rs](examples/showcase/src/motion.rs)). Android được hoãn: phần này chưa được biên dịch hay chạy trên đó.
+
+- [~] **6.1** Cảm ứng nhiều ngón: mỗi ngón có cử chỉ riêng (kéo hai slider cùng lúc), và cử chỉ của app nhận mọi ngón trên view. Trên desktop, giữ Option khi kéo chuột là ngón thứ hai. Chưa chạy trên Android
+- [~] **6.2** `MagnifyGesture`, `RotateGesture`, `SpatialTapGesture`. SwiftUI không có `ScrollView` phóng to được, nên có thêm `ZoomView(in: 1.0..=5.0) { .. }`: chụm, chạm đúp, kéo có quán tính, tới mép thì nhường cho trang bên cạnh. Còn lại: phóng to bằng VoiceOver. Chưa chạy trên Android
+- [~] **6.3** `.gesture`, `.simultaneousGesture`, `.highPriorityGesture`, `sequenced`, `simultaneously`, `exclusively`, `updating` và `#[gesture_state]`. Còn lại: `GestureMask`, cử chỉ tự viết. Chưa chạy trên Android
+- [~] **6.4** Kéo thả trong app: `.draggable(giá trị)`, có thể kèm view xem trước, và `.dropDestination(for:)`. Còn lại: giữa các app (cần `UIDragInteraction` của hệ thống), kéo nhiều thứ, tự cuộn khi kéo tới mép, hành động cho VoiceOver. Chưa chạy trên Android
+- [~] **6.5** `.sensoryFeedback` và rung có sẵn của `Toggle`, `Slider` có nấc, bánh xe, menu khi nhấn giữ, kéo để làm mới. `.onLongPressGesture` không tự rung, đúng như SwiftUI. Simulator không rung nên chưa cảm nhận được trên máy thật; Android chưa có
+- [~] **6.6** `matchedGeometryEffect` (view được xếp lại ở từng cỡ trên đường bay, không bị kéo giãn) và `.navigationTransition(.zoom(..))` với `.matchedTransitionSource`, kéo xuống hoặc vuốt phải để đóng; khi giảm chuyển động thì chỉ mờ dần. View có `GeometryReader` hoặc danh sách lazy bên trong thì được co giãn trên đường bay. Còn lại: chụm để đóng. Chưa chạy trên Android
+- [~] **6.7** `PhaseAnimator`, `KeyframeAnimator`, `.repeatForever`, `.repeatCount`, `withAnimation(..) { } completion: { }`. Chưa chạy trên Android
+- [~] **6.8** `#[animatable]` cho hình và view; `.contentTransition(.numericText())`; `.asymmetric`, `.push`, `.move(edge:)`, `.blurReplace`; `.scrollTransition`. Còn lại: `.symbolEffect`, `Transition` tự viết. Chưa chạy trên Android
+- [~] **6.9** `.blur` và vật liệu (`.ultraThinMaterial` tới `.ultraThickMaterial`) cho nền và hình bất kỳ, màu đã so với SwiftUI. Chưa chạy trên Android
+- [~] **6.10** Bóng theo đúng hình của view. Nền chữ nhật bo góc đặc vẫn vẽ bằng cách nhanh. Độ nhòe trước đây chỉ bằng nửa SwiftUI, nay đã khớp. Chưa chạy trên Android
+- [~] **6.11** `RadialGradient`, `AngularGradient`, `Gradient(stops:)`, `mask`, `blendMode`, độ sáng, độ bão hòa, tương phản, sắc độ, đảo màu, `compositingGroup`. Còn lại: `plusDarker` (bộ vẽ chưa có), `MeshGradient`, tô chữ bằng gradient. Chưa chạy trên Android
+- [~] **6.12** `Canvas` vẽ hình, chữ và ảnh; `TimelineView(.animation)`, `(.periodic(by:))`, `(.everyMinute)`. Còn lại: `Canvas` có `symbols:`. Chưa chạy trên Android
+- [~] **6.13** `StrokeStyle` (đầu nét, góc nối, nét đứt chạy được), `strokeBorder`, `inset`, `UnevenRoundedRectangle`. Chưa chạy trên Android
+- [~] **6.14** `rotation3DEffect` có phối cảnh, chạm đúng chỗ nhìn thấy. Chưa chạy trên Android
+- [ ] **6.15** Màu dải rộng Display P3. `wgpu` 30 cho chọn `ExtendedSrgb` với định dạng `Rgba16Float`, giữ nguyên cách hòa màu hiện nay; đổi lại mỗi khung hình tốn gấp đôi bộ nhớ và băng thông, nên phải đo trên máy thật trước
+- [~] **6.16** So cử chỉ và animation với SwiftUI trên simulator: đường cong lò xo, đổi hướng giữa chừng, chuyển trang, thứ tự ưu tiên của cử chỉ. Các lò xo có sẵn trước đây sai (`.snappy`, `.spring`, mặc định). Còn lại: đà cuộn và độ nảy của `ScrollView`, máy thật 120 Hz
 - [x] **6.17** Liquid Glass: `glassEffect`, `GlassEffectContainer`, nút `.glass`/`.glassProminent`, kính cho tab bar, thanh điều hướng, sheet, alert, thấu kính khi kéo toggle, slider, picker và tab
 - [x] **6.18** Chữ và icon trên kính tự đổi sáng/tối theo nội dung phía sau: không cần làm. Đã thử trên iOS 27.3, tab bar và nút trên thanh giữ nguyên màu chữ khi nền phía sau chuyển từ trắng sang đen
-- [~] **6.19** `glassEffectID`: kính biến hình từ nút này sang nút, menu hoặc sheet khác. Đã có: menu và popover chảy ra từ nút, kính mới trong `GlassEffectContainer` tách ra từ miếng gần nhất. Còn ghép cặp theo id và sheet
+- [~] **6.19** `glassEffectID`: miếng kính này đổi hình thành miếng khác cùng id; miếng biến mất nhập lại vào miếng gần nhất; nội dung đi theo kính. Còn lại: kính biến thành sheet, `glassEffectUnion`. Chưa chạy trên Android
 - [x] **6.20** Tab bar thu nhỏ khi cuộn, tab tìm kiếm tách riêng, phụ kiện phía trên tab bar
-- [ ] **6.21** Nút trên thanh điều hướng đứng yên và biến hình khi chuyển trang. Hiện chúng trượt theo trang
+- [~] **6.21** Nút trên thanh điều hướng và thanh đáy đứng yên và biến hình khi chuyển trang. Chưa chạy trên Android
 - [~] **6.22** Màu nhấn chuyển sang xám khi có sheet, alert, hộp xác nhận hoặc popover ở trên. Đo lại thì chỉ phần tô màu đổi, còn chữ giữ nguyên; màu do app đặt bằng `.tint` chỉ đổi ở `Slider`; menu không làm xám. Chưa chạy trên Android
-- [ ] **6.23** `scrollEdgeEffectStyle`: mép mềm hoặc cứng, và mép dưới
-- [ ] **6.24** Góc bo liên tục đúng công thức của Apple cho kính. Hiện là xấp xỉ. Rune: hàm `sd_continuous`
+- [~] **6.23** `scrollEdgeEffectStyle(.soft hoặc .hard, for:)` cho mép trên và mép dưới. Còn lại: mép trái, phải. Chưa chạy trên Android
+- [~] **6.24** Góc bo liên tục theo đường cong của Apple cho mọi hình; kính dùng đường lũy thừa gần nhất (lệch tối đa 0,3% bán kính). Chưa chạy trên Android
 
 ## 7. Kết nối với hệ điều hành
 

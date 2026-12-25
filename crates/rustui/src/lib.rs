@@ -26,8 +26,8 @@
 
 /// Every built-in view and modifier.
 pub use rustui_core::views as views_api;
-pub use rustui_core::{BindCx, accessibility, audit, editing, format, geometry, host, kurbo, peniko, resource, scene, state, style, task, view};
-pub use rustui_macros::{observable, resources, ui, view};
+pub use rustui_core::{BindCx, accessibility, audit, editing, format, geometry, gesture, host, kurbo, peniko, resource, scene, state, style, task, view};
+pub use rustui_macros::{animatable, observable, resources, ui, view};
 pub use rustui_render as render;
 pub use rustui_render::Snapshot;
 pub use rustui_shell as shell;
@@ -37,21 +37,26 @@ extern crate self as rustui;
 
 /// Everything an app usually needs.
 pub mod prelude {
-    pub use crate::{observable, ui, view};
+    pub use crate::{animatable, observable, ui, view};
     pub use rustui_core::animation::{Animation, Transition};
     pub use rustui_core::format::{DateStyle, FormatStyle, Formatted, TimeStyle};
     pub use rustui_core::geometry::{
         Affine, Alignment, Angle, BezPath, Edge, HorizontalAlignment, Insets, Point, Proposal, Rect, Size, UnitPoint, Vec2, VerticalAlignment,
     };
+    pub use rustui_core::gesture::{
+        CoordinateSpace, DragGesture, DragValue, ExclusiveValue, Gesture, GestureState, LongPressGesture, MagnifyGesture, MagnifyValue, RotateGesture,
+        RotateValue, SequenceValue, SimultaneousValue, SpatialTapGesture, SpatialTapValue, TapGesture, Transaction,
+    };
+    pub use rustui_core::platform::{ImpactWeight, SensoryFeedback};
     pub use rustui_core::resource::{ImageResource, Locale, LocalizedStringResource};
-    pub use rustui_core::state::{Binding, Environment, State, with_animation};
+    pub use rustui_core::state::{Binding, Environment, State, with_animation, with_animation_completion};
     pub use rustui_core::style::{
         Axis, Color, ColorScheme, ColorSchemeContrast, ControlSize, DynamicTypeSize, Font, FontWeight, LayoutDirection, LegibilityWeight, TextAlignment,
     };
     pub use rustui_core::task::{detached, run_on_main, sleep, spawn};
     pub use rustui_core::view::{AnyView, Either, Group, Identifiable, IndexSet, IntoLabel, RemoveAndMove, View};
     pub use rustui_core::views::*;
-    pub use rustui_core::{AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, DragValue, EnvironmentKey};
+    pub use rustui_core::{AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey};
 }
 
 /// Defines the entry points of an app whose root view is `$root`.

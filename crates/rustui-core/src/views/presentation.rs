@@ -504,6 +504,8 @@ impl Element for SheetEl {
                 axis: Some(Axis::Vertical),
                 min_distance: 8.0,
                 leading_edge: None,
+                accepts: None,
+                in_window: false,
                 changed: Rc::new(move |v| changed.drag(v.translation.y)),
                 ended: Rc::new(move |v| ended.release(v.velocity.y)),
             }),

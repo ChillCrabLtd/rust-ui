@@ -3,6 +3,7 @@
 
 use crate::accessibility::{AccessCx, AccessibilitySettings, AccessibilityTree, ContainerKind};
 use crate::animation::Animation;
+use crate::contest::{Contest, Outcome};
 use crate::editing::{Editor, TextEvent};
 use crate::element::*;
 use crate::env::Env;
@@ -16,7 +17,6 @@ use crate::text::TextSystem;
 use crate::view::{AnyView, View};
 use crate::views;
 use std::cell::{Cell, RefCell, RefMut};
-use std::collections::VecDeque;
 use std::rc::Rc;
 
 thread_local! {
@@ -42,23 +42,6 @@ pub enum NextFrame {
     Now,
 }
 
-struct Pointer {
-    start: Point,
-    last: Point,
-    down_at: f64,
-    samples: VecDeque<(f64, Point)>,
-    hits: Vec<Hit>,
-    /// Index into `hits` of the drag that won.
-    drag: Option<usize>,
-    /// Index into `hits` of the view shown as pressed.
-    pressed: Option<usize>,
-    /// The finger moved or a long press fired, so this is no longer a tap.
-    tap_cancelled: bool,
-}
-
-/// How far a finger may wander before a touch stops being a tap.
-const TAP_SLOP: f64 = 10.0;
-const DOUBLE_TAP: f64 = 0.3;
 /// How content follows the on-screen keyboard.
 const KEYBOARD: Animation = Animation::spring(0.4, 1.0);
 
@@ -75,8 +58,9 @@ pub struct Host {
     settings: AccessibilitySettings,
     pub(crate) locale: Locale,
     display_scale: f64,
-    pointer: Option<Pointer>,
-    last_tap: Option<(f64, Id)>,
+    contest: Contest,
+    /// Callbacks for when animations are done, and when that is.
+    completions: Vec<(f64, Box<dyn FnOnce()>)>,
     scene: Scene,
     /// The count of calls to [`state::invalidate`] that has been dealt with.
     invalidations: u64,
@@ -106,8 +90,8 @@ impl Host {
             settings: AccessibilitySettings::default(),
             locale: Locale::choose(&[Locale("en")]),
             display_scale: 1.0,
-            pointer: None,
-            last_tap: None,
+            contest: Contest::default(),
+            completions: Vec::new(),
             scene: Scene::default(),
             invalidations: state::invalidations(),
             changed: true,
@@ -198,11 +182,20 @@ impl Host {
         self.accessibility = None;
         task::check_timers();
         task::drain();
-        self.check_long_press();
+        self.contest(Contest::check_time);
+        self.store.ticks.borrow_mut().retain(|(at, scope)| {
+            let due = *at <= time;
+            if due {
+                scope.refresh();
+            }
+            !due
+        });
+        self.run_completions();
         let (mut animating, mut wake) = (false, None);
         // Painting can find that rows came into view that have to be built.
         for _ in 0..3 {
             self.settle();
+            self.fly(false);
             state::take_repaint();
             let incomplete;
             (animating, wake, incomplete) = self.paint();
@@ -213,7 +206,9 @@ impl Host {
         self.store.drop_finished_ghosts();
         // Scrolling moves views without an update.
         self.store.noticed.take().into_iter().for_each(|f| f());
-        for at in [self.long_press_due(), task::check_timers()].into_iter().flatten() {
+        let tick = self.store.ticks.borrow().iter().map(|t| t.0).reduce(f64::min);
+        let completion = self.completions.iter().map(|c| c.0).reduce(f64::min);
+        for at in [self.contest.wake(), task::check_timers(), tick, completion].into_iter().flatten() {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
         let next = if animating || self.needs_frame() { NextFrame::Now } else { wake.map_or(NextFrame::Idle, NextFrame::At) };
@@ -235,25 +230,71 @@ impl Host {
         }
         // A change that nothing on screen depends on animates nothing later.
         state::take_transaction();
+        self.completions.extend(state::take_completions().into_iter().map(|(_, f)| (now(), f)));
+    }
+
+    /// Runs what waited for animations that are done now.
+    fn run_completions(&mut self) {
+        for (_, f) in self.completions.extract_if(.., |c| c.0 <= now()).collect::<Vec<_>>() {
+            f();
+        }
+    }
+
+    /// Puts views that fly from one place to another where they are now, or, if
+    /// `home`, where they belong.
+    fn fly(&mut self, home: bool) {
+        if !self.store.is_flying() {
+            return;
+        }
+        let Some(mut tree) = self.tree.take() else { return };
+        let mut text = measuring_text();
+        let whole = Rect::from_origin_size(Point::ZERO, self.window);
+        let mut ghosts = std::mem::take(&mut self.store.ghosts);
+        let mut cx = LayoutCx {
+            store: &mut self.store,
+            text: &mut text,
+            origin: Point::ZERO,
+            safe: NOWHERE,
+            full: whole,
+            keyboard: 0.0,
+            container: self.window,
+            container_matters: false,
+            rtl: false,
+            to_window: (1.0, 0.0),
+        };
+        tree.fly(Affine::IDENTITY, home, &mut cx);
+        if !home {
+            ghosts.iter_mut().for_each(|g| g.fly(&mut cx));
+            if self.store.land() {
+                state::request_repaint();
+            }
+        }
+        self.store.ghosts = ghosts;
+        self.tree = Some(tree);
     }
 
     /// Fills the scene. Returns whether something is moving, when something
     /// will change by itself, and whether something visible is missing.
     fn paint(&mut self) -> (bool, Option<f64>, bool) {
         self.scene.ops.clear();
+        views::drops::begin_frame();
         let mut text = measuring_text();
         let mut cx = PaintCx::new(&self.store, &mut text, &mut self.scene, self.window);
         cx.fill_rect(cx.bounds(), Color::SYSTEM_BACKGROUND.resolve(self.scheme));
         if let Some(tree) = &self.tree {
             tree.paint(&mut cx);
         }
-        cx.paint_ghosts();
+        cx.paint_ghosts(None);
+        views::drops::paint_carried(&mut cx);
         (cx.animating, cx.wake, cx.incomplete)
     }
 
     /// Brings the tree up to date with everything that changed.
     fn update(&mut self) {
+        self.fly(true);
         let animation = state::take_transaction();
+        self.store.animation = animation;
+        let started = self.store.started;
         let invalidations = state::invalidations();
         self.store.everything = self.always_everything || self.invalidations != invalidations;
         (self.invalidations, self.changed) = (invalidations, false);
@@ -275,11 +316,21 @@ impl Host {
         }
         state::end_build();
         self.store.diff(&tree, animation);
-        // A view that went away under a finger has nothing to do with it any more.
-        for h in self.pointer.iter_mut().flat_map(|p| &mut p.hits).filter(|h| !self.store.shows(h.id)) {
-            h.gesture = Gesture::default();
-        }
         self.tree = Some(tree);
+        // If nothing on screen changed, there is nothing to wait for.
+        let animates = self.store.started != started;
+        for (animation, f) in state::take_completions() {
+            self.completions.push((now() + if animates { animation.seeming_duration() } else { 0.0 }, f));
+        }
+        // A view that went away under a finger has nothing to do with it any more.
+        if !self.contest.is_empty() {
+            let mut out = Outcome::default();
+            self.contest.forget(|id| self.store.shows(id), &mut out);
+            self.store.callbacks.extend(out.calls.into_iter().map(|f| {
+                let f = Cell::new(Some(f));
+                Rc::new(move || f.take().into_iter().for_each(|f| f())) as Rc<dyn Fn()>
+            }));
+        }
     }
 
     fn build(&mut self, tree: &mut Node) {
@@ -343,97 +394,53 @@ impl Host {
 
     // Input
 
-    pub fn pointer_down(&mut self, at: Point, time: f64) {
+    /// A finger lands. Fingers have numbers that stay the same until they lift.
+    pub fn touch_down(&mut self, finger: u64, at: Point, time: f64) {
         set_now(time);
-        self.pointer_cancel();
         let mut hits = Vec::new();
         if let Some(tree) = &self.tree {
             tree.hit(at, Affine::IDENTITY, &mut hits);
         }
-        for h in &hits {
-            if let Some(f) = &h.gesture.touch_down {
-                f();
-            }
-            h.track(Some(at));
-        }
-        let pressed = hits.iter().position(|h| h.gesture.press.is_some());
-        let mut pointer =
-            Pointer { start: at, last: at, down_at: time, samples: VecDeque::from([(time, at)]), hits, drag: None, pressed, tap_cancelled: false };
-        pointer.set_pressed(true);
-        self.pointer = Some(pointer);
+        self.contest(|c, out| c.down(finger, at, time, hits, out));
         state::request_repaint();
     }
-
-    pub fn pointer_move(&mut self, at: Point, time: f64) {
+    pub fn touch_move(&mut self, finger: u64, at: Point, time: f64) {
         set_now(time);
-        let Some(p) = &mut self.pointer else { return };
-        p.last = at;
-        p.samples.push_back((time, at));
-        while p.samples.len() > 2 && time - p.samples[0].0 > 0.1 {
-            p.samples.pop_front();
-        }
-        p.hits.iter().for_each(|h| h.track(Some(at)));
-        let moved = at - p.start;
-        if moved.hypot() > TAP_SLOP && !p.tap_cancelled {
-            p.tap_cancelled = true;
-            p.set_pressed(false);
-        }
-        if p.drag.is_none() {
-            p.drag = p.winning_drag(moved);
-            if let Some(winner) = p.drag {
-                p.tap_cancelled = true;
-                p.set_pressed(false);
-                // Scrolling takes the finger away from what is being scrolled.
-                if p.hits[winner].gesture.wheel.is_some() {
-                    p.hits.iter_mut().for_each(|h| {
-                        h.track(None);
-                        h.gesture.track = None;
-                    });
-                }
-            }
-        }
-        if let Some((drag, value)) = p.drag_value() {
-            (drag.changed)(value);
-        }
+        self.contest(|c, out| c.moved(finger, at, time, out));
+    }
+    pub fn touch_up(&mut self, finger: u64, at: Point, time: f64) {
+        set_now(time);
+        self.contest(|c, out| c.up(finger, at, time, out));
+    }
+    /// The system took the finger away: nothing it did counts.
+    pub fn touch_cancel(&mut self, finger: u64) {
+        self.contest(|c, out| c.cancel(Some(finger), out));
     }
 
+    /// The same for the only finger, or a mouse.
+    pub fn pointer_down(&mut self, at: Point, time: f64) {
+        set_now(time);
+        self.contest(|c, out| c.lift_all(out));
+        self.touch_down(0, at, time);
+    }
+    pub fn pointer_move(&mut self, at: Point, time: f64) {
+        self.touch_move(0, at, time);
+    }
     pub fn pointer_up(&mut self, at: Point, time: f64) {
-        self.pointer_move(at, time);
-        self.check_long_press();
-        let Some(mut p) = self.pointer.take() else { return };
-        p.set_pressed(false);
-        p.hits.iter().for_each(|h| h.track(None));
-        if let Some((drag, value)) = p.drag_value() {
-            (drag.ended)(value);
-        } else if !p.tap_cancelled {
-            self.tap(&p, time);
-        }
+        self.touch_up(0, at, time);
     }
-
-    /// Ends the current touch without triggering anything.
+    /// Takes all fingers away without triggering anything.
     pub fn pointer_cancel(&mut self) {
-        if let Some(mut p) = self.pointer.take() {
-            p.set_pressed(false);
-            p.hits.iter().for_each(|h| h.track(None));
-            if let Some((drag, value)) = p.drag_value() {
-                (drag.ended)(DragValue { velocity: Vec2::ZERO, ..value });
-            }
-        }
+        self.contest(|c, out| c.cancel(None, out));
     }
 
-    fn tap(&mut self, p: &Pointer, time: f64) {
-        let previous = self.last_tap.take();
-        if let Some(h) = p.hits.iter().find(|h| h.gesture.tap_count == 2) {
-            if previous.is_some_and(|(t, id)| id == h.id && time - t < DOUBLE_TAP) {
-                return h.run_tap(p.last);
-            }
-            self.last_tap = Some((time, h.id));
-        }
-        let target = p.hits.iter().find(|h| h.gesture.tap.is_some() && h.gesture.tap_count == 1);
-        match target {
-            // As on iOS, using a control does not put the keyboard away.
-            Some(h) => h.run_tap(p.last),
-            None => self.resign_focus(),
+    fn contest(&mut self, f: impl FnOnce(&mut Contest, &mut Outcome)) {
+        let mut out = Outcome::default();
+        f(&mut self.contest, &mut out);
+        out.calls.into_iter().for_each(|call| call());
+        // As on iOS, using a control does not put the keyboard away.
+        if out.unused_tap {
+            self.resign_focus();
         }
     }
 
@@ -487,31 +494,6 @@ impl Host {
         }
     }
 
-    fn long_press_due(&self) -> Option<f64> {
-        let p = self.pointer.as_ref().filter(|p| !p.tap_cancelled)?;
-        let delay = p.hits.iter().find_map(|h| h.long_press_delay())?;
-        Some(p.down_at + delay)
-    }
-    fn check_long_press(&mut self) {
-        if self.long_press_due().is_none_or(|t| now() < t) {
-            return;
-        }
-        let Some(p) = &mut self.pointer else { return };
-        p.tap_cancelled = true;
-        p.set_pressed(false);
-        let Some(i) = p.hits.iter().position(|h| h.long_press_delay().is_some()) else { return };
-        let gesture = &mut p.hits[i].gesture;
-        if let Some((_, f)) = &gesture.long_press {
-            f();
-        } else if let Some((_, drag)) = gesture.hold.take() {
-            gesture.drag = Some(drag);
-            p.drag = Some(i);
-            if let Some((drag, value)) = p.drag_value() {
-                (drag.changed)(value);
-            }
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn tree(&self) -> &Node {
         self.tree.as_ref().expect("a frame has been produced")
@@ -521,67 +503,6 @@ impl Host {
 impl Drop for Host {
     fn drop(&mut self) {
         state::unmark_all(self.store.host);
-    }
-}
-
-impl Hit {
-    fn long_press_delay(&self) -> Option<f64> {
-        let g = &self.gesture;
-        g.long_press.as_ref().map(|l| l.0).or(g.hold.as_ref().map(|h| h.0))
-    }
-    fn track(&self, at: Option<Point>) {
-        if let Some(f) = &self.gesture.track {
-            f(at.map(|p| self.to_local * p));
-        }
-    }
-    fn run_tap(&self, at: Point) {
-        if let Some(f) = &self.gesture.tap {
-            f(self.to_local * at);
-        }
-    }
-}
-
-impl Pointer {
-    fn set_pressed(&mut self, pressed: bool) {
-        let target = if pressed { self.pressed } else { self.pressed.take() };
-        if let Some(f) = target.and_then(|i| self.hits[i].gesture.press.as_ref()) {
-            f(pressed);
-        }
-    }
-
-    /// The innermost drag that accepts the movement so far. Drags from the
-    /// screen's edge go first, as the system's own do.
-    fn winning_drag(&self, moved: Vec2) -> Option<usize> {
-        let accepts = |h: &Hit, edge: bool| {
-            let Some(d) = &h.gesture.drag else { return false };
-            let from_edge = |w: f64| {
-                let x = (h.to_local * self.start).x;
-                if w < 0.0 { x >= -w && moved.x < 0.0 } else { x <= w && moved.x > 0.0 }
-            };
-            if d.leading_edge.is_some() != edge || !d.leading_edge.is_none_or(from_edge) {
-                return false;
-            }
-            let distance = match d.axis {
-                None => moved.hypot(),
-                Some(Axis::Horizontal) if moved.x.abs() >= moved.y.abs() => moved.x.abs(),
-                Some(Axis::Vertical) if moved.y.abs() >= moved.x.abs() => moved.y.abs(),
-                Some(_) => return false,
-            };
-            distance >= d.min_distance
-        };
-        self.hits.iter().position(|h| accepts(h, true)).or_else(|| self.hits.iter().position(|h| accepts(h, false)))
-    }
-
-    fn drag_value(&self) -> Option<(Drag, DragValue)> {
-        let h = &self.hits[self.drag?];
-        let drag = h.gesture.drag.clone()?;
-        let (start, at) = (h.to_local * self.start, h.to_local * self.last);
-        let (first, last) = (self.samples.front()?, self.samples.back()?);
-        let dt = last.0 - first.0;
-        // A finger that rested before lifting has no velocity.
-        let resting = now() - last.0 > 0.05;
-        let velocity = if dt > 0.001 && !resting { (h.to_local * last.1 - h.to_local * first.1) / dt } else { Vec2::ZERO };
-        Some((drag, DragValue { start_location: start, location: at, translation: at - start, velocity }))
     }
 }
 

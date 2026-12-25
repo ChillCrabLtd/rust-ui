@@ -1,5 +1,7 @@
 //! Modifiers: methods available on every view. As in SwiftUI, order matters.
 
+use super::effects::{BlendEl, BlurEl, Masked, Multiplied, Tone, ToneEl, Turn, TurnEl};
+use super::motion::{MatchedEl, ScrollTransitionEl};
 use super::shapes::{Paint, on_screen};
 use super::*;
 use crate::accessibility::AccessCx;
@@ -8,7 +10,10 @@ use crate::editing::{FocusLink, KeyboardType, SubmitLabel, TextContentType, Text
 use crate::element::*;
 use crate::env::{Env, EnvironmentKey, Keyed};
 use crate::geometry::*;
+use crate::gesture::{Attached, Gesture as _, LongPressGesture, Priority as Rank, TapGesture};
+use crate::platform::{SensoryFeedback, feedback};
 use crate::resource::LocalizedStringResource;
+use crate::scene::Effect;
 use crate::state::{Binding, Observed};
 use crate::style::*;
 use crate::task::{LocalFuture, Task, Tied};
@@ -260,7 +265,7 @@ primitive!([V: View, W: View] Layered<V, W>, |this, cx| {
     children.append(&mut other);
     cx.push(el, children);
 });
-struct GroupEl;
+pub(crate) struct GroupEl;
 impl Element for GroupEl {}
 struct LayeredEl {
     alignment: Alignment,
@@ -293,6 +298,11 @@ impl Element for LayeredEl {
     }
     fn first_child_in_front(&self) -> bool {
         self.behind
+    }
+    fn silhouette(&self, n: &Node, size: Size) -> Option<f64> {
+        // What a background fills hides everything behind.
+        let of = |c: &Node| if c.frame.size() == size { c.el.silhouette(c, size) } else { None };
+        n.children.iter().skip(usize::from(self.behind)).find_map(of).or_else(|| of(&n.children[0]))
     }
     fn is_modifier(&self) -> bool {
         // Only layout priority and transitions are forwarded, from the first child.
@@ -334,6 +344,11 @@ struct Transform {
     scale: Vec2,
     degrees: f64,
     anchor: UnitPoint,
+}
+impl Transform {
+    fn scale(x: f64, y: f64, anchor: UnitPoint) -> Self {
+        Transform { scale: Vec2::new(x, y), anchor, ..Transform::default() }
+    }
 }
 impl Default for Transform {
     fn default() -> Self {
@@ -396,18 +411,17 @@ impl<S: Shape> Element for Clip<S> {
     }
 }
 
-/// A drop shadow, for [`ViewExt::shadow`]. It follows the view's rounded
-/// bounds, not its contents.
+/// A drop shadow, for [`ViewExt::shadow`]. It has the shape of what the view
+/// draws.
 #[derive(Clone, Copy, Debug)]
 pub struct Shadow {
     color: Color,
     radius: f64,
     offset: Vec2,
-    corner_radius: f64,
 }
 impl Default for Shadow {
     fn default() -> Self {
-        Shadow { color: Color::BLACK.opacity(0.33), radius: 8.0, offset: Vec2::ZERO, corner_radius: 12.0 }
+        Shadow { color: Color::BLACK.opacity(0.33), radius: 8.0, offset: Vec2::ZERO }
     }
 }
 impl Shadow {
@@ -430,21 +444,30 @@ impl Shadow {
         self.offset.y = y.into();
         self
     }
-    /// Corner radius of the shape that casts the shadow.
-    pub fn corner_radius(mut self, radius: impl Into<f64>) -> Self {
-        self.corner_radius = radius.into();
-        self
-    }
 }
 struct ShadowEl {
     shadow: Shadow,
     color: [f32; 4],
 }
 impl Element for ShadowEl {
+    fn animatable(&self, out: &mut Vec<f64>) {
+        out.extend(self.color.map(f64::from));
+        out.extend([self.shadow.radius, self.shadow.offset.x, self.shadow.offset.y]);
+    }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        let radius = self.shadow.corner_radius.min(cx.size.width.min(cx.size.height) / 2.0);
-        cx.shadow(cx.bounds() + self.shadow.offset, radius, self.shadow.radius, self.color);
-        n.paint_children(cx);
+        let color: [f32; 4] = std::array::from_fn(|i| cx.data[i] as f32);
+        let (radius, offset) = (cx.data[4].max(0.0), Vec2::new(cx.data[5], cx.data[6]));
+        if color[3] <= 0.0 {
+            return n.paint_children(cx);
+        }
+        // Cards and the like have a simple shadow, which is much cheaper.
+        if let Some(corner) = n.children[0].el.silhouette(&n.children[0], n.frame.size()) {
+            cx.shadow(cx.bounds() + offset, corner, radius * 2.0, color);
+            return n.paint_children(cx);
+        }
+        let scale = scale_of(cx.transform);
+        let offset = cx.transform * offset.to_point() - cx.transform * Point::ZERO;
+        cx.group(Effect::Shadow { color, blur: radius * scale, offset }, |cx| n.paint_children(cx));
     }
     fn is_modifier(&self) -> bool {
         true
@@ -499,26 +522,6 @@ impl Element for GestureEl {
     }
 }
 
-struct DragEl {
-    changed: Rc<dyn Fn(DragValue)>,
-    ended: Rc<dyn Fn(DragValue)>,
-}
-impl Element for DragEl {
-    fn gesture(&self, n: &Node) -> Option<Gesture> {
-        // From the leading edge, like the offset it is often used for.
-        let (rtl, width) = (n.rtl, n.frame.width());
-        let turned = move |f: &Rc<dyn Fn(DragValue)>| -> Rc<dyn Fn(DragValue)> {
-            let f = f.clone();
-            if rtl { Rc::new(move |v| f(v.mirrored(width))) } else { f }
-        };
-        let drag = Drag { axis: None, min_distance: 10.0, leading_edge: None, changed: turned(&self.changed), ended: turned(&self.ended) };
-        Some(Gesture { drag: Some(drag), ..Gesture::default() })
-    }
-    fn is_modifier(&self) -> bool {
-        true
-    }
-}
-
 struct HitTesting(bool);
 impl Element for HitTesting {
     fn ignores_hits(&self) -> bool {
@@ -563,7 +566,8 @@ pub struct Animated<V, T> {
 }
 primitive!([V: View, T: PartialEq + Clone + 'static] Animated<V, T>, |this, cx| {
     let changed = cx.shown(this.value.clone()).is_some_and(|v| v != this.value);
-    this.content.element(TransactionEl::new(changed.then_some(this.animation))).build(cx);
+    let animation = changed.then_some(this.animation);
+    cx.animated(animation, |cx| this.content.element(TransactionEl::new(animation)).build(cx));
 });
 
 #[derive(Clone)]
@@ -745,6 +749,9 @@ pub(crate) trait ElementExt: View {
     fn hook<F: FnOnce(&mut BuildCx) + Clone + 'static>(self, hook: F) -> Hooked<Self, F> {
         Hooked { content: self, hook }
     }
+    fn gesture_of(self, gesture: impl crate::gesture::Gesture) -> impl View {
+        attached(self, Attached::new(gesture, Rank::Normal))
+    }
     /// For what shows something over the window: a component of its own, so that
     /// opening and closing it does not run the view it is attached to.
     fn presenter(self, present: impl Fn(&mut BuildCx) + 'static) -> impl View {
@@ -851,6 +858,14 @@ pub trait ViewExt: View {
     fn glass_effect(self, glass: Glass, outline: impl Into<GlassOutline>) -> impl View {
         GlassModified { content: self, glass, outline: outline.into() }
     }
+    /// Names the glass of this view in a [`GlassEffectContainer`](super::GlassEffectContainer).
+    /// When a piece takes the place of another one with this id, its glass
+    /// changes from one shape to the other. In `ui!`:
+    /// `.glassEffect().glassEffectID("menu", in: self.space)`.
+    fn glass_effect_id(self, id: impl Hash, within: Namespace) -> impl View {
+        let key = MatchKey(within.0, hash_of(&id));
+        EnvModified { content: self, change: move |e: &mut Env| e.glass_id = Some(key) }
+    }
     fn clip_shape(self, shape: impl Shape) -> impl View {
         self.element(Clip(shape))
     }
@@ -877,11 +892,86 @@ pub trait ViewExt: View {
         self.element(Transform { offset: Vec2::new(x.into(), y.into()), ..Transform::default() })
     }
     fn scale_effect(self, scale: impl Into<f64>) -> impl View {
+        self.scale_effect_anchor(scale, Alignment::CENTER)
+    }
+    /// The same around another point. In `ui!`: `.scaleEffect(1.5, anchor: .top)`.
+    fn scale_effect_anchor(self, scale: impl Into<f64>, anchor: UnitPoint) -> impl View {
         let s = scale.into();
-        self.element(Transform { scale: Vec2::new(s, s), ..Transform::default() })
+        self.element(Transform::scale(s, s, anchor))
+    }
+    /// Stretches the view. In `ui!`: `.scaleEffect(x: 1, y: 2, anchor: .bottom)`.
+    fn scale_effect_xy(self, x: impl Into<f64>, y: impl Into<f64>, anchor: UnitPoint) -> impl View {
+        self.element(Transform::scale(x.into(), y.into(), anchor))
     }
     fn rotation_effect(self, degrees: impl Into<f64>) -> impl View {
-        self.element(Transform { degrees: degrees.into(), ..Transform::default() })
+        self.rotation_effect_anchor(degrees, Alignment::CENTER)
+    }
+    fn rotation_effect_anchor(self, degrees: impl Into<f64>, anchor: UnitPoint) -> impl View {
+        self.element(Transform { degrees: degrees.into(), anchor, ..Transform::default() })
+    }
+    /// Turns the view in space around an axis `(x, y, z)`. In `ui!`:
+    /// `.rotation3DEffect(.degrees(40), axis: (0, 1, 0), anchor: .leading, perspective: 0.5)`.
+    fn rotation_3d_effect(self, degrees: impl Into<f64>, axis: impl IntoAxis3D) -> impl View {
+        self.rotation_3d_effect_with(degrees, axis, Alignment::CENTER, 0.0, 1.0)
+    }
+    /// `perspective` is how much smaller things get when they are further away:
+    /// 0 is not at all. The axis is `anchor_z` behind the view.
+    fn rotation_3d_effect_with(
+        self,
+        degrees: impl Into<f64>,
+        axis: impl IntoAxis3D,
+        anchor: UnitPoint,
+        anchor_z: impl Into<f64>,
+        perspective: impl Into<f64>,
+    ) -> impl View {
+        let turn = Turn { degrees: degrees.into(), axis: axis.into_axis(), anchor, anchor_z: anchor_z.into(), perspective: perspective.into() };
+        self.element(TurnEl(turn))
+    }
+
+    /// Makes everything in the view unsharp.
+    fn blur(self, radius: impl Into<f64>) -> impl View {
+        self.element(BlurEl(radius.into()))
+    }
+    /// Adds light: 0 changes nothing, and 1 makes everything white.
+    fn brightness(self, amount: impl Into<f64>) -> impl View {
+        self.element(ToneEl(Tone::Brightness, amount.into()))
+    }
+    /// 1 changes nothing, and 0 makes everything grey.
+    fn contrast(self, amount: impl Into<f64>) -> impl View {
+        self.element(ToneEl(Tone::Contrast, amount.into()))
+    }
+    /// 1 changes nothing, and 0 takes the colour away.
+    fn saturation(self, amount: impl Into<f64>) -> impl View {
+        self.element(ToneEl(Tone::Saturation, amount.into()))
+    }
+    /// 0 changes nothing, and 1 takes the colour away.
+    fn grayscale(self, amount: impl Into<f64>) -> impl View {
+        self.saturation(1.0 - amount.into())
+    }
+    fn hue_rotation(self, degrees: impl Into<f64>) -> impl View {
+        self.element(ToneEl(Tone::Hue, degrees.into()))
+    }
+    fn color_invert(self) -> impl View {
+        self.element(ToneEl(Tone::Invert, 1.0))
+    }
+    fn color_multiply(self, color: Color) -> impl View {
+        Multiplied(self, color)
+    }
+    /// Mixes the colours of the view with those behind it.
+    fn blend_mode(self, mode: BlendMode) -> impl View {
+        self.element(BlendEl(Some(mode)))
+    }
+    /// Makes one picture of the view first, so that effects outside treat it as
+    /// a whole and blend modes inside do not reach what is behind.
+    fn compositing_group(self) -> impl View {
+        self.element(BlendEl(None))
+    }
+    /// Shows the view only where `mask` is opaque.
+    fn mask(self, mask: impl View) -> impl View {
+        self.mask_aligned(Alignment::CENTER, mask)
+    }
+    fn mask_aligned(self, alignment: Alignment, mask: impl View) -> impl View {
+        Masked { content: self, mask, alignment }
     }
 
     // Environment
@@ -913,6 +1003,8 @@ pub trait ViewExt: View {
         /// Sets the text size, or a range such as `..=.xxxLarge` that the
         /// user's text size is kept in.
         dynamic_type_size(sizes: impl IntoDynamicTypeSizes) |e| e.settings.dynamic_type_size = sizes.nearest(e.settings.dynamic_type_size);
+        /// How text changes when that is animated.
+        content_transition(transition: ContentTransition) |e| e.content_transition = transition;
         /// Overrides the appearance for this view and what it contains.
         color_scheme(scheme: ColorScheme) |e| e.scheme = scheme;
     }
@@ -994,23 +1086,72 @@ pub trait ViewExt: View {
 
     // Interaction
 
-    fn on_tap_gesture(self, action: impl FnMut() + 'static) -> impl View {
-        let action = shared(action);
-        self.element(GestureEl(Gesture { tap: Some(Rc::new(move |_| action())), tap_count: 1, ..Gesture::default() }))
+    /// Recognizes a gesture, unless one in a view inside comes first.
+    fn gesture(self, gesture: impl crate::gesture::Gesture) -> impl View {
+        attached(self, Attached::new(gesture, Rank::Normal))
     }
-    fn on_double_tap_gesture(self, action: impl FnMut() + 'static) -> impl View {
+    /// Recognizes a gesture before those of the views inside.
+    fn high_priority_gesture(self, gesture: impl crate::gesture::Gesture) -> impl View {
+        attached(self, Attached::new(gesture, Rank::High))
+    }
+    /// Recognizes a gesture at the same time as those of the views inside.
+    fn simultaneous_gesture(self, gesture: impl crate::gesture::Gesture) -> impl View {
+        attached(self, Attached::new(gesture, Rank::Simultaneous))
+    }
+    fn on_tap_gesture(self, action: impl FnMut() + 'static) -> impl View {
+        self.on_tap_gesture_count(1, action)
+    }
+    /// The same for several taps. In `ui!`: `.onTapGesture(count: 2) { .. }`.
+    fn on_tap_gesture_count(self, count: u32, action: impl FnMut() + 'static) -> impl View {
         let action = shared(action);
-        self.element(GestureEl(Gesture { tap: Some(Rc::new(move |_| action())), tap_count: 2, ..Gesture::default() }))
+        self.gesture(TapGesture().count(count).on_ended(move |()| action()))
     }
     fn on_long_press_gesture(self, action: impl FnMut() + 'static) -> impl View {
-        self.element(GestureEl(Gesture { long_press: Some((0.5, shared(action))), ..Gesture::default() }))
+        self.on_long_press_gesture_with(0.5, 10.0, action, |_| {})
     }
-    /// Follows a finger once it has moved 10 points.
-    fn on_drag_gesture(self, changed: impl Fn(DragValue) + 'static, ended: impl Fn(DragValue) + 'static) -> impl View {
-        self.element(DragEl { changed: Rc::new(changed), ended: Rc::new(ended) })
+    /// The same with a duration in seconds, how far the finger may wander, and
+    /// something to tell when it lands and lifts. In `ui!`:
+    /// `.onLongPressGesture(minimumDuration: 1) { .. } onPressingChanged: { |down| .. }`.
+    fn on_long_press_gesture_with(
+        self,
+        minimum_duration: impl Into<f64>,
+        maximum_distance: impl Into<f64>,
+        action: impl FnMut() + 'static,
+        on_pressing_changed: impl Fn(bool) + 'static,
+    ) -> impl View {
+        let action = shared(action);
+        let press = LongPressGesture().minimum_duration(minimum_duration).maximum_distance(maximum_distance).pressing(on_pressing_changed);
+        self.gesture(press.on_ended(move |_| action()))
     }
     fn allows_hit_testing(self, enabled: bool) -> impl View {
         self.element(HitTesting(enabled))
+    }
+
+    /// Lets a value be dragged out of the view, by holding it and moving the
+    /// finger to a [`drop_destination`](ViewExt::drop_destination) for its type.
+    fn draggable<T: Clone + 'static>(self, value: T) -> impl View {
+        self.draggable_preview(value, ())
+    }
+    /// The same, showing another view under the finger. In `ui!`:
+    /// `.draggable(card.clone()) { Label("Card", systemImage: "folder") }`.
+    fn draggable_preview<T: Clone + 'static>(self, value: T, preview: impl View) -> impl View {
+        drops::Draggable { content: self, value: Rc::new(move || Rc::new(value.clone())), preview }
+    }
+    /// Takes values of one type that are dropped on the view. `action` gets them
+    /// with the place, and returns whether it wanted them. `is_targeted` is told
+    /// when one is above the view. In `ui!`:
+    /// `.dropDestination(for: Card) { |cards, _| .. true } isTargeted: { |over| self.over = over }`.
+    fn drop_destination<T: Clone + 'static>(self, action: impl Fn(Vec<T>, Point) -> bool + 'static, is_targeted: impl Fn(bool) + 'static) -> impl View {
+        self.element(drops::DropEl::new(action, is_targeted))
+    }
+    /// Lets the user feel something when `trigger` changes, on devices that can:
+    /// `.sensoryFeedback(.success, trigger: self.saved.get())`.
+    fn sensory_feedback<T: PartialEq + Clone + 'static>(self, kind: SensoryFeedback, trigger: T) -> impl View {
+        self.sensory_feedback_for(trigger, move |_, _| Some(kind))
+    }
+    /// The same, deciding by the old and the new value what there is to feel.
+    fn sensory_feedback_for<T: PartialEq + Clone + 'static>(self, trigger: T, kind: impl Fn(T, T) -> Option<SensoryFeedback> + 'static) -> impl View {
+        self.on_change(trigger, move |old, new| kind(old, new).into_iter().for_each(feedback))
     }
 
     // Lifecycle
@@ -1164,6 +1305,67 @@ pub trait ViewExt: View {
     }
     fn transition(self, transition: Transition) -> impl View {
         self.element(TransitionEl(transition))
+    }
+    /// Says that this view is the same thing as others with this id in the
+    /// namespace. When one takes the place of another in an animation, it flies
+    /// from there to its own place. In `ui!`:
+    /// `.matchedGeometryEffect(id: "photo", in: self.space)`.
+    fn matched_geometry_effect(self, id: impl Hash, within: Namespace) -> impl View {
+        self.matched_geometry_effect_with(id, within, MatchedGeometryProperties::Frame, Alignment::CENTER, true)
+    }
+    /// Says what to take from the other view, and which points of the two lie on
+    /// each other. A view that is not the source always follows the one that is,
+    /// such as a line under the chosen one of several titles.
+    fn matched_geometry_effect_with(
+        self,
+        id: impl Hash,
+        within: Namespace,
+        properties: MatchedGeometryProperties,
+        anchor: UnitPoint,
+        is_source: bool,
+    ) -> impl View {
+        self.element(MatchedEl::new(&id, within, properties, anchor, is_source))
+    }
+    /// Chooses how the page that this view is in appears. In `ui!`:
+    /// `.navigationTransition(.zoom(sourceID: photo.id, in: self.space))`.
+    fn navigation_transition(self, transition: NavigationTransition) -> impl View {
+        self.hook(move |cx| cx.tell_page(None, move |nav| navigation::set_transition(nav, transition)))
+    }
+    /// Marks the view that a page with `.navigationTransition(.zoom(..))` grows
+    /// out of.
+    fn matched_transition_source(self, id: impl Hash, within: Namespace) -> impl View {
+        self.element(navigation::TransitionSourceEl(MatchKey(within.0, hash_of(&id))))
+    }
+    /// How content disappears under the bars at some edges of the scroll views
+    /// inside. In `ui!`: `.scrollEdgeEffectStyle(.soft, for: .bottom)`.
+    fn scroll_edge_effect_style(self, style: ScrollEdgeEffectStyle, edges: Edge) -> impl View {
+        EnvModified {
+            content: self,
+            change: move |e: &mut Env| {
+                if edges.contains(Edge::TOP) {
+                    e.scroll_edges.0 = style;
+                }
+                if edges.contains(Edge::BOTTOM) {
+                    e.scroll_edges.1 = style;
+                }
+            },
+        }
+    }
+    /// Changes the view as it comes into sight in a scroll view and leaves again:
+    /// `.scrollTransition { |effect, phase| effect.opacity(if phase.is_identity() { 1.0 } else { 0.3 }) }`.
+    fn scroll_transition(self, effect: impl Fn(VisualEffect, ScrollTransitionPhase) -> VisualEffect + 'static) -> impl View {
+        self.element(ScrollTransitionEl { effect: Rc::new(effect), axis: None, now: Cell::new(VisualEffect::NONE) })
+    }
+    /// Shows the view in one phase after the other: for ever, or once whenever
+    /// `trigger` changes if that is not `None`. In `ui!`:
+    /// `.phaseAnimator([0.0, 1.0]) { |view, phase| view.opacity(phase) } animation: { |_| .bouncy }`.
+    fn phase_animator<P: Clone + 'static, V: View>(self, phases: impl IntoIterator<Item = P>, content: impl Fn(Self, P) -> V + 'static) -> PhaseAnimator<P> {
+        PhaseAnimator(phases, move |p| content(self.clone(), p))
+    }
+    /// Shows the view for a value that moves along keyframes. In `ui!`:
+    /// `.keyframeAnimator(initialValue: 1.0, trigger: ..) { |view, scale| view.scaleEffect(scale) } keyframes: { |_| .. }`.
+    fn keyframe_animator<T: Clone + 'static, V: View>(self, initial_value: T, content: impl Fn(Self, T) -> V + 'static) -> KeyframeAnimator<T> {
+        KeyframeAnimator(initial_value, move |v| content(self.clone(), v))
     }
 
     // Containers
@@ -1351,6 +1553,21 @@ fn presented<V: View>(on: impl View, cover: bool, shown: Binding<bool>, on_dismi
 }
 fn presented_item<T: Clone + 'static, V: View>(on: impl View, cover: bool, item: Binding<Option<T>>, content: impl Fn(T) -> V + 'static) -> impl View {
     on.presenter(move |cx| presentation::build_item_sheet(cx, cover, item.clone(), None, |v| AnyView::new(content(v))))
+}
+
+fn attached(view: impl View, gesture: Attached) -> impl View {
+    view.element(GestureEl(Gesture { attached: vec![gesture], ..Gesture::default() }))
+}
+
+/// An axis in space, with numbers of any type.
+pub trait IntoAxis3D {
+    #[doc(hidden)]
+    fn into_axis(self) -> (f64, f64, f64);
+}
+impl<X: Into<f64>, Y: Into<f64>, Z: Into<f64>> IntoAxis3D for (X, Y, Z) {
+    fn into_axis(self) -> (f64, f64, f64) {
+        (self.0.into(), self.1.into(), self.2.into())
+    }
 }
 
 /// What `.alignment_guide(..)` accepts: a horizontal or a vertical alignment.

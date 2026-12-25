@@ -1,5 +1,6 @@
 //! Views whose content depends on the space they get.
 
+use super::effects::{Tone, Turn};
 use super::modifiers::ElementExt;
 use crate::component::Late;
 use crate::element::*;
@@ -125,12 +126,31 @@ impl<T: PartialEq + Clone + 'static> Element for ObserverEl<T> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VisualEffect {
     offset: Vec2,
-    scale: f64,
+    scale: Vec2,
     degrees: f64,
+    anchor: UnitPoint,
     opacity: f64,
+    blur: f64,
+    brightness: f64,
+    contrast: f64,
+    saturation: f64,
+    hue: f64,
+    turn: Option<Turn>,
 }
 impl VisualEffect {
-    const NONE: Self = VisualEffect { offset: Vec2::ZERO, scale: 1.0, degrees: 0.0, opacity: 1.0 };
+    pub(crate) const NONE: Self = VisualEffect {
+        offset: Vec2::ZERO,
+        scale: Vec2::new(1.0, 1.0),
+        degrees: 0.0,
+        anchor: Alignment::CENTER,
+        opacity: 1.0,
+        blur: 0.0,
+        brightness: 0.0,
+        contrast: 1.0,
+        saturation: 1.0,
+        hue: 0.0,
+        turn: None,
+    };
 
     pub fn offset(mut self, x: impl Into<f64>, y: impl Into<f64>) -> Self {
         self.offset += Vec2::new(x.into(), y.into());
@@ -144,9 +164,99 @@ impl VisualEffect {
         self.degrees += degrees.into();
         self
     }
+    /// The point that scaling and turning leave where it is.
+    pub fn anchor(mut self, anchor: UnitPoint) -> Self {
+        self.anchor = anchor;
+        self
+    }
+    /// Turns the view in space around an axis `(x, y, z)`.
+    pub fn rotation_3d_effect(mut self, degrees: impl Into<f64>, axis: (f64, f64, f64)) -> Self {
+        self.turn = Some(Turn { degrees: degrees.into(), axis, anchor: self.anchor, anchor_z: 0.0, perspective: 1.0 });
+        self
+    }
     pub fn opacity(mut self, opacity: impl Into<f64>) -> Self {
         self.opacity *= opacity.into();
         self
+    }
+    pub fn blur(mut self, radius: impl Into<f64>) -> Self {
+        self.blur += radius.into();
+        self
+    }
+    pub fn brightness(mut self, amount: impl Into<f64>) -> Self {
+        self.brightness += amount.into();
+        self
+    }
+    pub fn contrast(mut self, amount: impl Into<f64>) -> Self {
+        self.contrast *= amount.into();
+        self
+    }
+    pub fn saturation(mut self, amount: impl Into<f64>) -> Self {
+        self.saturation *= amount.into();
+        self
+    }
+    pub fn grayscale(self, amount: impl Into<f64>) -> Self {
+        self.saturation(1.0 - amount.into())
+    }
+    pub fn hue_rotation(mut self, degrees: impl Into<f64>) -> Self {
+        self.hue += degrees.into();
+        self
+    }
+
+    /// Goes `share` of the way to another effect.
+    pub(crate) fn mix(self, to: Self, share: f64) -> Self {
+        let mix = |a: f64, b: f64| a + (b - a) * share;
+        let (from, into) = (self.turn.map_or(0.0, |t| t.degrees), to.turn.map_or(0.0, |t| t.degrees));
+        VisualEffect {
+            offset: self.offset.lerp(to.offset, share),
+            scale: self.scale.lerp(to.scale, share),
+            degrees: mix(self.degrees, to.degrees),
+            anchor: to.anchor,
+            opacity: mix(self.opacity, to.opacity),
+            blur: mix(self.blur, to.blur),
+            brightness: mix(self.brightness, to.brightness),
+            contrast: mix(self.contrast, to.contrast),
+            saturation: mix(self.saturation, to.saturation),
+            hue: mix(self.hue, to.hue),
+            turn: to.turn.or(self.turn).map(|t| Turn { degrees: mix(from, into), ..t }),
+        }
+    }
+    /// Everything sideways goes the other way where text starts from the right.
+    pub(crate) fn transform(&self, size: Size, rtl: bool) -> Affine {
+        let (side, anchor) = (if rtl { -1.0 } else { 1.0 }, self.anchor.on_screen(rtl));
+        let c = anchor.point(size).to_vec2();
+        // A zero scale would not be invertible for hit testing.
+        let nonzero = |v: f64| if v.abs() < 1e-4 { 1e-4 } else { v };
+        Affine::translate(Vec2::new(self.offset.x * side, self.offset.y) + c)
+            * Affine::rotate(self.degrees.to_radians() * side)
+            * Affine::scale_non_uniform(nonzero(self.scale.x), nonzero(self.scale.y))
+            * Affine::translate(-c)
+    }
+    pub(crate) fn paint(&self, rtl: bool, cx: &mut PaintCx, content: impl FnOnce(&mut PaintCx)) {
+        if self.opacity <= 0.0 {
+            return;
+        }
+        let e = *self;
+        let size = cx.size;
+        let fades = e.opacity < 1.0;
+        if fades {
+            cx.push_opacity(e.opacity);
+        }
+        let turned = |cx: &mut PaintCx| match e.turn {
+            Some(t) => cx.turned(t.on_screen(rtl), size, content),
+            None => content(cx),
+        };
+        cx.with_transform(self.transform(size, rtl), |cx| {
+            cx.blurred(e.blur, |cx| {
+                cx.toned(Tone::Hue, e.hue, |cx| {
+                    cx.toned(Tone::Saturation, e.saturation, |cx| {
+                        cx.toned(Tone::Contrast, e.contrast, |cx| cx.toned(Tone::Brightness, e.brightness, turned));
+                    });
+                });
+            });
+        });
+        if fades {
+            cx.pop();
+        }
     }
 }
 type Effect = dyn Fn(VisualEffect, GeometryProxy) -> VisualEffect;
@@ -162,31 +272,13 @@ impl VisualEffectEl {
 }
 impl Element for VisualEffectEl {
     fn child_transform(&self, n: &Node, size: Size, _: &[f64]) -> Affine {
-        let e = self.now.get();
-        let side = if n.rtl { -1.0 } else { 1.0 };
-        let c = size.to_vec2() / 2.0;
-        // A zero scale would not be invertible for hit testing.
-        let scale = if e.scale.abs() < 1e-4 { 1e-4 } else { e.scale };
-        Affine::translate(Vec2::new(e.offset.x * side, e.offset.y) + c)
-            * Affine::rotate(e.degrees.to_radians() * side)
-            * Affine::scale(scale)
-            * Affine::translate(-c)
+        self.now.get().transform(size, n.rtl)
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let proxy = GeometryProxy { size: cx.size, safe_area_insets: Insets::ZERO, frame: cx.transform.transform_rect_bbox(cx.bounds()) };
         let e = (self.effect)(VisualEffect::NONE, proxy);
         self.now.set(e);
-        if e.opacity <= 0.0 {
-            return;
-        }
-        let fades = e.opacity < 1.0;
-        if fades {
-            cx.push_opacity(e.opacity);
-        }
-        cx.with_transform(self.child_transform(n, cx.size, &[]), |cx| n.paint_children(cx));
-        if fades {
-            cx.pop();
-        }
+        e.paint(n.rtl, cx, |cx| n.paint_children(cx));
     }
     fn is_modifier(&self) -> bool {
         true

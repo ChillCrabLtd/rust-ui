@@ -468,7 +468,6 @@ struct EffectScreen {
 impl View for EffectScreen {
     fn body(self) -> impl View {
         let runs = count(&self.runs);
-        let pull = self.pull;
         ui! {
             ScrollView {
                 VStack(spacing: 14) {
@@ -480,9 +479,10 @@ impl View for EffectScreen {
                         .visualEffect { |ball, _|
                             ball.scaleEffect(1.0 + self.pull.get().hypot() / 400.0).offset(x: self.pull.get().x, y: self.pull.get().y)
                         }
-                        .onDragGesture(
-                            move |v: DragValue| pull.set(v.translation),
-                            move |_: DragValue| pull.set(Vec2::ZERO)
+                        .gesture(
+                            DragGesture()
+                                .onChanged { |v| self.pull = v.translation }
+                                .onEnded { |_| self.pull = Vec2::ZERO }
                         )
                         .frame(height: 160)
                     for row in 0..14 {

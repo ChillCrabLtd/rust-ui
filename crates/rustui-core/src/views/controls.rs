@@ -8,6 +8,7 @@ use crate::animation::Animation;
 use crate::element::*;
 use crate::env::{MakeBody, Rows};
 use crate::geometry::*;
+use crate::platform::{ImpactWeight, SensoryFeedback, feedback};
 use crate::resource::{Locale, spoken};
 use crate::state::{Binding, with_animation};
 use crate::style::*;
@@ -352,6 +353,8 @@ struct SwitchEl {
     faded: bool,
     slide: Rc<Slide>,
 }
+/// What a toggle feels like.
+const SWITCHED: SensoryFeedback = SensoryFeedback::Impact(ImpactWeight::Light, 1.0);
 /// How far the knob of a toggle travels.
 const TRAVEL: f64 = 22.0;
 impl Element for SwitchEl {
@@ -391,16 +394,25 @@ impl Element for SwitchEl {
         let (tapped, dragged) = (self.value.clone(), self.value.clone());
         let (pressed, moved, ended) = (self.slide.clone(), self.slide.clone(), self.slide.clone());
         Some(Gesture {
-            tap: Some(Rc::new(move |_| tapped.set(!on))),
+            tap: Some(Rc::new(move |_| {
+                feedback(SWITCHED);
+                tapped.set(!on);
+            })),
             tap_count: 1,
             track: Some(Rc::new(move |p| pressed.press(p.is_some()))),
             drag: Some(Drag {
                 axis: Some(Axis::Horizontal),
                 min_distance: 4.0,
                 leading_edge: None,
+                accepts: None,
+                in_window: false,
                 changed: Rc::new(move |v| moved.drag_to(at(v))),
                 ended: Rc::new(move |v| {
+                    let was = on;
                     let on = at(v) > 0.5;
+                    if on != was {
+                        feedback(SWITCHED);
+                    }
                     ended.release();
                     ended.rest_at(if on { 1.0 } else { 0.0 });
                     dragged.set(on);
@@ -554,6 +566,8 @@ impl Element for SliderEl {
                 axis: Some(Axis::Horizontal),
                 min_distance: 1.0,
                 leading_edge: None,
+                accepts: None,
+                in_window: false,
                 changed: Rc::new(move |v| {
                     if let Some(f) = begins.as_ref().filter(|_| grabbed.get().is_none()) {
                         f(true);
@@ -565,6 +579,10 @@ impl Element for SliderEl {
                         x = (lo + ((x - lo) / step).round() * step).min(hi);
                     }
                     if value.get() != x {
+                        // Steps can be felt, and so can the ends.
+                        if step.is_some() || x == lo || x == hi {
+                            feedback(SensoryFeedback::Selection);
+                        }
                         value.set(x);
                     }
                 }),

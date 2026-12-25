@@ -7,11 +7,15 @@ enum Kind {
     State(Option<Box<Expr>>),
     StateObject(Option<Box<Expr>>),
     Binding,
+    /// With its first value, and the animation back to it.
+    GestureState(Box<Expr>, Option<Box<Expr>>),
+    Namespace,
     /// With the key, for values that have one.
     Environment(Option<syn::Path>),
 }
 
-pub fn expand(item: TokenStream) -> Result<TokenStream> {
+pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> {
+    let animatable = attribute.to_string() == "animatable";
     let mut item: ItemStruct = syn::parse2(item)?;
     let named = match std::mem::replace(&mut item.fields, Fields::Unit) {
         Fields::Named(n) => n.named,
@@ -24,6 +28,9 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
     let mut states = Vec::new();
     let mut values = Vec::new();
     let mut binds = Vec::new();
+    if animatable {
+        binds.push(quote!(*self = cx.animated(&*self);));
+    }
     // State is not an input: it belongs to the view, whatever the parent does.
     let mut inputs = Vec::new();
     let names: Vec<syn::Ident> = named.iter().filter_map(|f| f.ident.clone()).collect();
@@ -75,6 +82,17 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
                     })
                 }));
                 binds.push(quote!(cx.state_object(&mut self.#name);));
+            }
+            Kind::GestureState(initial, reset) => {
+                f.ty = syn::parse_quote!(::rustui::gesture::GestureState<#ty>);
+                let reset = reset.map(|r| quote!(.reset(#r)));
+                states.push(quote!(let #name = ::rustui::gesture::GestureState::<#ty>::new(#initial)#reset;));
+                values.push(quote!(#name));
+                binds.push(quote!(cx.gesture_state(&mut self.#name);));
+            }
+            Kind::Namespace => {
+                values.push(quote!(#name: ::core::default::Default::default()));
+                binds.push(quote!(cx.namespace(&mut self.#name);));
             }
             Kind::Environment(key) => {
                 f.ty = syn::parse_quote!(::rustui::state::Environment<#ty>);
@@ -140,6 +158,21 @@ fn is_text(ty: &Type) -> bool {
     is_string(ty) || matches!(ty, Type::Path(p) if is_resource(p))
 }
 
+/// `Vec2::ZERO, reset: Animation::BOUNCY`
+fn gesture_state(input: syn::parse::ParseStream) -> Result<Kind> {
+    let initial = input.parse()?;
+    if input.is_empty() {
+        return Ok(Kind::GestureState(initial, None));
+    }
+    input.parse::<syn::Token![,]>()?;
+    let word: syn::Ident = input.parse()?;
+    if word != "reset" {
+        return Err(syn::Error::new(word.span(), "expected `reset: animation`"));
+    }
+    input.parse::<syn::Token![:]>()?;
+    Ok(Kind::GestureState(initial, Some(input.parse()?)))
+}
+
 fn take_kind(f: &mut syn::Field) -> Result<Kind> {
     let mut kind = Kind::Plain;
     let mut error = None;
@@ -168,6 +201,16 @@ fn take_kind(f: &mut syn::Field) -> Result<Kind> {
                         return false;
                     }
                 },
+            }
+        } else if a.path().is_ident("namespace") {
+            Kind::Namespace
+        } else if a.path().is_ident("gesture_state") {
+            match a.parse_args_with(gesture_state) {
+                Ok(kind) => kind,
+                Err(e) => {
+                    error = Some(e);
+                    return false;
+                }
             }
         } else if a.path().is_ident("focus_state") || a.path().is_ident("accessibility_focus_state") {
             // Its value says where the focus is; it cannot start anywhere.

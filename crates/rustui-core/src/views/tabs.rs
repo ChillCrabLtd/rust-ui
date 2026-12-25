@@ -116,32 +116,24 @@ impl TabViewStyle {
     pub const PAGE: Self = Self::Page;
 }
 
-/// Folds a tab bar as the content scrolls down, and unfolds it on the way up.
+/// Folds a tab bar as the content scrolls down, and unfolds it when that is
+/// back at the top. Going to another page changes nothing.
 pub(crate) struct Folding {
     folded: Binding<bool>,
-    /// The offset at which the scrolling last changed direction.
-    turned: Cell<f64>,
-    last: Cell<f64>,
     /// The tab to return to from the search tab.
     home: Cell<usize>,
 }
 impl Folding {
-    pub fn scrolled(&self, offset: f64, max: f64) {
-        let (last, turned) = (self.last.replace(offset), self.turned.get());
-        // Bouncing at either end is not a change of mind.
-        let offset = offset.clamp(0.0, max);
-        if (offset - last) * (last - turned) < 0.0 {
-            self.turned.set(last);
+    /// Tells that a view scrolled. `down` is how far it has gone down without
+    /// turning back.
+    pub fn scrolled(&self, from: f64, to: f64, down: &Cell<f64>) {
+        down.set(if to > from { down.get() + to - from } else { 0.0 });
+        if to <= 0.0 {
+            self.fold(false);
+        } else if down.get() > 64.0 {
+            down.set(0.0);
+            self.fold(true);
         }
-        let moved = offset - self.turned.get();
-        let fold = if offset <= 0.0 || moved < -24.0 {
-            false
-        } else if moved > 24.0 {
-            true
-        } else {
-            return;
-        };
-        self.fold(fold);
     }
     fn fold(&self, folded: bool) {
         if self.folded.get() != folded {
@@ -198,7 +190,7 @@ component!([C: View] TabView<C>, |this, cx| {
     let selection = this.selection.unwrap_or_else(|| own.binding());
     let items = (*cx.local(TabItems::default)).clone();
     let sink = items.clone();
-    let folding = (*cx.local(|| Rc::new(Folding { folded: folded.binding(), turned: Cell::new(0.0), last: Cell::new(0.0), home: Cell::new(0) }))).clone();
+    let folding = (*cx.local(|| Rc::new(Folding { folded: folded.binding(), home: Cell::new(0) }))).clone();
     // VoiceOver has to find every tab.
     let minimizes = this.minimize == TabBarMinimizeBehavior::OnScrollDown && !cx.env.settings.voice_over;
     let folds = minimizes.then(|| folding.clone());
@@ -370,6 +362,8 @@ impl Element for PagesEl {
                 axis: Some(Axis::Horizontal),
                 min_distance: 10.0,
                 leading_edge: None,
+                accepts: None,
+                in_window: false,
                 changed: Rc::new(move |v| {
                     a.turned.set(true);
                     a.scroll.drag(v.translation.x * way);

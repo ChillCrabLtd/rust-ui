@@ -6,21 +6,23 @@
 //! a rebuild (state, scroll offsets, running animations) is stored by id.
 
 use crate::accessibility::AccessCx;
-use crate::animation::{Animation, Transition};
+pub(crate) use crate::animation::Tween;
+use crate::animation::{Animation, Hidden, Motion, Transition};
 use crate::component::{Component, Message, Removed};
 use crate::editing::Editor;
 use crate::env::Env;
 use crate::geometry::*;
-use crate::scene::{DrawOp, Scene};
+pub use crate::gesture::DragValue;
+use crate::scene::{DrawOp, Effect, Scene};
 use crate::state::{self, Mark, Scope, SlotId};
 use crate::text::TextSystem;
+use crate::views::text::{Change, Wording};
 use peniko::Brush;
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
-use std::time::Duration;
 
 /// Structural identity.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -73,29 +75,6 @@ pub(crate) fn set_focus(field: Option<Scope>) {
     }
 }
 
-/// A scalar that moves to its target over time.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Tween {
-    from: f64,
-    pub to: f64,
-    start: f64,
-    animation: Option<Animation>,
-}
-impl Tween {
-    pub fn at(value: f64) -> Self {
-        Tween { from: value, to: value, start: 0.0, animation: None }
-    }
-    pub fn retarget(&mut self, to: f64, animation: Animation) {
-        *self = Tween { from: self.value().0, to, start: now(), animation: Some(animation) };
-    }
-    /// The current value and whether it is still moving.
-    pub fn value(&self) -> (f64, bool) {
-        let Some(a) = self.animation else { return (self.to, false) };
-        let (p, done) = a.progress(Duration::from_secs_f64((now() - self.start).max(0.0)));
-        if done { (self.to, false) } else { (self.from + (self.to - self.from) * p, true) }
-    }
-}
-
 /// What an identity owns, apart from views.
 #[derive(Default)]
 pub(crate) struct Entry {
@@ -109,27 +88,52 @@ pub(crate) struct Entry {
     pub told: Option<Id>,
 }
 
-/// In-flight animation of one node's frame and visual attributes.
+/// In-flight animation of one node's frame and visual attributes, in this order.
 struct Presentation {
-    from: Rect,
-    from_data: Vec<f64>,
-    start: f64,
-    animation: Animation,
+    motion: Motion,
     /// Set while the node is being inserted.
-    transition: Option<Transition>,
+    entrance: Option<Entrance>,
+}
+/// A view that is appearing or disappearing.
+#[derive(Clone, Copy)]
+struct Entrance {
+    /// How much of it there is, from 0 to 1.
+    shown: Tween,
+    hidden: Hidden,
+}
+
+impl Entrance {
+    fn on_screen(mut self, rtl: bool) -> Self {
+        self.hidden = self.hidden.on_screen(rtl);
+        self
+    }
 }
 
 struct Target {
     frame: Rect,
     data: Vec<f64>,
+    words: Option<Rc<Wording>>,
 }
 
-struct Ghost {
+pub(crate) struct Ghost {
     node: Node,
     transform: Affine,
-    start: f64,
-    animation: Animation,
-    transition: Transition,
+    exit: Entrance,
+    /// The container that draws its glass.
+    container: Option<Id>,
+}
+
+/// A view that takes over the place of another one, or follows it, for
+/// `.matched_geometry_effect(..)`. Rectangles are in the window.
+struct Flight {
+    motion: Motion,
+    to: Rect,
+}
+fn numbers(r: Rect) -> [f64; 4] {
+    [r.x0, r.y0, r.x1, r.y1]
+}
+fn rect(v: &[f64]) -> Rect {
+    Rect::new(v[0], v[1], v[2], v[3])
 }
 
 /// Everything that persists between rebuilds, keyed by identity.
@@ -151,7 +155,17 @@ pub(crate) struct Store {
     pub marks_seen: u64,
     presentations: IdMap<Presentation>,
     targets: IdMap<Target>,
-    ghosts: Vec<Ghost>,
+    pub ghosts: Vec<Ghost>,
+    text_changes: IdMap<Change>,
+    flights: HashMap<MatchKey, Flight>,
+    /// The views that others can match, as of the last update.
+    matched: HashMap<MatchKey, (Id, Rect)>,
+    /// The animation for what is being built.
+    pub animation: Option<Animation>,
+    /// Counts the animations that updates started.
+    pub started: u64,
+    /// Components to build again at a time, for what changes by itself.
+    pub ticks: RefCell<Vec<(f64, Scope)>>,
     pub removed: Vec<Removed>,
     /// New nodes of components whose parent has to run before they fit.
     pub loose: IdMap<Vec<Node>>,
@@ -190,29 +204,45 @@ impl Store {
         let mut diff = Diff { previous: std::mem::take(&mut self.targets), ..Diff::default() };
         for r in std::mem::take(&mut self.removed) {
             match r.at {
-                Some((space, fades)) => diff.gone.push((space, fades, r.nodes)),
+                Some((space, fades)) => diff.gone.push((r.from, space, fades, r.nodes)),
                 None => diff.gone_from.entry(r.from).or_default().extend(r.nodes),
             }
         }
-        self.diff_node(tree, (Affine::IDENTITY, Affine::IDENTITY), animation, &mut diff, true);
+        self.diff_node(tree, (Affine::IDENTITY, Affine::IDENTITY), animation, &mut diff, true, None);
         if animation.is_some() || !diff.transactions.is_empty() {
             let before = self.ghosts.len();
-            for (space, fades, nodes) in diff.gone {
+            for (from, space, fades, nodes) in diff.gone {
+                let container = diff.containers.get(&from).copied();
                 for n in nodes {
                     if fades || self.targets.contains_key(&n.id) {
-                        self.collect_ghosts(n, space, animation, &diff.transactions);
+                        self.collect_ghosts(n, space, animation, &diff.transactions, container);
                     }
                 }
             }
             // In the same order, whichever way they were found.
             self.ghosts[before..].sort_by_key(|g| g.node.id.0);
+            self.started += (self.ghosts.len() - before) as u64;
         }
+        self.match_geometry(diff.matched);
         let live = &self.targets;
         self.presentations.retain(|id, _| live.contains_key(id));
+        self.text_changes.retain(|id, c| c.goes_on() && live.contains_key(id));
+    }
+    /// The text that this one is taking the place of.
+    pub fn text_change(&self, id: Id) -> Option<&Change> {
+        self.text_changes.get(&id)
     }
 
     /// `outer` and `was` place the space of the parent in the window, now and before.
-    fn diff_node(&mut self, n: &Node, (outer, was): (Affine, Affine), animation: Option<Animation>, diff: &mut Diff, parent_existed: bool) {
+    fn diff_node(
+        &mut self,
+        n: &Node,
+        (outer, was): (Affine, Affine),
+        animation: Option<Animation>,
+        diff: &mut Diff,
+        parent_existed: bool,
+        container: Option<Id>,
+    ) {
         let own = n.el.take_transaction();
         if let Some(own) = own {
             diff.transactions.insert(n.id, own);
@@ -221,24 +251,47 @@ impl Store {
         let mut data = Vec::new();
         n.el.animatable(&mut data);
         let before = diff.previous.get(&n.id);
+        if let (Some(old), Some(new), Some(animation)) = (before.and_then(|b| b.words.as_ref()), n.el.words(), animation)
+            && let Some(change) = Change::new(old, new, animation)
+        {
+            self.text_changes.insert(n.id, change);
+            self.started += 1;
+        }
         match (before, animation) {
             (Some(b), _) if b.frame == n.frame && b.data == data => {}
-            (Some(b), Some(animation)) => {
-                let (from, from_data, ..) = self.present(n.id, b.frame, &b.data);
-                let p = Presentation { from, from_data, start: now(), animation, transition: None };
-                self.presentations.insert(n.id, p);
-            }
-            (Some(_), None) => {
-                self.presentations.remove(&n.id);
+            (Some(b), animation) => {
+                let to = [&numbers(n.frame)[..], &data].concat();
+                let p = self.presentations.entry(n.id).or_insert(Presentation { motion: Motion::default(), entrance: None });
+                if p.motion.len() != to.len() || p.motion.value(now()).1 {
+                    p.motion = Motion::new(&[&numbers(b.frame)[..], &b.data].concat());
+                }
+                match animation.filter(|_| p.motion.len() == to.len()) {
+                    Some(animation) => {
+                        p.motion.retarget(&to, now(), animation);
+                        self.started += 1;
+                    }
+                    None if p.motion.len() == to.len() => p.motion.snap(&to),
+                    // There is no way from one to the other.
+                    None => p.motion = Motion::new(&to),
+                }
             }
             (None, Some(animation)) if parent_existed && !n.scrolled_in => {
-                let transition = Some(n.transition().unwrap_or(Transition::OPACITY));
-                let p = Presentation { from: n.frame, from_data: data.clone(), start: now(), animation, transition };
-                self.presentations.insert(n.id, p);
+                let t = n.transition().unwrap_or(Transition::OPACITY);
+                // One that is still on its way out turns around.
+                let gone = self.ghosts.iter().position(|g| g.node.id == n.id).map(|i| self.ghosts.remove(i));
+                let mut shown = gone.map_or(Tween::at(0.0), |g| g.exit.shown);
+                shown.retarget(1.0, t.animation.unwrap_or(animation));
+                let entrance = Some(Entrance { shown, hidden: t.insertion });
+                self.presentations.insert(n.id, Presentation { motion: Motion::new(&[&numbers(n.frame)[..], &data].concat()), entrance });
+                self.started += 1;
             }
             (None, _) => {}
         }
-        n.el.updated(n, outer.transform_rect_bbox(n.frame), &mut self.callbacks);
+        let place = outer.transform_rect_bbox(n.frame);
+        n.el.updated(n, place, &mut self.callbacks);
+        if let Some(m) = n.el.matched() {
+            diff.matched.push((m, n.id, place, before.is_some(), animation));
+        }
         let existed = before.is_some() && n.el.allows_transition();
         let space = outer * Affine::translate(n.frame.origin().to_vec2()) * n.el.child_transform(n, n.frame.size(), &data);
         // What is gone fades out where it was.
@@ -246,46 +299,168 @@ impl Store {
             Some(b) => was * Affine::translate(b.frame.origin().to_vec2()) * n.el.child_transform(n, b.frame.size(), &b.data),
             None => space,
         };
-        let twin = self.targets.insert(n.id, Target { frame: n.frame, data });
+        let twin = self.targets.insert(n.id, Target { frame: n.frame, data, words: n.el.words().cloned() });
         debug_assert!(twin.is_none(), "two nodes have the same identity");
+        let container = if n.el.gathers_glass() { Some(n.id) } else { container };
+        if let Some(container) = container {
+            diff.containers.insert(n.id, container);
+        }
         if let Some(nodes) = diff.gone_from.remove(&n.id) {
-            diff.gone.push((was, n.el.allows_transition(), nodes));
+            diff.gone.push((n.id, was, n.el.allows_transition(), nodes));
         }
         for c in &n.children {
-            self.diff_node(c, (space, was), animation, diff, existed);
+            self.diff_node(c, (space, was), animation, diff, existed, container);
         }
     }
 
-    fn collect_ghosts(&mut self, old: Node, parent: Affine, animation: Option<Animation>, transactions: &IdMap<Animation>) {
+    fn collect_ghosts(&mut self, old: Node, parent: Affine, animation: Option<Animation>, transactions: &IdMap<Animation>, container: Option<Id>) {
         let animation = transactions.get(&old.id).copied().or(animation);
         let fades = old.el.allows_transition();
         if self.targets.contains_key(&old.id) {
             let transform = parent * Affine::translate(old.frame.origin().to_vec2());
             let inner = transform * old.el.child_transform(&old, old.frame.size(), &[]);
+            let container = if old.el.gathers_glass() { Some(old.id) } else { container };
             // What is gone from a container with effects of its own is its
             // affair, but not what is gone from the views that stay in it.
             for c in old.children {
                 if fades || self.targets.contains_key(&c.id) {
-                    self.collect_ghosts(c, inner, animation, transactions);
+                    self.collect_ghosts(c, inner, animation, transactions, container);
                 }
             }
         } else if let Some(animation) = animation.filter(|_| fades) {
-            let transition = old.transition().unwrap_or(Transition::OPACITY);
-            self.ghosts.push(Ghost { node: old, transform: parent, start: now(), animation, transition });
+            let t = old.transition().unwrap_or(Transition::OPACITY);
+            // It may still have been on its way in.
+            let mut shown = self.presentations.get(&old.id).and_then(|p| p.entrance).map_or(Tween::at(1.0), |e| e.shown);
+            shown.retarget(0.0, t.animation.unwrap_or(animation));
+            self.ghosts.push(Ghost { node: old, transform: parent, exit: Entrance { shown, hidden: t.removal }, container });
         }
     }
 
-    /// The frame and attributes to show right now, plus a pending transition.
-    fn present(&self, id: Id, frame: Rect, data: &[f64]) -> (Rect, Vec<f64>, Option<(Transition, f64)>, bool) {
-        let Some(p) = self.presentations.get(&id) else { return (frame, data.to_vec(), None, true) };
-        let (t, done) = p.animation.progress(Duration::from_secs_f64((now() - p.start).max(0.0)));
-        if done {
-            return (frame, data.to_vec(), None, true);
+    /// The frame and attributes to show right now, and whether they stay.
+    fn present(&self, id: Id, frame: Rect, data: &[f64]) -> (Rect, Vec<f64>, bool) {
+        let Some(p) = self.presentations.get(&id).filter(|p| p.motion.len() == data.len() + 4) else { return (frame, data.to_vec(), true) };
+        let (all, done) = p.motion.value(now());
+        if done { (frame, data.to_vec(), true) } else { (rect(&all), all[4..].to_vec(), false) }
+    }
+
+    // Matched geometry
+
+    /// Sends views that appeared to their place from that of the view they
+    /// replace, and followers to the view they follow.
+    fn match_geometry(&mut self, nodes: Vec<(Matched, Id, Rect, bool, Option<Animation>)>) {
+        if nodes.is_empty() && self.matched.is_empty() {
+            return;
         }
-        let mix = |a: f64, b: f64| a + (b - a) * t;
-        let shown = Rect::new(mix(p.from.x0, frame.x0), mix(p.from.y0, frame.y0), mix(p.from.x1, frame.x1), mix(p.from.y1, frame.y1));
-        let data = if p.from_data.len() == data.len() { p.from_data.iter().zip(data).map(|(a, b)| mix(*a, *b)).collect() } else { data.to_vec() };
-        (shown, data, p.transition.map(|k| (k, t)), false)
+        let before = std::mem::take(&mut self.matched);
+        for (m, id, place, ..) in nodes.iter().filter(|n| n.0.is_source) {
+            self.matched.entry(m.key).or_insert((*id, *place));
+        }
+        for (m, id, place, existed, animation) in &nodes {
+            let started = match (m.is_source, before.get(&m.key)) {
+                (true, Some((old, from))) if old != id && !existed && !self.targets.contains_key(old) => animation.map(|a| (m.key, *from, *place, a)),
+                (true, _) => None,
+                (false, _) => {
+                    let to = self.matched.get(&m.key).map_or(*place, |s| s.1);
+                    let key = MatchKey::follower(*id);
+                    let from = self.flights.get(&key).map(|f| f.to);
+                    match (from, animation) {
+                        (Some(from), Some(a)) if from != to => Some((key, from, to, *a)),
+                        (Some(from), _) if from == to => None,
+                        _ => {
+                            self.flights.insert(key, Flight { motion: Motion::new(&numbers(to)), to });
+                            None
+                        }
+                    }
+                }
+            };
+            if let Some((key, from, to, animation)) = started {
+                let f = self.flights.entry(key).or_insert_with(|| Flight { motion: Motion::new(&numbers(from)), to: from });
+                f.motion.retarget(&numbers(to), now(), animation);
+                f.to = to;
+                self.started += 1;
+            }
+        }
+        let live: HashSet<MatchKey> = nodes.iter().map(|(m, id, ..)| if m.is_source { m.key } else { MatchKey::follower(*id) }).collect();
+        self.flights.retain(|k, _| live.contains(k));
+    }
+    /// Whether views have to be put where their flight has taken them.
+    pub fn is_flying(&self) -> bool {
+        !self.flights.is_empty()
+    }
+    /// Where a view is on its flight, in the window, and whether it has landed.
+    fn flight(&self, m: &Matched, id: Id) -> Option<(Rect, bool)> {
+        let key = if m.is_source { m.key } else { MatchKey::follower(id) };
+        self.flights.get(&key).map(|f| f.motion.value(now())).map(|(v, done)| (rect(&v), done))
+    }
+    /// Forgets the flights that have ended. Returns whether others go on.
+    pub fn land(&mut self) -> bool {
+        self.flights.retain(|k, f| k.is_follower() || !f.motion.value(now()).1);
+        self.flights.values().any(|f| !f.motion.value(now()).1)
+    }
+}
+impl Ghost {
+    pub fn fly(&mut self, cx: &mut LayoutCx) {
+        self.node.fly(self.transform, false, cx);
+    }
+}
+
+/// Says that views are the same thing: a namespace and an id in it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct MatchKey(pub u64, pub u64);
+impl MatchKey {
+    fn follower(id: Id) -> Self {
+        MatchKey(0, id.0)
+    }
+    fn is_follower(self) -> bool {
+        self.0 == 0
+    }
+}
+/// How a view takes part in matched geometry.
+#[derive(Clone, Copy)]
+pub(crate) struct Matched {
+    pub key: MatchKey,
+    pub position: bool,
+    pub size: bool,
+    pub anchor: Alignment,
+    pub is_source: bool,
+}
+impl Node {
+    /// Lays out what is flying for where it is now, or, if `home`, for where it
+    /// belongs. `outer` is the placement of the parent's space.
+    pub(crate) fn fly(&mut self, outer: Affine, home: bool, cx: &mut LayoutCx) {
+        let origin = outer * Affine::translate(self.frame.origin().to_vec2());
+        if let Some(m) = self.el.matched()
+            && let [child] = &mut self.children[..]
+        {
+            let own = Rect::from_origin_size(Point::ZERO, self.frame.size());
+            let place = match cx.store.flight(&m, self.id).filter(|_| !home) {
+                Some((r, done)) if !(done && m.is_source) => {
+                    let r = origin.inverse().transform_rect_bbox(r);
+                    let size = if m.size { r.size() } else { own.size() };
+                    let at = if m.position { r } else { own };
+                    // The anchors come to lie on each other.
+                    Rect::from_origin_size(at.origin() + (m.anchor.point(at.size()) - m.anchor.point(size)), size)
+                }
+                _ => own,
+            };
+            if child.builds_in_layout() {
+                // Layout would run views that belong to an update.
+                let scale = |to: f64, from: f64| if from > 0.0 { to / from } else { 1.0 };
+                let (x, y) = (scale(place.width(), own.width()), scale(place.height(), own.height()));
+                self.el.carry(Affine::translate(place.origin().to_vec2()) * Affine::scale_non_uniform(x, y));
+            } else {
+                // Places are those on screen already.
+                cx.rtl = self.rtl;
+                child.place(place.origin(), Proposal::exact(place.size()), cx);
+                child.turned = true;
+                self.placed = None;
+            }
+        }
+        let inner = origin * self.el.child_transform(self, self.frame.size(), &[]);
+        self.children.iter_mut().for_each(|c| c.fly(inner, home, cx));
+    }
+    fn builds_in_layout(&self) -> bool {
+        self.el.keeps_children() || self.children.iter().any(Node::builds_in_layout)
     }
 }
 
@@ -295,11 +470,16 @@ struct Diff {
     previous: IdMap<Target>,
     /// Animations that only apply below a node.
     transactions: IdMap<Animation>,
-    /// Nodes that are gone, with the placement of the space they were in, and
+    /// Nodes that are gone, with their parent, the placement of the space they were in, and
     /// whether they fade out there.
-    gone: Vec<(Affine, bool, Vec<Node>)>,
+    gone: Vec<(Id, Affine, bool, Vec<Node>)>,
     /// The same by the parent they had, until that is reached.
     gone_from: IdMap<Vec<Node>>,
+    /// The glass container around a node.
+    containers: IdMap<Id>,
+    /// With where they are in the window, whether they were there before, and
+    /// their animation.
+    matched: Vec<(Matched, Id, Rect, bool, Option<Animation>)>,
 }
 
 /// One element placed in the tree.
@@ -472,22 +652,33 @@ impl Node {
     pub(crate) fn paint(&self, cx: &mut PaintCx) {
         let mut data = Vec::new();
         self.el.animatable(&mut data);
-        let (frame, data, transition, settled) = cx.store.present(self.id, self.frame, &data);
-        cx.animating |= !settled;
-        let saved = cx.transform;
+        let (frame, data, settled) = cx.store.present(self.id, self.frame, &data);
+        let saved = (cx.transform, cx.drift);
+        let p = cx.store.presentations.get(&self.id);
+        let entrance = p.and_then(|p| p.entrance).filter(|e| e.shown.value().1);
+        if entrance.is_some() {
+            // What is new appears in its place, wherever its containers still are.
+            cx.transform = Affine::translate(-std::mem::take(&mut cx.drift)) * cx.transform;
+        } else if !settled {
+            let off = frame.origin() - self.frame.origin();
+            cx.drift += (cx.transform * off.to_point()) - cx.transform * Point::ZERO;
+        }
         cx.transform *= Affine::translate(frame.origin().to_vec2());
         let visible = cx.is_visible(Rect::from_origin_size(Point::ZERO, frame.size()));
+        // What repeats for ever is only worth it while it can be seen.
+        cx.animating |= !settled && (visible || !p.is_some_and(|p| p.motion.is_endless()));
         if visible {
-            let layers = match transition {
-                Some((t, progress)) => cx.push_transition(t.on_screen(self.rtl), progress, frame.size()),
-                None => 0,
+            let paint = |cx: &mut PaintCx| {
+                let outer = (std::mem::replace(&mut cx.size, frame.size()), std::mem::replace(&mut cx.data, data));
+                self.el.clone().paint(self, cx);
+                (cx.size, cx.data) = outer;
             };
-            let outer = (std::mem::replace(&mut cx.size, frame.size()), std::mem::replace(&mut cx.data, data));
-            self.el.clone().paint(self, cx);
-            (cx.size, cx.data) = outer;
-            (0..layers).for_each(|_| cx.pop());
+            match entrance {
+                Some(e) => cx.transition(e.on_screen(self.rtl), frame.size(), paint),
+                None => paint(cx),
+            }
         }
-        cx.transform = saved;
+        (cx.transform, cx.drift) = saved;
     }
 
     pub(crate) fn paint_children(&self, cx: &mut PaintCx) {
@@ -513,7 +704,7 @@ impl Node {
         }
         let mut data = Vec::new();
         self.el.animatable(&mut data);
-        let inner = self.el.child_transform(self, self.frame.size(), &data);
+        let inner = self.el.hit_transform(self, self.frame.size(), &data, local);
         let inner_point = inner.inverse() * local;
         let count = self.children.len();
         // Front to back.
@@ -530,7 +721,7 @@ impl Node {
             return !out.is_empty() && inside;
         }
         if let Some(gesture) = gesture {
-            out.push(Hit { id: self.id, gesture, to_local: to_window.inverse() });
+            out.push(Hit { id: self.id, gesture, to_local: to_window.inverse(), size: self.frame.size(), rtl: self.rtl });
         }
         true
     }
@@ -553,7 +744,7 @@ impl Node {
         }
         let to_window = to_window * Affine::translate(self.frame.origin().to_vec2());
         if let Some(gesture) = self.el.gesture(self).filter(|g| g.fills_row) {
-            out.push(Hit { id: self.id, gesture, to_local: to_window.inverse() });
+            out.push(Hit { id: self.id, gesture, to_local: to_window.inverse(), size: self.frame.size(), rtl: self.rtl });
             return true;
         }
         self.children.iter().enumerate().any(|(i, c)| self.el.child_takes_hits(self, i) && c.first_gesture(to_window, out))
@@ -576,30 +767,9 @@ pub(crate) struct Hit {
     pub id: Id,
     pub gesture: Gesture,
     pub to_local: Affine,
-}
-
-/// State of a drag, in the coordinates of the view that receives it.
-#[derive(Clone, Copy, Debug)]
-pub struct DragValue {
-    pub start_location: Point,
-    pub location: Point,
-    pub translation: Vec2,
-    /// Points per second.
-    pub velocity: Vec2,
-}
-
-impl DragValue {
-    /// The same drag in a view of this width, measured from its right edge.
-    pub(crate) fn mirrored(self, width: f64) -> Self {
-        let turn = |p: Point| Point::new(width - p.x, p.y);
-        let back = |v: Vec2| Vec2::new(-v.x, v.y);
-        DragValue {
-            start_location: turn(self.start_location),
-            location: turn(self.location),
-            translation: back(self.translation),
-            velocity: back(self.velocity),
-        }
-    }
+    pub size: Size,
+    /// The gestures of the app measure from the right.
+    pub rtl: bool,
 }
 
 #[derive(Clone)]
@@ -607,9 +777,14 @@ pub(crate) struct Drag {
     /// `None` accepts movement in any direction.
     pub axis: Option<crate::style::Axis>,
     pub min_distance: f64,
-    /// Only starts within this distance of the leading edge. Where that is on
-    /// the right it is the distance from the left, below zero.
+    /// Goes before all others when it starts within this distance of the leading
+    /// edge, and after them elsewhere. It only goes away from that edge. Where
+    /// that is on the right it is the distance from the left, below zero.
     pub leading_edge: Option<f64>,
+    /// Refuses some movements, such as those past the end.
+    pub accepts: Option<Rc<dyn Fn(Vec2) -> bool>>,
+    /// Whether it is told places in the window rather than in the view.
+    pub in_window: bool,
     pub changed: Rc<dyn Fn(DragValue)>,
     pub ended: Rc<dyn Fn(DragValue)>,
 }
@@ -631,6 +806,8 @@ pub(crate) struct Gesture {
     pub drag: Option<Drag>,
     pub wheel: Option<Rc<dyn Fn(Vec2)>>,
     pub fills_row: bool,
+    /// Gestures of the app.
+    pub attached: Vec<crate::gesture::Attached>,
 }
 
 /// Behaviour of a node. Every method has the default a wrapper around a single
@@ -661,6 +838,10 @@ pub(crate) trait Element: 'static {
     /// Maps child space to this node's space, for painting and hit testing.
     fn child_transform(&self, n: &Node, size: Size, data: &[f64]) -> Affine {
         Affine::IDENTITY
+    }
+    /// The same near a point, for effects that are not affine.
+    fn hit_transform(&self, n: &Node, size: Size, data: &[f64], at: Point) -> Affine {
+        self.child_transform(n, size, data)
     }
     fn child_visible(&self, n: &Node, index: usize) -> bool {
         true
@@ -737,6 +918,10 @@ pub(crate) trait Element: 'static {
     fn bar_slot(&self) -> Option<crate::views::Slot> {
         None
     }
+    /// The glass that the items of a bar share, and where it is.
+    fn platters(&self, n: &Node) -> Option<(crate::views::Look, Vec<Rect>)> {
+        None
+    }
     /// Tells a row of a list whether it is the first and the last of its group.
     /// Returns whether it hides the line above it.
     fn set_row_ends(&self, ends: (bool, bool)) -> bool {
@@ -755,6 +940,9 @@ pub(crate) trait Element: 'static {
     }
     fn is_swipe_label(&self) -> bool {
         false
+    }
+    fn words(&self) -> Option<&Rc<Wording>> {
+        None
     }
     /// Whether it draws text, whose start the lines of a list line up with.
     fn is_text(&self) -> bool {
@@ -789,6 +977,24 @@ pub(crate) trait Element: 'static {
     }
     fn transition(&self) -> Option<Transition> {
         None
+    }
+    /// Places and scales what is inside, for matched views that cannot be laid
+    /// out on their way.
+    fn carry(&self, _: Affine) {}
+    fn matched(&self) -> Option<Matched> {
+        None
+    }
+    /// Whether the glass inside is drawn as one.
+    fn gathers_glass(&self) -> bool {
+        false
+    }
+    /// The rounded rectangle that hides everything behind the view, if it fills
+    /// one, with its corner radius.
+    fn silhouette(&self, n: &Node, size: Size) -> Option<f64> {
+        match &n.children[..] {
+            [first, ..] if self.is_modifier() => first.el.silhouette(first, size),
+            _ => None,
+        }
     }
     /// The animation for changes below this node, once.
     fn take_transaction(&self) -> Option<Animation> {
@@ -917,6 +1123,12 @@ impl BuildCx<'_> {
         values.0.clone()
     }
 
+    /// Builds the component again at this time.
+    pub(crate) fn tick_at(&mut self, time: f64) {
+        let scope = self.store.scope(self.owner);
+        self.store.ticks.borrow_mut().push((time, scope));
+    }
+
     pub(crate) fn on_disappear(&mut self, f: Rc<dyn Fn()>) {
         self.entry().on_disappear = Some(f);
     }
@@ -942,6 +1154,32 @@ impl<'a, 'b> BindCx<'a, 'b> {
         let key = ("object", self.objects);
         self.objects += 1;
         object.connect(|make| self.cx.scope(key, |cx| cx.local(make)));
+    }
+    pub fn namespace(&mut self, namespace: &mut crate::views::Namespace) {
+        thread_local! {
+            static NEXT: Cell<u64> = const { Cell::new(1) };
+        }
+        let key = ("namespace", self.objects);
+        self.objects += 1;
+        *namespace = *self.cx.scope(key, |cx| cx.local(|| crate::views::Namespace(NEXT.replace(NEXT.get() + 1))));
+    }
+    pub fn gesture_state<T: 'static>(&mut self, state: &mut crate::gesture::GestureState<T>) {
+        self.state(&mut state.value);
+    }
+    /// How the numbers of an animatable view move, and the animation if they
+    /// are to go somewhere else.
+    pub(crate) fn motion(&mut self, to: &[f64]) -> (Rc<RefCell<Motion>>, Option<Animation>) {
+        let motion = self.cx.scope("animatable", |cx| cx.local(|| (RefCell::new(to.to_vec()), Rc::new(RefCell::new(Motion::new(to))))));
+        let changed = motion.0.replace(to.to_vec()) != to;
+        if motion.1.borrow().len() != to.len() {
+            motion.1.replace(Motion::new(to));
+        }
+        let animation = self.cx.store.animation.filter(|_| changed);
+        self.cx.store.started += u64::from(animation.is_some());
+        (motion.1.clone(), animation)
+    }
+    pub(crate) fn tick(&mut self) {
+        self.cx.tick_at(now());
     }
     pub fn environment_key<K: crate::EnvironmentKey>(&mut self, _: K, value: &mut crate::state::Environment<K::Value>) {
         let given = self.cx.env.custom::<crate::env::Keyed<K>>().map(|v| v.0.clone());
@@ -1052,6 +1290,21 @@ pub struct PaintCx<'a> {
     pub(crate) wake: Option<f64>,
     /// How far something in front has taken over, from 0 to 1.
     pub(crate) behind: f64,
+    /// How far the containers around the node are from where they belong, in the
+    /// window.
+    drift: Vec2,
+    /// What is painted is on its way out.
+    pub(crate) leaving: bool,
+    /// The view that a page is growing out of, which is not drawn in its place.
+    pub(crate) zooming: Option<MatchKey>,
+    /// What it draws, and where it is.
+    pub(crate) zoomed: Option<Zoomed>,
+}
+pub(crate) struct Zoomed {
+    pub ops: Vec<DrawOp>,
+    /// In the window.
+    pub place: Rect,
+    pub corner: f64,
 }
 
 impl<'a> PaintCx<'a> {
@@ -1072,6 +1325,10 @@ impl<'a> PaintCx<'a> {
             incomplete: false,
             wake: None,
             behind: 0.0,
+            drift: Vec2::ZERO,
+            leaving: false,
+            zooming: None,
+            zoomed: None,
         }
     }
     pub(crate) fn wake_at(&mut self, t: f64) {
@@ -1094,7 +1351,23 @@ impl<'a> PaintCx<'a> {
         }
     }
     pub(crate) fn stroke(&mut self, path: BezPath, width: f64, brush: Brush) {
-        self.scene.ops.push(DrawOp::Stroke { path, width, brush, transform: self.transform });
+        self.stroke_styled(path, kurbo::Stroke::new(width).with_caps(kurbo::Cap::Butt).with_join(kurbo::Join::Miter), brush);
+    }
+    pub(crate) fn stroke_styled(&mut self, path: BezPath, style: kurbo::Stroke, brush: Brush) {
+        self.scene.ops.push(DrawOp::Stroke { path, style, brush, transform: self.transform });
+    }
+    /// Applies an effect to everything that `paint` draws, as one picture.
+    pub(crate) fn group(&mut self, effect: Effect, paint: impl FnOnce(&mut Self)) {
+        let below = std::mem::take(&mut self.scene.ops);
+        paint(self);
+        let content = std::mem::replace(&mut self.scene.ops, below);
+        if !content.is_empty() {
+            self.scene.ops.push(DrawOp::Group { effect, content: Rc::new(content) });
+        }
+    }
+    pub(crate) fn blurred(&mut self, radius: f64, paint: impl FnOnce(&mut Self)) {
+        let radius = radius * scale_of(self.transform);
+        if radius < 0.05 { paint(self) } else { self.group(Effect::Blur(radius), paint) }
     }
     pub(crate) fn shadow(&mut self, rect: Rect, radius: f64, blur: f64, color: [f32; 4]) {
         self.scene.ops.push(DrawOp::Shadow { rect, radius, blur, color, transform: self.transform });
@@ -1123,45 +1396,60 @@ impl<'a> PaintCx<'a> {
         self.transform = saved;
         result
     }
-    /// Applies a transition at `progress` (1 is fully shown) and returns how
-    /// many layers to pop.
-    fn push_transition(&mut self, t: Transition, progress: f64, size: Size) -> usize {
-        let hidden = 1.0 - progress;
-        self.transform *= Affine::translate((t.shift.0 * size.width * hidden, t.shift.1 * size.height * hidden));
-        if t.scale != 1.0 {
-            let center = Vec2::new(size.width / 2.0, size.height / 2.0);
-            let s = (t.scale + (1.0 - t.scale) * progress).max(0.001);
-            self.transform *= Affine::translate(center) * Affine::scale(s) * Affine::translate(-center);
+    /// Paints a view that is on its way in or out.
+    fn transition(&mut self, e: Entrance, size: Size, paint: impl FnOnce(&mut Self)) {
+        let (shown, moving) = e.shown.value();
+        self.animating |= moving;
+        let (h, hidden) = (e.hidden, 1.0 - shown);
+        if hidden.abs() < 1e-6 {
+            return paint(self);
         }
-        if t.opacity < 1.0 {
-            self.push_opacity(t.opacity + (1.0 - t.opacity) * progress);
-            1
-        } else {
-            0
+        let mut t = Affine::translate(((h.shift.0 * size.width + h.offset.0) * hidden, (h.shift.1 * size.height + h.offset.1) * hidden));
+        if h.scale != 1.0 {
+            let c = h.anchor.point(size).to_vec2();
+            t *= Affine::translate(c) * Affine::scale((h.scale + (1.0 - h.scale) * shown).max(0.001)) * Affine::translate(-c);
         }
+        let opacity = h.opacity + (1.0 - h.opacity) * shown;
+        self.with_transform(t, |cx| {
+            let faded = |cx: &mut Self| {
+                if opacity < 1.0 {
+                    cx.push_opacity(opacity);
+                    paint(cx);
+                    cx.pop();
+                } else {
+                    paint(cx);
+                }
+            };
+            cx.blurred(h.blur * hidden.max(0.0), faded);
+        });
     }
-    /// Paints removed views that are still transitioning out.
-    pub(crate) fn paint_ghosts(&mut self) {
+    /// Paints removed views that are still transitioning out: those whose glass
+    /// belongs to `container`, or those without one.
+    pub(crate) fn paint_ghosts(&mut self, container: Option<Id>) {
         let store = self.store;
         let noticed = store.noticed.borrow().len();
-        for g in &store.ghosts {
-            let (t, done) = g.animation.progress(Duration::from_secs_f64((now() - g.start).max(0.0)));
-            if done {
+        for g in store.ghosts.iter().filter(|g| g.container == container) {
+            if !g.exit.shown.value().1 {
                 continue;
             }
             self.animating = true;
-            self.with_transform(g.transform * Affine::translate(g.node.frame.origin().to_vec2()), |cx| {
-                let layers = cx.push_transition(g.transition.on_screen(g.node.rtl), 1.0 - t, g.node.frame.size());
+            // Its place is in the window, whatever this is painted in.
+            let saved = std::mem::replace(&mut self.transform, g.transform * Affine::translate(g.node.frame.origin().to_vec2()));
+            self.transition(g.exit.on_screen(g.node.rtl), g.node.frame.size(), |cx| {
                 cx.with_transform(Affine::translate(-g.node.frame.origin().to_vec2()), |cx| g.node.paint(cx));
-                (0..layers).for_each(|_| cx.pop());
             });
+            self.transform = saved;
         }
         // Their state is gone, and what happens to them is nobody's concern.
         store.noticed.borrow_mut().truncate(noticed);
     }
 }
+/// How much longer a transform makes things, on average.
+pub(crate) fn scale_of(t: Affine) -> f64 {
+    t.determinant().abs().sqrt()
+}
 impl Store {
     pub(crate) fn drop_finished_ghosts(&mut self) {
-        self.ghosts.retain(|g| !g.animation.progress(Duration::from_secs_f64((now() - g.start).max(0.0))).1);
+        self.ghosts.retain(|g| g.exit.shown.value().1);
     }
 }

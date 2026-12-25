@@ -5,7 +5,7 @@ use super::accessibility::{AccessibilityExt, Unseen, icon_words};
 use super::modifiers::ElementExt;
 use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::element::*;
-use crate::env::{MakeBody, Rows};
+use crate::env::{Env, MakeBody, Rows};
 use crate::geometry::*;
 use crate::resource::{self, ImageResource, Locale};
 use crate::scene::DrawOp;
@@ -13,6 +13,7 @@ use crate::style::{Color, ColorScheme, Font, FontWeight, LayoutDirection};
 use crate::view::{AnyView, IntoLabel, View, primitive};
 use kurbo::{Cap, Join, Stroke, StrokeOpts};
 use peniko::ImageData;
+use std::rc::Rc;
 
 #[derive(Clone)]
 enum Source {
@@ -83,25 +84,30 @@ pub(crate) fn filled(name: &str) -> String {
     let fill = format!("{name}.fill");
     if ICON_NAMES.contains(&&fill[..]) { fill } else { name.to_string() }
 }
-primitive!([] Image, |this, cx| {
-    let speaks = !this.decorative;
-    match this.source {
-        Source::Bitmap(image) => cx.push(BitmapEl { image, scale: 1.0, resizable: this.resizable, name: speaks.then_some("") }, vec![]),
-        Source::Resource(resource) => {
-            let (image, scale) = resource.load(cx.env.scheme == ColorScheme::Dark, cx.env.display_scale);
-            cx.push(BitmapEl { image, scale, resizable: this.resizable, name: speaks.then_some(resource.name()) }, vec![]);
-        }
-        Source::Icon(name) => {
-            let drawn = directional(&name, cx.env.direction);
-            let font = cx.env.resolved_font();
-            let color = cx.env.foreground.unwrap_or(Color::PRIMARY).resolve(cx.env.look());
-            let icon = icon(drawn);
-            debug_assert!(icon.is_some(), "no icon named {name:?}; see ICON_NAMES");
-            let size = font.size * if cx.env.in_bar { 1.45 } else { 1.18 };
-            let locale = cx.env.locale.clone();
-            cx.push(IconEl { icon, name, locale, size, weight: font.weight.0, resizable: this.resizable, color }, vec![]);
+impl Image {
+    pub(crate) fn element(self, env: &Env) -> Rc<dyn Element> {
+        let (speaks, resizable) = (!self.decorative, self.resizable);
+        match self.source {
+            Source::Bitmap(image) => Rc::new(BitmapEl { image, scale: 1.0, resizable, name: speaks.then_some("") }),
+            Source::Resource(resource) => {
+                let (image, scale) = resource.load(env.scheme == ColorScheme::Dark, env.display_scale);
+                Rc::new(BitmapEl { image, scale, resizable, name: speaks.then_some(resource.name()) })
+            }
+            Source::Icon(name) => {
+                let drawn = directional(&name, env.direction);
+                let font = env.resolved_font();
+                let color = env.foreground.unwrap_or(Color::PRIMARY).resolve(env.look());
+                let icon = icon(drawn);
+                debug_assert!(icon.is_some(), "no icon named {name:?}; see ICON_NAMES");
+                let size = font.size * if env.in_bar { 1.45 } else { 1.18 };
+                Rc::new(IconEl { icon, name, locale: env.locale.clone(), size, weight: font.weight.0, resizable, color })
+            }
         }
     }
+}
+primitive!([] Image, |this, cx| {
+    let el = this.element(&cx.env);
+    cx.out.push(Node::shared(cx.id, el, vec![]));
 });
 
 struct BitmapEl {

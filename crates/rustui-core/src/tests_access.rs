@@ -850,7 +850,8 @@ fn fingers_move_controls_the_other_way() {
         with((false, 0.0, Vec2::ZERO), |v: Binding<(bool, f64, Vec2)>| {
             let moved = v.__field(|v| &v.2, |v| &mut v.2);
             let at = moved.get();
-            let ball = Text("Ball").offset(at.x, at.y).on_drag_gesture(move |d| moved.set(d.translation), |_| {});
+            let ball =
+                Text("Ball").offset(at.x, at.y).gesture(crate::gesture::Gesture::on_changed(crate::gesture::DragGesture(), move |d| moved.set(d.translation)));
             VStack((
                 Toggle("Toggle", v.__field(|v| &v.0, |v| &mut v.0)),
                 Slider(v.__field(|v| &v.1, |v| &mut v.1), 0.0..=1.0).accessibility_label("Slider"),

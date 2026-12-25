@@ -264,6 +264,8 @@ impl Element for FieldEl {
             axis: None,
             min_distance: 0.0,
             leading_edge: None,
+            accepts: None,
+            in_window: false,
             changed: Rc::new(move |v| held.hold(held.frame.get() * v.location, None)),
             ended: Rc::new(move |_| released.let_go()),
         };
@@ -535,6 +537,8 @@ impl Element for GripEl {
             axis: None,
             min_distance: 3.0,
             leading_edge: None,
+            accepts: None,
+            in_window: false,
             changed: Rc::new(move |v| changed.hold(start.get() + v.translation, which)),
             ended: Rc::new(move |_| ended.let_go()),
         };

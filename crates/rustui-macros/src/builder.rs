@@ -74,6 +74,13 @@ fn is_type_name(i: &Ident) -> bool {
 
 /// `camelCase` to `snake_case`; names already in Rust style are unchanged.
 fn snake(name: &str) -> String {
+    // Abbreviations do not follow the rule.
+    match name {
+        "rotation3DEffect" => return "rotation_3d_effect".into(),
+        "glassEffectID" => return "glass_effect_id".into(),
+        "sourceID" => return "source_id".into(),
+        _ => {}
+    }
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_uppercase() {
@@ -306,11 +313,50 @@ fn member(ty: TokenStream, name: &Ident, args: Option<Group>) -> Result<TokenStr
         return Ok(quote!(#ty::#c));
     }
     let f = renamed(name);
+    if let Some(ts) = named_by_labels(&ty, &f, &args)? {
+        return Ok(ts);
+    }
     // `Font.system(size:weight:)` has no direct counterpart.
     let (own, rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| !(f == "system" && a.label("weight")));
     let own = own.iter().map(|a| a.value("", "")).collect::<Result<Vec<_>>>()?;
     let rest = rest.iter().map(|a| a.value("weight", "")).collect::<Result<Vec<_>>>()?;
     Ok(quote!(#ty::#f(#(#own),*)#(.weight(#rest))*))
+}
+
+/// Constructors that Swift tells apart by the labels of their arguments.
+fn named_by_labels(ty: &TokenStream, f: &Ident, args: &[Arg]) -> Result<Option<TokenStream>> {
+    let has = |l: &str| args.iter().any(|a| a.label(l));
+    let pick = |l: &str, otherwise: TokenStream| args.iter().find(|a| a.label(l)).map_or(Ok(otherwise), |a| a.value("", ""));
+    let kind = ty.to_string();
+    Ok(Some(match (kind.as_str(), f.to_string().as_str()) {
+        ("Animation", "spring") if has("duration") || has("bounce") => {
+            let (duration, bounce) = (pick("duration", quote!(0.5))?, pick("bounce", quote!(0.0))?);
+            quote!(#ty::spring_bounce(#duration, #bounce))
+        }
+        ("Transition", "move") => {
+            let edge = pick("edge", quote!(Edge::LEADING))?;
+            quote!(#ty::move_edge(#edge))
+        }
+        ("Transition", "scale") => {
+            let (scale, anchor) = (pick("scale", quote!(0.0))?, pick("anchor", quote!(Alignment::CENTER))?);
+            quote!(#ty::scale(#scale, #anchor))
+        }
+        ("Transition", "offset") => {
+            let (x, y) = (pick("x", quote!(0.0))?, pick("y", quote!(0.0))?);
+            quote!(#ty::offset(#x, #y))
+        }
+        ("SensoryFeedback", "impact") => {
+            let weight =
+                args.iter().find(|a| a.label("weight")).map_or(Ok(quote!(ImpactWeight::MEDIUM)), |a| argument(a.value.clone(), Some("ImpactWeight")))?;
+            let intensity = pick("intensity", quote!(1.0))?;
+            quote!(#ty::impact(#weight, #intensity))
+        }
+        ("TimelineSchedule", "animation") => {
+            let (interval, paused) = (pick("minimum_interval", quote!(0.0))?, pick("paused", quote!(false))?);
+            quote!(#ty::animation(#interval, #paused))
+        }
+        _ => return Ok(None),
+    }))
 }
 
 struct Arg {
@@ -376,6 +422,20 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("accessibility_add_traits" | "accessibility_remove_traits", _) => "AccessibilityTraits",
         ("accessibility_action", _) => "AccessibilityActionKind",
         (_, "placement") => "ToolbarItemPlacement",
+        (_, "insertion" | "removal") => "Transition",
+        ("", "from" | "edge") => "Edge",
+        (_, "coordinate_space") => "CoordinateSpace",
+        ("StrokeStyle", "line_cap") => "LineCap",
+        ("StrokeStyle", "line_join") => "LineJoin",
+        ("blend_mode", _) => "BlendMode",
+        ("content_transition", _) => "ContentTransition",
+        ("sensory_feedback", _) => "SensoryFeedback",
+        ("TimelineView", "") => "TimelineSchedule",
+        ("navigation_transition", _) => "NavigationTransition",
+        ("scroll_edge_effect_style", "") => "ScrollEdgeEffectStyle",
+        ("scroll_edge_effect_style", "for") => "Edge",
+        (_, "spring") | ("reset", _) => "Animation",
+        (_, "properties") => "MatchedGeometryProperties",
         ("ToolbarSpacer", _) => "SpacerSizing",
         ("tab_bar_minimize_behavior", _) => "TabBarMinimizeBehavior",
         ("Text" | "Button" | "Toggle" | "Stepper" | "TextField" | "SecureField" | "Section" | "Label" | "NavigationLink" | "Menu" | "Tab", "") => TEXT,
@@ -408,7 +468,7 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("Text", "format") => "FormatStyle",
         (_, "date") => "DateStyle",
         (_, "time") => "TimeStyle",
-        (_, "alignment" | "anchor" | "start_point" | "end_point") => "Alignment",
+        (_, "alignment" | "anchor" | "start_point" | "end_point" | "center") => "Alignment",
         (_, "color" | "colors") => "Color",
         (_, "edges") | ("padding" | "content_margins", _) => "Edge",
         (_, "content_mode") | ("aspect_ratio", _) => "ContentMode",
@@ -417,7 +477,7 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("font", _) => "Font",
         ("glass_effect" | "background", "in") => "GlassOutline",
         ("dynamic_type_size", _) => "DynamicTypeSize",
-        ("foreground_style" | "tint" | "fill" | "stroke" | "border" | "background" | "overlay", _) => "Color",
+        ("foreground_style" | "tint" | "fill" | "stroke" | "stroke_border" | "border" | "background" | "overlay" | "color_multiply", _) => "Color",
         ("multiline_text_alignment", _) => "TextAlignment",
         ("button_style", _) => "ButtonStyle",
         ("glass_effect", _) => "Glass",
@@ -435,7 +495,7 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("color_scheme" | "preferred_color_scheme", _) => "ColorScheme",
         ("navigation_bar_title_display_mode", _) => "TitleDisplayMode",
         ("presentation_detents", _) => "PresentationDetent",
-        ("rotation_effect", _) => "Angle",
+        ("rotation_effect" | "hue_rotation", _) | (_, "angle" | "start_angle" | "end_angle" | "minimum_angle_delta") => "Angle",
         _ => return None,
     })
 }
@@ -445,6 +505,11 @@ fn is_setter(callee: &str, label: &str) -> bool {
     matches!(label, "alignment" | "spacing" | "min_length" | "shows_indicators" | "step" | "footer" | "placement" | "axis")
         || matches!(label, "minimum_value_label" | "maximum_value_label" | "current_value_label" | "on_editing_changed" | "displayed_components")
         || matches!(label, "horizontal_spacing" | "vertical_spacing" | "supports_opacity" | "total")
+        || matches!(label, "trigger" | "repeating" | "minimum_distance" | "maximum_distance" | "coordinate_space" | "minimum_duration")
+        || matches!(label, "minimum_scale_delta" | "minimum_angle_delta" | "line_width" | "line_cap" | "line_join" | "miter_limit" | "dash" | "dash_phase")
+        || matches!((callee, label), ("TapGesture" | "SpatialTapGesture", "count") | ("SpringKeyframe", "spring"))
+        || matches!((callee, label), ("AngularGradient", "start_angle" | "end_angle" | "angle"))
+        || callee == "UnevenRoundedRectangle" && label.ends_with("_radius")
         || matches!((callee, label), ("TabView" | "List", "selection") | ("NavigationStack", "path") | ("ContentUnavailableView", "description" | "actions"))
 }
 
@@ -469,6 +534,8 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
                 let (value, style) = (positional.remove(0), a.value(name, "")?);
                 positional.push(quote!(LocalizedStringResource::formatted(#value, #style)));
             }
+            // A field of the value, which is not an argument by itself.
+            ("KeyframeTrack", "") => {}
             ("Tab", "role") => {
                 positional.extend([quote!("Search"), quote!("magnifyingglass")]);
                 setters.extend(quote!(.searches()));
@@ -510,7 +577,12 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             "header" => header = Some(views(block)?),
             l => {
                 let f = format_ident!("{}", l);
-                let v = if l.starts_with("on_") { action(block, "")? } else { views(block)? };
+                let v = match (name, l) {
+                    (_, l) if l.starts_with("on_") => action(block, "")?,
+                    ("PhaseAnimator", "animation") => animation_closure(block)?,
+                    ("KeyframeAnimator", "keyframes") => tracks_closure(block)?,
+                    _ => views(block)?,
+                };
                 setters.extend(quote!(.#f(#v)));
             }
         }
@@ -524,6 +596,24 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
         positional
     };
     match (name, body) {
+        ("Canvas", Some(body)) => {
+            let f = action(body, "_, _")?;
+            Ok(quote!(#path(#(#positional,)* #f)#setters))
+        }
+        ("PhaseAnimator" | "KeyframeAnimator" | "TimelineView", Some(body)) => {
+            let f = view_closure(body)?;
+            Ok(quote!(#path(#(#positional,)* #f)#setters))
+        }
+        ("KeyframeTrack", Some(body)) => {
+            // `.scale` leads to a field, and nothing to the value itself.
+            let field = args.first().map(|a| a.value.clone()).unwrap_or_default();
+            let mut frames = Vec::new();
+            let mut p = Parser::new(body);
+            while !p.done() {
+                if is_punct(p.peek(), ';') || is_punct(p.peek(), ',') { p.at += 1 } else { frames.push(view(&mut p)?) }
+            }
+            Ok(quote!(#path(|value| &mut (*value) #field, [#(#frames),*])))
+        }
         ("ProgressView", body) => {
             let value = args.iter().find(|a| a.label("value")).map(|a| a.value(name, "")).transpose()?;
             let title = args.iter().find(|a| a.label.is_none()).map(|a| a.value(name, "")).transpose()?;
@@ -633,14 +723,17 @@ fn postfix(p: &mut Parser, mut out: TokenStream) -> Result<TokenStream> {
         }
         let args = args.map(|g| arguments(g.stream())).unwrap_or_default();
         // `{ actions } message: { text }`.
-        let message = match (p.word("message"), p.look(2)) {
-            (true, Some(T::Group(g))) if trailing.is_some() && is_punct(p.look(1), ':') && g.delimiter() == Delimiter::Brace => {
+        const SECOND: [&str; 5] = ["message", "animation", "keyframes", "onPressingChanged", "isTargeted"];
+        let second = match (ident(p.peek()), p.look(2)) {
+            (Some(i), Some(T::Group(g)))
+                if trailing.is_some() && is_punct(p.look(1), ':') && g.delimiter() == Delimiter::Brace && SECOND.iter().any(|s| i == s) =>
+            {
                 p.at += 2;
                 p.group(Delimiter::Brace)
             }
             _ => None,
         };
-        out = modifier(out, &renamed(&name), args, trailing, message)?;
+        out = modifier(out, &renamed(&name), args, trailing, second)?;
     }
     Ok(out)
 }
@@ -697,6 +790,114 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
                 Some(a) => {
                     let (aligned, v) = (format_ident!("{}_aligned", name), a.value(&name, "")?);
                     quote!(#out.#aligned(#v, #content))
+                }
+                None => quote!(#out.#f(#content)),
+            }
+        }
+        "repeat_forever" => {
+            let back = args.first().map_or(Ok(quote!(true)), |a| a.value(&name, ""))?;
+            quote!(#out.#f(#back))
+        }
+        "repeat_count" if args.len() == 1 => {
+            let v = values()?;
+            quote!(#out.#f(#(#v),*, true))
+        }
+        "gesture" | "high_priority_gesture" | "simultaneous_gesture" => {
+            let v = values()?;
+            quote!(#out.#f(#(#v),*))
+        }
+        "updating" if body.is_some() => {
+            let v = values()?;
+            let update = closure_with(body.unwrap_or_default(), "_, _, _")?;
+            quote!(#out.#f(#(#v,)* #update))
+        }
+        "map" if body.is_some() => {
+            let map = closure_with(body.unwrap_or_default(), "_")?;
+            quote!(#out.#f(#map))
+        }
+        "on_long_press_gesture" if !args.is_empty() || message.is_some() => {
+            let pick = |l: &str, otherwise: TokenStream| args.iter().find(|a| a.label(l)).map_or(Ok(otherwise), |a| a.value(&name, ""));
+            let (duration, distance) = (pick("minimum_duration", quote!(0.5))?, pick("maximum_distance", quote!(10.0))?);
+            let run = action(body.unwrap_or_default(), "")?;
+            let pressing = message.map_or(Ok(quote!(|_| {})), |g| action(g.stream(), "_"))?;
+            quote!(#out.on_long_press_gesture_with(#duration, #distance, #run, #pressing))
+        }
+        "phase_animator" => {
+            let phases = args.iter().find(|a| a.label.is_none()).map_or(Ok(quote!(())), |a| a.value(&name, ""))?;
+            let trigger = args.iter().find(|a| a.label("trigger")).map(|a| a.value(&name, "")).transpose()?.map(|t| quote!(.trigger(#t)));
+            let content = view_closure(body.unwrap_or_default())?;
+            let animation = message.map(|g| animation_closure(g.stream())).transpose()?.map(|a| quote!(.animation(#a)));
+            quote!(#out.#f(#phases, #content)#trigger #animation)
+        }
+        "keyframe_animator" => {
+            let pick = |l: &str| args.iter().find(|a| a.label(l)).map(|a| a.value(&name, "")).transpose();
+            let initial = pick("initial_value")?.ok_or_else(|| Error::new(f.span(), "`.keyframeAnimator` needs `initialValue:`"))?;
+            let trigger = pick("trigger")?.map(|t| quote!(.trigger(#t)));
+            let repeating = pick("repeating")?.map(|r| quote!(.repeating(#r)));
+            let content = view_closure(body.unwrap_or_default())?;
+            let tracks = tracks_closure(message.map(|g| g.stream()).unwrap_or_default())?;
+            quote!(#out.#f(#initial, #content)#trigger #repeating.keyframes(#tracks))
+        }
+        "matched_geometry_effect" if args.len() > 2 => {
+            let pick = |l: &str, otherwise: TokenStream| args.iter().find(|a| a.label(l)).map_or(Ok(otherwise), |a| a.value(&name, ""));
+            let (id, within) = (pick("id", quote!(()))?, pick("in", quote!(()))?);
+            let (properties, anchor) = (pick("properties", quote!(MatchedGeometryProperties::FRAME))?, pick("anchor", quote!(Alignment::CENTER))?);
+            let source = pick("is_source", quote!(true))?;
+            quote!(#out.matched_geometry_effect_with(#id, #within, #properties, #anchor, #source))
+        }
+        "sensory_feedback" if body.is_some() => {
+            let v = values()?;
+            let kind = closure_with(body.unwrap_or_default(), "_, _")?;
+            quote!(#out.sensory_feedback_for(#(#v,)* #kind))
+        }
+        "drop_destination" => {
+            let ty = args.iter().find(|a| a.label("for")).map_or(quote!(_), |a| a.value.clone());
+            let run = closure_with(body.unwrap_or_default(), "_, _")?;
+            let targeted = message.map_or(Ok(quote!(|_| {})), |g| action(g.stream(), "_"))?;
+            quote!(#out.#f::<#ty>(#run, #targeted))
+        }
+        "draggable" if body.is_some() => {
+            let v = values()?;
+            let preview = views(body.unwrap_or_default())?;
+            quote!(#out.draggable_preview(#(#v,)* #preview))
+        }
+        "scale_effect" if args.iter().any(|a| a.label("x") || a.label("y")) => {
+            let pick = |l: &str, otherwise: TokenStream| args.iter().find(|a| a.label(l)).map_or(Ok(otherwise), |a| a.value(&name, ""));
+            let (x, y, anchor) = (pick("x", quote!(1.0))?, pick("y", quote!(1.0))?, pick("anchor", quote!(Alignment::CENTER))?);
+            quote!(#out.scale_effect_xy(#x, #y, #anchor))
+        }
+        "scale_effect" | "rotation_effect" if args.len() == 2 => {
+            let (v, anchored) = (values()?, format_ident!("{}_anchor", name));
+            quote!(#out.#anchored(#(#v),*))
+        }
+        "rotation_3d_effect" => {
+            let pick = |l: &str, otherwise: TokenStream| args.iter().find(|a| a.label(l)).map_or(Ok(otherwise), |a| a.value(&name, ""));
+            let angle = args.iter().find(|a| a.label.is_none()).map_or(Ok(quote!(0.0)), |a| argument(a.value.clone(), Some("Angle")))?;
+            let axis = match args.iter().find(|a| a.label("axis")).map(|a| a.value.clone().into_iter().collect::<Vec<T>>()).as_deref() {
+                // `(x: 0, y: 1, z: 0)`
+                Some([T::Group(g)]) if g.delimiter() == Delimiter::Parenthesis => {
+                    let parts = arguments(g.stream()).iter().map(|a| rust(a.value.clone())).collect::<Result<Vec<_>>>()?;
+                    quote!((#(#parts),*))
+                }
+                Some(other) => rust(other.iter().cloned().collect())?,
+                None => return Err(Error::new(f.span(), "`.rotation3DEffect` needs `axis: (x, y, z)`")),
+            };
+            if args.len() == 2 {
+                return Ok(quote!(#out.#f(#angle, #axis)));
+            }
+            let (anchor, depth) = (pick("anchor", quote!(Alignment::CENTER))?, pick("anchor_z", quote!(0.0))?);
+            let perspective = pick("perspective", quote!(1.0))?;
+            quote!(#out.rotation_3d_effect_with(#angle, #axis, #anchor, #depth, #perspective))
+        }
+        "mask" => {
+            let content = match body {
+                Some(b) => views(b)?,
+                None => args.iter().find(|a| a.label.is_none()).map_or(Ok(quote!(())), |a| a.value(&name, "content"))?,
+            };
+            match args.iter().find(|a| a.label("alignment")) {
+                Some(a) => {
+                    let v = a.value(&name, "")?;
+                    quote!(#out.mask_aligned(#v, #content))
                 }
                 None => quote!(#out.#f(#content)),
             }
@@ -828,15 +1029,14 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             quote!(#out.#f(#text, #prompt))
         }
         "on_tap_gesture" if args.iter().any(|a| a.label("count")) => {
-            let double = args[0].value.to_string() == "2";
-            let run = action(body.unwrap_or_default(), "")?;
-            if double { quote!(#out.on_double_tap_gesture(#run)) } else { quote!(#out.on_tap_gesture(#run)) }
+            let (count, run) = (args[0].value(&name, "")?, action(body.unwrap_or_default(), "")?);
+            quote!(#out.on_tap_gesture_count(#count, #run))
         }
         "environment" if args.len() == 2 => {
             let v = values()?;
             quote!(#out.environment_value(#(#v),*))
         }
-        "visual_effect" if body.is_some() => {
+        "visual_effect" | "scroll_transition" if body.is_some() => {
             let effect = view_closure(body.unwrap_or_default())?;
             quote!(#out.#f(#effect))
         }
@@ -887,6 +1087,31 @@ fn action(body: TokenStream, default_parameters: &str) -> Result<TokenStream> {
     };
     let body = rust(body)?;
     Ok(closure(quote!(|#params|), quote!({ #body; })))
+}
+
+/// A closure whose value counts, unlike that of an action.
+fn closure_with(body: TokenStream, default_parameters: &str) -> Result<TokenStream> {
+    let (params, body) = parameters(body);
+    let params = params.unwrap_or(default_parameters.parse().expect("the defaults are valid"));
+    let body = rust(body)?;
+    Ok(closure(quote!(|#params|), quote!({ #body })))
+}
+/// `{ |phase| .bouncy }`
+fn animation_closure(body: TokenStream) -> Result<TokenStream> {
+    let (params, body) = parameters(body);
+    let (params, body) = (params.unwrap_or(quote!(_)), argument(body, Some("Animation"))?);
+    Ok(closure(quote!(|#params|), body))
+}
+/// The tracks of keyframes, one after the other.
+fn tracks_closure(body: TokenStream) -> Result<TokenStream> {
+    let (params, body) = parameters(body);
+    let params = params.unwrap_or(quote!(_));
+    let mut p = Parser::new(body);
+    let mut tracks = Vec::new();
+    while !p.done() {
+        if is_punct(p.peek(), ';') || is_punct(p.peek(), ',') { p.at += 1 } else { tracks.push(view(&mut p)?) }
+    }
+    Ok(closure(quote!(|#params|), quote!(::std::vec![#(#tracks),*])))
 }
 
 fn view_closure(body: TokenStream) -> Result<TokenStream> {
@@ -960,6 +1185,8 @@ fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStream> {
                     format!("cannot tell which type `.{name}` belongs to here; write it in full, such as `Type::{}`", snake(&name.to_string()).to_uppercase()),
                 ));
             };
+            // Materials go where colours do.
+            let ty = if ty == "Color" && name.to_string().ends_with("Material") { "Material" } else { ty };
             let ty = Ident::new(ty, name.span());
             let mut p = Parser { tokens: tokens.clone(), at: 2 };
             let args = p.group(Delimiter::Parenthesis);
@@ -981,7 +1208,7 @@ fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStream> {
         }
         // `if x { .blue } else { .red }`
         (Some(T::Ident(i)), _) if i == "if" => branches(tokens, dot),
-        (Some(T::Ident(i)), Some(T::Group(_))) if is_type_name(i) && !is_rust_constructor(i) => {
+        (Some(T::Ident(i)), Some(T::Group(g))) if is_type_name(i) && !is_rust_constructor(i) && !has_fields(g) => {
             let mut p = Parser { tokens, at: 0 };
             let v = view(&mut p)?;
             if p.done() { Ok(v) } else { rust(ts) }
@@ -1006,6 +1233,12 @@ fn names_in(ts: TokenStream, ty: &str) -> TokenStream {
         }
     }
     out
+}
+
+/// Whether braces hold the fields of a struct rather than views.
+fn has_fields(g: &Group) -> bool {
+    let tokens: Vec<T> = g.stream().into_iter().take(3).collect();
+    g.delimiter() == Delimiter::Brace && ident(tokens.first()).is_some() && is_punct(tokens.get(1), ':') && !is_punct(tokens.get(2), ':')
 }
 
 fn is_rust_constructor(i: &Ident) -> bool {
@@ -1160,7 +1393,14 @@ fn rust(ts: TokenStream) -> Result<TokenStream> {
                 match p.group(Delimiter::Brace) {
                     Some(b) => {
                         let body = rust(b.stream())?;
-                        out.extend(quote!(#f(#(#args),*, || { #body })));
+                        // `completion: { .. }`
+                        if p.word("completion") && is_punct(p.look(1), ':') {
+                            p.at += 2;
+                            let done = action(brace(&mut p, "what to do at the end")?.stream(), "")?;
+                            out.extend(quote!(with_animation_completion(#(#args),*, || { #body }, #done)));
+                        } else {
+                            out.extend(quote!(#f(#(#args),*, || { #body })));
+                        }
                     }
                     None => out.extend(quote!(#f(#(#args),*))),
                 }

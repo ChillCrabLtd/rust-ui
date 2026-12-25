@@ -325,6 +325,8 @@ pub(crate) struct WheelState {
     selected: Cell<Option<i64>>,
     /// A finger turned it, and the selection is still to be told.
     turned: Cell<bool>,
+    /// The row in the middle when it was last painted.
+    near: Cell<i64>,
 }
 impl WheelState {
     /// Turns to a row, at once the first time.
@@ -466,6 +468,10 @@ impl Element for WheelEl {
         let (size, last) = (cx.size, state.count.get() - 1);
         let middle = Vec2::new(size.width / 2.0, size.height / 2.0);
         let near = at.round() as i64;
+        // Every row that goes by under a finger can be felt.
+        if state.near.replace(near) != near && state.turned.get() {
+            crate::platform::feedback(crate::platform::SensoryFeedback::Selection);
+        }
         let rows = (near - 4).max(0)..=(near + 4).min(last);
         cx.push_clip(cx.bounds().to_path(0.1));
         let band = Rect::new(0.0, middle.y - BAND / 2.0, size.width, middle.y + BAND / 2.0);
@@ -516,6 +522,8 @@ impl Element for WheelEl {
                 axis: Some(Axis::Vertical),
                 min_distance: 4.0,
                 leading_edge: None,
+                accepts: None,
+                in_window: false,
                 changed: Rc::new(move |v| {
                     a.turned.set(true);
                     a.scroll.drag(v.translation.y);
