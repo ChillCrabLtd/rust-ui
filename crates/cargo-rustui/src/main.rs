@@ -4,9 +4,12 @@
 mod android;
 mod app;
 mod doctor;
+mod hot;
 mod ios;
+mod look;
 mod new;
 mod watch;
+mod window;
 
 use app::App;
 use std::path::{Path, PathBuf};
@@ -20,8 +23,12 @@ Usage: cargo rustui <command> [options]
 
 Commands:
   new <name>   Create an app in a new folder
+  run          Run an app in a window on this computer
   ios          Build an .app and run it in an iOS simulator
   android      Build an .apk and run it on a connected device or emulator
+  snapshot     Draw the app into a PNG file, without a window
+  preview      Draw the functions with #[preview], light and dark. With a name,
+               only those that contain it
   devices      List the simulators and devices that can run apps
   doctor       Check that this computer has all it needs, and say how to fix it
 
@@ -29,16 +36,33 @@ Options of new:
       --id <identifier>  Such as com.example.notes
       --path <folder>    Use the RustUI in this folder instead of the one online
 
-Options of ios and android:
+Options of run, ios and android:
   -p, --package <name>   App to build, if there are several
       --device <device>  Name or UDID of a simulator, or serial of an Android device
       --debug            Build faster, without optimisations; the app runs slower
       --build-only       Package the app but do not run it
       --watch            Build and start it again whenever a file changes
+      --hot              Put changes into the app while it runs (run, ios). It
+                         keeps its state, unless the fields of a type changed
       --logs             Show what the app prints, until it ends (iOS)
       --stats            The same, with frame timings (iOS)
 
-To run an app in a window on this computer, use cargo run.
+Options of snapshot and preview, which take several values with commas:
+      --size <sizes>     iphone, iphone-max, iphone-se, iphone-landscape, ipad,
+                         ipad-landscape, or in points, such as 300x200
+      --scheme <schemes> light, dark
+      --text-size <s>    From xSmall to xxxLarge, accessibility1 to 5
+      --language <l>     Such as en,vi
+      --do <steps>       What to do before, such as 'tap \"Add\"; scroll down'.
+                         There are: tap, hold, type, return, delete, scroll,
+                         scroll to, back, wait, wait for, expect
+      --script <file>    The same from a file
+      --tree, --json     Describe what is on screen, as text or for programs
+      --views            List the views with their state and how often they ran
+      --out <folder>     Instead of target/rustui/snapshots or previews
+      --scale <number>   Pixels for each point, 2 if left out
+      --watch            Draw again whenever a file changes
+      --window           Show a preview in a window, also with --hot (preview)
 
 Settings of an app, in its Cargo.toml:
 
@@ -54,7 +78,7 @@ Settings of an app, in its Cargo.toml:
 
 Its icon is resources/icon.png, 1024 pixels wide and high, and icon.dark.png.";
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Options {
     pub package: Option<String>,
     pub device: Option<String>,
@@ -63,6 +87,9 @@ pub struct Options {
     pub watch: bool,
     pub logs: bool,
     pub stats: bool,
+    /// Where new code is put for the app while it runs.
+    pub hot: Option<PathBuf>,
+    pub look: look::Look,
     /// The name of a new app.
     name: Option<String>,
     id: Option<String>,
@@ -84,7 +111,8 @@ fn run(args: Vec<String>) -> Result<()> {
     let mut args = args.into_iter().peekable();
     args.next_if(|a| a == "rustui");
     let command = args.next().unwrap_or_default();
-    let mut o = Options { package: None, device: None, release: true, run: true, watch: false, logs: false, stats: false, name: None, id: None, path: None };
+    let mut o = Options { release: true, run: true, ..Options::default() };
+    let mut hot = false;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
         match a.as_str() {
@@ -93,23 +121,37 @@ fn run(args: Vec<String>) -> Result<()> {
             "--debug" => o.release = false,
             "--build-only" => o.run = false,
             "--watch" => o.watch = true,
+            "--hot" => hot = true,
             "--logs" => o.logs = true,
             "--stats" => (o.logs, o.stats) = (true, true),
             "--id" => o.id = Some(value()?),
             "--path" => o.path = Some(value()?.into()),
             "-h" | "--help" => return help(),
+            name if ["snapshot", "preview"].contains(&command.as_str()) && o.look.take(name, &mut value)? => {}
+            name if command == "preview" && o.look.preview.is_none() && !name.starts_with('-') => o.look.preview = Some(a),
             name if command == "new" && o.name.is_none() && !name.starts_with('-') => o.name = Some(a),
             _ => return Err(format!("unknown option {a}\n\n{HELP}")),
         }
     }
-    let start = |run: fn(&App, &Options) -> Result<()>| {
+    let start = |run: fn(&App, &Options) -> Result<()>, place: Option<hot::Place>| {
         let app = App::load(o.package.as_deref())?;
-        if o.watch { watch::watch(&app, &o, run) } else { run(&app, &o) }
+        match place {
+            Some(place) if hot => hot::run(&app, &o, place),
+            None if hot && command != "android" => Err("--hot needs a window: use cargo rustui preview <name> --window --hot".into()),
+            None if hot => Err("--hot does not work on Android yet; --watch starts the app again after each change".into()),
+            Some(hot::Place::Window) if o.watch => watch::watch(&app, &o, |app, o| window::start(app, o).map(Some)),
+            _ if o.watch => watch::watch(&app, &o, |app, o| run(app, o).map(|()| None)),
+            _ => run(&app, &o),
+        }
     };
     match command.as_str() {
         "new" => new::run(o.name.as_deref().ok_or("give the app a name: cargo rustui new notes")?, o.id.as_deref(), o.path.as_deref()),
-        "ios" => start(ios::run),
-        "android" => start(android::run),
+        "run" => start(window::run, Some(hot::Place::Window)),
+        "ios" => start(ios::run, Some(hot::Place::Simulator)),
+        "android" => start(android::run, None),
+        "snapshot" => start(look::snapshot, None),
+        "preview" if o.look.window => start(window::run, Some(hot::Place::Window)),
+        "preview" => start(look::preview, None),
         "devices" => doctor::devices(),
         "doctor" => doctor::run(),
         "" | "help" | "--help" | "-h" => help(),
@@ -143,11 +185,17 @@ pub fn cargo() -> Command {
 }
 
 /// Starts a `cargo build` for one crate target.
-pub fn build(app: &App, o: &Options, triple: &str, kind: &[&str]) -> Command {
+pub fn build(app: &App, o: &Options, triple: Option<&str>, kind: &[&str]) -> Command {
     let mut c = cargo();
-    c.args(["build", "--package", &app.package, "--target", triple]).args(kind);
+    c.args([if o.hot.is_some() { "rustc" } else { "build" }, "--package", &app.package]).args(kind);
+    if let Some(triple) = triple {
+        c.args(["--target", triple]);
+    }
     if o.release {
         c.arg("--release");
+    }
+    if o.hot.is_some() {
+        hot::keep_everything(&mut c);
     }
     c
 }

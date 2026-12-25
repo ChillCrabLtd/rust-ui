@@ -245,8 +245,8 @@ impl PathBinding {
 /// Where a page came from.
 #[derive(Clone)]
 enum Origin {
-    /// A link with a view of its own.
-    View(Rc<dyn Fn() -> AnyView>),
+    /// A link with a view of its own, and the identity of that link.
+    View(Id, Rc<dyn Fn() -> AnyView>),
     /// A value in the path.
     Value(PathValue),
     /// `.navigationDestination(isPresented: ..)`, by its identity.
@@ -302,6 +302,19 @@ impl Controller {
         self.pages.borrow_mut().push(page);
         self.come_in();
         self.owner.refresh();
+    }
+    /// Has the page that a link has opened show something else.
+    fn renew(&self, link: Id, new: &Rc<dyn Fn() -> AnyView>) -> bool {
+        let mut changed = false;
+        for page in &mut *self.pages.borrow_mut() {
+            if let Origin::View(id, build) = &mut page.origin
+                && *id == link
+            {
+                *build = new.clone();
+                changed = true;
+            }
+        }
+        changed
     }
     fn come_in(&self) {
         self.rest(0.0);
@@ -416,7 +429,7 @@ impl Controller {
     }
     fn view(&self, origin: &Origin) -> AnyView {
         match origin {
-            Origin::View(build) | Origin::Bound(_, build, _) => build(),
+            Origin::View(_, build) | Origin::Bound(_, build, _) => build(),
             Origin::Value(v) => {
                 let make = self.destinations.borrow().iter().rev().find(|d| d.0 == (*v.value).type_id()).map(|d| d.1.clone());
                 make.and_then(|make| make(&*v.value)).unwrap_or_else(|| {
@@ -457,8 +470,10 @@ component!([C: View] NavigationStack<C>, |this, cx| {
     let mut infos = Vec::new();
     cx.scope(("page", 0u64), |cx| pages.push(page(cx, &controller, this.root, 0, &mut infos)));
     // Pages can say what to show for the values after them.
-    let pushed = controller.pages.borrow().clone();
-    for (i, p) in pushed.iter().enumerate() {
+    let count = controller.pages.borrow().len();
+    for i in 0..count {
+        // The one before may have changed it.
+        let p = controller.pages.borrow()[i].clone();
         let content = controller.view(&p.origin);
         cx.scope(("page", p.key), |cx| pages.push(page(cx, &controller, content, i + 1, &mut infos)));
     }
@@ -1087,7 +1102,7 @@ pub struct NavigationLink<L> {
 }
 #[allow(non_snake_case)]
 pub fn NavigationLink<V: View>(label: impl IntoLabel, destination: impl Fn() -> V + 'static) -> NavigationLink<impl View> {
-    NavigationLink { label: label.into_label(), to: Origin::View(Rc::new(move || AnyView::new(destination()))) }
+    NavigationLink { label: label.into_label(), to: Origin::View(Id::ROOT, Rc::new(move || AnyView::new(destination()))) }
 }
 impl NavigationLink<()> {
     /// Leads to what `.navigationDestination(for: ..)` makes of `value`. In
@@ -1098,7 +1113,18 @@ impl NavigationLink<()> {
 }
 primitive!([L: View] NavigationLink<L>, |this, cx| {
     let controller = cx.env.nav.as_ref().map(|n| n.controller.clone());
-    let to = this.to;
+    let mut to = this.to;
+    if let Origin::View(id, build) = &mut to {
+        *id = cx.id;
+        // The page it leads to may have new code.
+        if let Some(c) = controller.as_ref().filter(|_| cx.store.everything) {
+            let changed = c.renew(cx.id, build);
+            // While the stack is built, the page follows anyway.
+            if changed && !cx.store.running.contains(&c.owner.id) {
+                c.owner.refresh();
+            }
+        }
+    }
     let push = move || {
         if let Some(c) = &controller {
             match &to {

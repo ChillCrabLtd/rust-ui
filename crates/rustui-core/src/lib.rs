@@ -24,8 +24,13 @@ pub mod format;
 pub mod geometry;
 pub mod gesture;
 pub mod host;
+#[cfg(debug_assertions)]
+mod hot;
+#[cfg(debug_assertions)]
+pub mod inspect;
 pub mod picture;
 pub mod platform;
+pub mod preview;
 pub mod resource;
 pub mod scene;
 pub mod state;

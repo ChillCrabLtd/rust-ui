@@ -183,11 +183,18 @@ pub(crate) struct Store {
     pub released: Vec<SlotId>,
     /// Appearances that views ask for. The last one counts.
     pub schemes: Vec<(Id, Option<crate::style::ColorScheme>)>,
+    #[cfg(debug_assertions)]
+    pub moved: crate::hot::Moved,
 }
 
 impl Store {
     pub fn new(host: u32) -> Self {
         Store { host, ..Store::default() }
+    }
+    /// Drops what is only there while the tree is updated.
+    pub fn recover(&mut self) {
+        (self.running, self.overlays, self.presented, self.stale) = Default::default();
+        (self.loose, self.removed, self.callbacks) = Default::default();
     }
     pub fn focused_field(&self) -> Option<&Rc<Editor>> {
         focus().filter(|f| f.host == self.host).and_then(|f| self.fields.get(&f.id))
@@ -814,6 +821,10 @@ pub(crate) struct Gesture {
 /// child wants.
 #[allow(unused_variables)]
 pub(crate) trait Element: 'static {
+    #[cfg(debug_assertions)]
+    fn name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         n.children.iter().map(|c| c.measure(p, cx)).fold(Size::ZERO, |a, b| Size::new(a.width.max(b.width), a.height.max(b.height)))
     }
@@ -1152,6 +1163,18 @@ impl<'a, 'b> BindCx<'a, 'b> {
     pub fn state<T: 'static>(&mut self, state: &mut crate::state::State<T>) {
         state.connect(&mut self.cx.entry().states, self.next);
         self.next += 1;
+    }
+    /// Whether to call [`BindCx::describe`].
+    #[cfg(debug_assertions)]
+    pub fn is_inspected(&self) -> bool {
+        crate::inspect::is_on()
+    }
+    #[cfg(debug_assertions)]
+    pub fn describe(&mut self, name: &'static str, value: impl Fn() -> String + 'static) {
+        let owner = self.cx.owner;
+        if let Some(c) = self.cx.store.components.get_mut(&owner) {
+            c.facts.push((name, Box::new(value)));
+        }
     }
     pub fn state_object<T: 'static>(&mut self, object: &mut crate::state::StateObject<T>) {
         // Counted apart from states, whose numbers are places in a list.

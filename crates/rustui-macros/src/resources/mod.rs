@@ -148,7 +148,7 @@ impl<'a> Output<'a> {
                     #catalog
                     #(#fonts)*
                     #(const _: &[u8] = ::core::include_bytes!(#watched);)*
-                    #(::core::compile_error!(#errors);)*
+                    #(const _: () = ::core::compile_error!(#errors);)*
                 }
             }
             #[allow(unused_imports)]

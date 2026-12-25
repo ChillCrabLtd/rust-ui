@@ -505,3 +505,61 @@ impl Host {
         POSTED.take().into_iter().map(|n| (text(&n), n)).map(|(text, n)| (n, text)).collect()
     }
 }
+
+impl AccessibilityTree {
+    /// The same for programs: a list of objects with the fields of a node, of
+    /// which those without a value are left out.
+    pub fn to_json(&self) -> String {
+        fn text(s: &str, out: &mut String) {
+            out.push('"');
+            for c in s.chars() {
+                match c {
+                    '"' | '\\' => out.extend(['\\', c]),
+                    c if (c as u32) < 0x20 => *out += &format!("\\u{:04x}", c as u32),
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+        }
+        fn list(nodes: &[AccessibilityNode], out: &mut String) {
+            out.push('[');
+            for (i, n) in nodes.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                let kind = n.container.map_or("element".into(), |k| format!("{k:?}").to_lowercase());
+                *out += &format!("{{\"kind\":\"{kind}\"");
+                for (name, value) in [("label", &n.label), ("value", &n.value), ("hint", &n.hint), ("identifier", &n.identifier)] {
+                    if !value.is_empty() {
+                        *out += &format!(",\"{name}\":");
+                        text(value, out);
+                    }
+                }
+                let traits = format!("{:?}", n.traits).trim_matches(['[', ']']).to_lowercase();
+                for (name, all) in [("traits", traits.split_whitespace().collect::<Vec<_>>()), ("actions", n.actions().collect())] {
+                    if !all.is_empty() {
+                        *out += &format!(",\"{name}\":[");
+                        for (i, one) in all.into_iter().enumerate() {
+                            if i > 0 {
+                                out.push(',');
+                            }
+                            text(one, out);
+                        }
+                        out.push(']');
+                    }
+                }
+                let r = n.frame;
+                *out += &format!(",\"frame\":[{:.1},{:.1},{:.1},{:.1}]", r.x0, r.y0, r.width(), r.height());
+                if !n.children.is_empty() {
+                    *out += ",\"children\":";
+                    list(&n.children, out);
+                }
+                out.push('}');
+            }
+            out.push(']');
+        }
+        let mut out = String::new();
+        list(&self.nodes, &mut out);
+        out
+    }
+}

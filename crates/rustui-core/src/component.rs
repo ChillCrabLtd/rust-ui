@@ -15,6 +15,8 @@ use std::rc::Rc;
 
 /// A view that is kept to be built again.
 trait Prototype: Any {
+    #[cfg(debug_assertions)]
+    fn name(&self) -> &'static str;
     fn build(&self, cx: &mut BuildCx);
 }
 struct Kept<V> {
@@ -22,6 +24,10 @@ struct Kept<V> {
     build: fn(V, &mut BuildCx),
 }
 impl<V: Clone + 'static> Prototype for Kept<V> {
+    #[cfg(debug_assertions)]
+    fn name(&self) -> &'static str {
+        crate::hot::name_of::<V>()
+    }
     fn build(&self, cx: &mut BuildCx) {
         (self.build)(self.view.clone(), cx);
     }
@@ -50,6 +56,14 @@ impl Outline {
 }
 
 pub(crate) struct Component {
+    /// Of its type.
+    #[cfg(debug_assertions)]
+    pub(crate) name: &'static str,
+    /// How often it has run, and what there is to say about it.
+    #[cfg(debug_assertions)]
+    pub(crate) times: u32,
+    #[cfg(debug_assertions)]
+    pub(crate) facts: Vec<crate::inspect::Fact>,
     parent: Id,
     view: Rc<dyn Prototype>,
     env: Rc<Env>,
@@ -59,7 +73,7 @@ pub(crate) struct Component {
     seen: u64,
     reads: Vec<Rc<Readers>>,
     entries: Vec<Id>,
-    children: Vec<Id>,
+    pub(crate) children: Vec<Id>,
     output: Vec<Outline>,
     messages: Vec<(Id, Message)>,
     /// Whether this or a component inside has messages.
@@ -81,13 +95,18 @@ pub(crate) struct Removed {
 impl BuildCx<'_> {
     /// Builds `view` as a component, or skips it if `same` finds nothing new.
     pub(crate) fn component<V: Clone + 'static>(&mut self, view: V, same: fn(&V, &V) -> bool, build: fn(V, &mut BuildCx)) {
-        let mut id = self.id.child(TypeId::of::<V>());
+        let mut natural = self.id.child(TypeId::of::<V>());
+        let mut id = self.identity::<V>(natural);
         // Views that share an identity, as with repeated keys, go by their order.
         while self.store.components.get(&id).is_some_and(|c| c.seen == self.run) {
-            id = id.child("again");
+            natural = natural.child("again");
+            id = self.identity::<V>(natural);
         }
         self.children.push(id);
         let clean = !self.store.everything && self.store.scope(id).needs() != Some(Mark::Build);
+        // Old and new versions of a view are equal, but do not do the same.
+        #[cfg(debug_assertions)]
+        let clean = clean && !self.store.moved.code_is_new;
         if let Some(c) = self.store.components.get_mut(&id).filter(|_| clean)
             && (Rc::ptr_eq(&c.env, &self.env) || c.env == self.env)
             && (&*c.view as &dyn Any).downcast_ref::<Kept<V>>().is_some_and(|old| same(&old.view, &view))
@@ -98,6 +117,17 @@ impl BuildCx<'_> {
         }
         let nodes = self.store.run(id, self.owner, self.run, Rc::new(Kept { view, build }), self.env.clone());
         self.out.extend(nodes);
+    }
+
+    /// The identity of the component that would have this one if the app's code
+    /// had always been the same.
+    #[cfg(debug_assertions)]
+    fn identity<V>(&mut self, natural: Id) -> Id {
+        self.store.identity_of(natural, self.run, crate::hot::name_of::<V>())
+    }
+    #[cfg(not(debug_assertions))]
+    fn identity<V>(&mut self, natural: Id) -> Id {
+        natural
     }
 
     /// Has a container above collect something. When the view runs again without
@@ -221,6 +251,13 @@ impl Store {
     pub fn build_root<V: Clone + 'static>(&mut self, view: V, build: fn(V, &mut BuildCx), env: Rc<Env>) -> Vec<Node> {
         self.run(Id::ROOT, Id::ROOT, 0, Rc::new(Kept { view, build }), env)
     }
+    /// Has the root component show something else from now on.
+    #[cfg(debug_assertions)]
+    pub fn set_root<V: Clone + 'static>(&mut self, view: V, build: fn(V, &mut BuildCx)) {
+        if let Some(c) = self.components.get_mut(&Id::ROOT) {
+            c.view = Rc::new(Kept { view, build });
+        }
+    }
     pub fn set_root_env(&mut self, env: Rc<Env>) {
         if let Some(c) = self.components.get_mut(&Id::ROOT) {
             c.env = env;
@@ -254,6 +291,12 @@ impl Store {
         let run = self.runs;
         let (reads, entries, children) = (Vec::new(), Vec::new(), Vec::new());
         let new = Component {
+            #[cfg(debug_assertions)]
+            name: view.name(),
+            #[cfg(debug_assertions)]
+            times: self.components.get(&id).map_or(0, |c| c.times) + 1,
+            #[cfg(debug_assertions)]
+            facts: Vec::new(),
             parent,
             view: view.clone(),
             env: env.clone(),
@@ -268,6 +311,10 @@ impl Store {
             asleep: IdMap::default(),
         };
         let mut old = self.components.insert(id, new);
+        #[cfg(debug_assertions)]
+        if let Some(c) = &old {
+            self.compare_with(c, run);
+        }
         if let Some(c) = &mut old {
             c.reads.iter().for_each(|r| r.forget(scope));
             let asleep = std::mem::take(&mut c.asleep);

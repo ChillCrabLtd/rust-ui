@@ -14,7 +14,7 @@ use crate::resource::{Content, Locale, LocalizedStringResource, Part};
 use crate::scene::DrawOp;
 use crate::style::*;
 use crate::text::{GlyphRun, PICTURE, Paragraph, ShapedSpan, TextLayout, TextSystem};
-use crate::view::{component, primitive};
+use crate::view::{IntoText, component, primitive};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -29,8 +29,8 @@ pub struct Text {
     pieces: Vec<(LocalizedStringResource, AttributeContainer)>,
 }
 #[allow(non_snake_case)]
-pub fn Text(content: impl Into<LocalizedStringResource>) -> Text {
-    Text { pieces: vec![(content.into(), AttributeContainer::default())] }
+pub fn Text(content: impl IntoText) -> Text {
+    Text { pieces: vec![(content.into_text(), AttributeContainer::default())] }
 }
 macro_rules! attributes {
     ($($(#[$doc:meta])* $name:ident($($arg:ident: $ty:ty)?) $field:ident = $value:expr;)*) => {$(

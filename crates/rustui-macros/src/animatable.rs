@@ -1,10 +1,11 @@
+use crate::check;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
-use syn::{ItemStruct, Result};
+use syn::Result;
 
 /// Makes a struct `Animatable` by all its fields but the ignored ones.
 pub fn expand(item: TokenStream) -> Result<TokenStream> {
-    let mut item: ItemStruct = syn::parse2(item)?;
+    let mut item = check::a_struct("animatable", &item)?;
     let mut fields = Vec::new();
     let is_view = item.attrs.iter().any(|a| a.path().is_ident("view"));
     for f in &mut item.fields {
@@ -29,7 +30,9 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
     let make = (!is_view && matches!(item.fields, syn::Fields::Named(_))).then(|| {
         let (vis, doc) = (&item.vis, format!("Creates a [`struct@{name}`]."));
         let (names, types): (Vec<_>, Vec<_>) = item.fields.iter().map(|f| (&f.ident, &f.ty)).unzip();
+        let labels = check::labels(name, &item.generics, &names.iter().filter_map(|n| n.as_ref()).collect::<Vec<_>>());
         quote! {
+            #labels
             #[doc = #doc]
             #[allow(non_snake_case, clippy::too_many_arguments, dead_code)]
             #vis fn #name #impl_generics (#(#names: #types),*) -> #name #ty_generics #bounds {

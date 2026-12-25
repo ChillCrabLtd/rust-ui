@@ -383,3 +383,20 @@ fn accessibility_reads_like_swift() {
         assert!(format!("{:?}", h.accessibility()).contains(expected), "{action:?}");
     }
 }
+
+#[test]
+fn views_of_an_app_have_labels_too() {
+    #[view]
+    struct Pair<T: std::fmt::Display + Clone + 'static> {
+        first_name: String,
+        // As some of RustUI's own views have.
+        spacing: T,
+    }
+    impl<T: std::fmt::Display + Clone + 'static> View for Pair<T> {
+        fn body(self) -> impl View {
+            Text(format!("{} {}", self.first_name, self.spacing))
+        }
+    }
+    same(|| ui! { Pair(firstName: "A", spacing: 4) }, || Text("A 4"));
+    same(|| ui! { Pair("A", spacing: 4).padding(8) }, || Text("A 4").padding(8));
+}

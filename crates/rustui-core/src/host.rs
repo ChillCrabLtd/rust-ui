@@ -104,6 +104,31 @@ impl Host {
         }
     }
 
+    /// Shows the same with new code. Views keep their state if they are still
+    /// there, in the same order.
+    #[cfg(debug_assertions)]
+    pub fn set_root<V: View>(&mut self, root: impl Fn() -> V + 'static) {
+        self.root = Rc::new(move || AnyView::new(root()));
+        self.store.set_root(self.root.clone(), build_root);
+        self.store.moved.code_is_new = true;
+        state::invalidate();
+    }
+
+    /// Goes on after a view or an action has panicked, with the state as it was
+    /// then. If the cause is still there, the next frame panics again.
+    pub fn recover(&mut self) {
+        state::recover();
+        self.contest = Contest::default();
+        self.store.recover();
+        self.accessibility = None;
+        state::invalidate();
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
     /// Runs every body for every update, as if nothing could be reused. The
     /// result must look the same; tests compare the two.
     #[doc(hidden)]
@@ -329,6 +354,8 @@ impl Host {
                 break;
             }
         }
+        #[cfg(debug_assertions)]
+        self.store.end_new_code();
         if focus().is_some_and(|f| f.host == self.store.host && !self.store.fields.contains_key(&f.id)) {
             set_focus(None);
         }
@@ -365,8 +392,7 @@ impl Host {
             env.insert(self.phase.clone(), TypeId::of::<ScenePhase>());
             let env = Rc::new(env);
             if tree.children.is_empty() {
-                let root = |root: Rc<dyn Fn() -> AnyView>, cx: &mut BuildCx| cx.scope("root", |cx| views::VStack(root()).build(cx));
-                tree.children = self.store.build_root(self.root.clone(), root, env);
+                tree.children = self.store.build_root(self.root.clone(), build_root, env);
             } else if self.store.everything || !self.store.is_root_env(&env) {
                 self.store.set_root_env(env);
             }
@@ -527,6 +553,10 @@ impl Drop for Host {
     fn drop(&mut self) {
         state::unmark_all(self.store.host);
     }
+}
+
+fn build_root(root: Rc<dyn Fn() -> AnyView>, cx: &mut BuildCx) {
+    cx.scope("root", |cx| views::VStack(root()).build(cx));
 }
 
 /// The app's content inside the safe area, and presented content above it.

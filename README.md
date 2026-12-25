@@ -79,17 +79,61 @@ cargo install --git https://github.com/ChillCrabLtd/rust-ui cargo-rustui
 cargo rustui doctor              # what this computer still needs
 cargo rustui new notes
 cd notes
-cargo run                        # in a desktop window
-cargo rustui ios                 # in an iOS simulator
+cargo rustui run --hot           # in a desktop window
+cargo rustui ios --hot           # in an iOS simulator
 cargo rustui android             # on a connected device or emulator
 ```
 
-`--watch` builds and starts the app again whenever you save a file. The title, identifier, orientations and permissions are in `Cargo.toml`, and the icon is `resources/icon.png`. There is no Xcode or Gradle project to maintain.
+With `--hot`, what you save shows up in the running app in about a second, and the app keeps its state, its pages and its scroll positions. That goes for the bodies of views and all other functions, and for colours, translations and images. When the fields of a type have changed, the app starts again by itself. `--hot` needs a Mac; `--watch` works everywhere, and always starts the app again. If the app panics in a debug build, it shows the message and the line, and goes on once the code is right.
+
+Without `--hot` and `--watch`, `ios` and `android` make optimised builds. The title, identifier, orientations and permissions are in `Cargo.toml`, and the icon is `resources/icon.png`. There is no Xcode or Gradle project to maintain.
 
 | Platform | Needs |
 | --- | --- |
 | iOS simulator | Xcode, `rustup target add aarch64-apple-ios-sim` |
 | Android | SDK, NDK and build tools, a JDK, `rustup target add aarch64-linux-android` |
+
+### Look at a screen without running the app
+
+A function with `#[preview]` returns a view with examples in it. It is not part of release builds.
+
+```rust
+#[preview]
+fn empty_list() -> impl View {
+    NoteList(vec![])
+}
+```
+
+```sh
+cargo rustui preview --watch     # draws all previews, light and dark, after each change
+cargo rustui preview empty --window --hot
+cargo rustui snapshot --size iphone,ipad --scheme light,dark --language en,vi
+cargo rustui snapshot --do 'tap "Add"; type "Milk"; return; scroll down' --tree
+```
+
+`snapshot` draws the app itself, after the steps you give it, into PNG files whose paths it prints. `--tree` or `--json` describe what is on screen, and `--views` lists the views with their state and how often each has run. `cargo rustui help` has the rest.
+
+### Test it
+
+Tests use the app like a person does. They find views by their label or `.accessibilityIdentifier`, and need no window:
+
+```rust
+use rustui::TestApp;
+
+#[test]
+fn adding_a_note() {
+    let mut app = TestApp::new(|| App());
+    app.tap("New note");
+    app.type_text("Milk\n");
+    assert!(app.shows("1 note"));
+    app.scroll_to("Settings");
+    app.assert_picture("tests/pictures/notes.png");
+}
+```
+
+`TestApp::on` takes another device, language, appearance or text size. `app.save("notes.png")` writes a screenshot, `app.wait_for("Loaded")` waits for work on other threads, and `RUSTUI_UPDATE=1 cargo test` makes the pictures to compare with.
+
+### Showcase
 
 The [showcase](examples/showcase) app shows what RustUI can do so far. In a copy of this repository, run it with `cargo run -p showcase` or `cargo rustui ios`.
 
@@ -111,7 +155,8 @@ The [showcase](examples/showcase) app shows what RustUI can do so far. In a copy
 - **Gestures:** tap, long press, drag, pinch and turn, alone or combined, `#[gesture_state]`, pictures that zoom, drag and drop, haptic feedback on iOS
 - **Motion:** springs that keep their speed, transitions, phases and keyframes, rolling digits, `#[animatable]` shapes and views, matched geometry, pages that grow out of a card
 - **Accessibility:** VoiceOver on iOS, text sizes, bold text, contrast, less motion and transparency, right-to-left languages, numbers and dates as each language writes them
-- **Testing:** drive an app, take screenshots and check labels, contrast and touch areas in ordinary tests, without a window
+- **Tools:** new code in the running app, previews, screenshots and scripts from the command line, mistakes in `ui!` explained at the word that is wrong, completion in editors with rust-analyzer
+- **Testing:** use an app, compare pictures and check labels, contrast and touch areas in ordinary tests, without a window
 
 ## Status
 

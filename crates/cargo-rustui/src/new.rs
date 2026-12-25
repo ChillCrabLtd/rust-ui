@@ -57,7 +57,7 @@ pub fn run(name: &str, id: Option<&str>, path: Option<&Path>) -> Result<()> {
         manifest += "\n# Keeps the app apart from the workspace around it.\n[workspace]\n";
     }
     write(&dir.join("Cargo.toml"), &manifest)?;
-    println!("Created {package}. To run it:\n\n  cd {}\n  cargo rustui ios      # or android, or cargo run for a window", dir.display());
+    println!("Created {package}. To run it:\n\n  cd {}\n  cargo rustui run --hot      # in a window; or ios --hot, or android", dir.display());
     Ok(())
 }
 

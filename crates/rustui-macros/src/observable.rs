@@ -1,15 +1,16 @@
+use crate::check;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{Error, Fields, ItemStruct, Path, Result, Token, punctuated::Punctuated, spanned::Spanned};
+use syn::{Error, Fields, Path, Result, Token, punctuated::Punctuated, spanned::Spanned};
 
 pub fn expand(item: TokenStream) -> Result<TokenStream> {
-    let mut item: ItemStruct = syn::parse2(item)?;
+    let mut item = check::a_struct("observable", &item)?;
     if !item.generics.params.is_empty() {
         return Err(Error::new(item.generics.span(), "#[observable] does not support generics"));
     }
     let named = match std::mem::replace(&mut item.fields, Fields::Unit) {
         Fields::Named(n) => n.named,
-        f => return Err(Error::new(f.span(), "#[observable] needs named fields")),
+        f => return Err(Error::new(f.span(), "#[observable] needs fields with names, as in `struct Cart { items: Vec<Item> }`")),
     };
     let (mut defaults, mut debugs) = (false, false);
     let mut attrs = Vec::new();
@@ -48,6 +49,7 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
         fields.push(f);
         names.push(field);
     }
+    let labels = check::labels(name, &item.generics, &names.iter().collect::<Vec<_>>());
     let default = defaults.then(|| {
         let empty = names.iter().map(|_| quote!(::core::default::Default::default()));
         // Text parameters are generic, which `default()` cannot decide.
@@ -65,6 +67,7 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
     });
     let (doc, storage_doc) = (format!("Creates a [`struct@{name}`]."), format!("The fields of a [`struct@{name}`]."));
     Ok(quote! {
+        #labels
         #(#attrs)*
         #vis struct #name { fields: ::std::rc::Rc<#storage> }
 

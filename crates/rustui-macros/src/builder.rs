@@ -1,13 +1,15 @@
 //! Translates SwiftUI-like syntax to plain rustui calls, token by token.
 
+use crate::check;
 use proc_macro2::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree as T};
-use quote::{ToTokens, format_ident, quote};
-use std::collections::BTreeSet;
+use quote::{ToTokens, format_ident, quote, quote_spanned};
+use std::collections::BTreeMap;
 use syn::{Error, Result};
 
-pub fn expand(input: TokenStream) -> Result<TokenStream> {
-    let views = views(input)?;
-    Ok(quote!({ #views }))
+pub fn expand(input: TokenStream) -> TokenStream {
+    let views = views(input).unwrap_or_else(check::wrong);
+    let mistakes = check::reported();
+    quote!({ #mistakes #views })
 }
 
 struct Parser {
@@ -49,10 +51,24 @@ impl Parser {
     fn span(&self) -> Span {
         self.peek().or(self.tokens.last()).map_or(Span::call_site(), |t| t.span())
     }
+    /// Skips what is left of a view that started at `from`.
+    fn recover(&mut self, from: usize) {
+        self.at = self.at.max(from + 1);
+        while let Some(t) = self.peek() {
+            let starts = ident(Some(t)).is_some_and(|i| is_type_name(i) || ["if", "for", "match", "let"].iter().any(|w| i == w));
+            if starts || is_punct(Some(t), ';') || is_punct(Some(t), ',') {
+                break;
+            }
+            self.at += 1;
+        }
+    }
     /// Everything up to the next brace group.
     fn until_brace(&mut self) -> TokenStream {
         let mut out = TokenStream::new();
-        while let Some(t) = self.peek() {
+        let missing = check::missing_brace(&self.tokens[self.at..]).map(|i| self.at + i);
+        while Some(self.at) != missing
+            && let Some(t) = self.peek()
+        {
             if matches!(t, T::Group(g) if g.delimiter() == Delimiter::Brace) {
                 break;
             }
@@ -62,10 +78,10 @@ impl Parser {
     }
 }
 
-fn is_punct(t: Option<&T>, c: char) -> bool {
+pub fn is_punct(t: Option<&T>, c: char) -> bool {
     matches!(t, Some(T::Punct(p)) if p.as_char() == c)
 }
-fn ident(t: Option<&T>) -> Option<&Ident> {
+pub fn ident(t: Option<&T>) -> Option<&Ident> {
     if let Some(T::Ident(i)) = t { Some(i) } else { None }
 }
 fn is_type_name(i: &Ident) -> bool {
@@ -73,7 +89,7 @@ fn is_type_name(i: &Ident) -> bool {
 }
 
 /// `camelCase` to `snake_case`; names already in Rust style are unchanged.
-fn snake(name: &str) -> String {
+pub fn snake(name: &str) -> String {
     // Abbreviations do not follow the rule.
     match name {
         "rotation3DEffect" => return "rotation_3d_effect".into(),
@@ -91,6 +107,9 @@ fn snake(name: &str) -> String {
     out
 }
 fn renamed(i: &Ident) -> Ident {
+    if check::is_completed(i) {
+        return i.clone();
+    }
     Ident::new_raw_if_needed(&snake(&i.to_string()), i.span())
 }
 trait RawIdent {
@@ -109,6 +128,9 @@ impl RawIdent for Ident {
 
 /// A sequence of views, combined the way SwiftUI's ViewBuilder does.
 fn views(ts: TokenStream) -> Result<TokenStream> {
+    sequence(ts, item)
+}
+fn sequence(ts: TokenStream, item: fn(&mut Parser) -> Result<TokenStream>) -> Result<TokenStream> {
     let mut p = Parser::new(ts);
     let mut lets = TokenStream::new();
     let mut items = Vec::new();
@@ -116,22 +138,38 @@ fn views(ts: TokenStream) -> Result<TokenStream> {
         if is_punct(p.peek(), ';') || is_punct(p.peek(), ',') {
             p.at += 1;
         } else if p.word("let") {
-            let mut statement = TokenStream::new();
-            loop {
-                let Some(t) = p.next() else { return Err(Error::new(p.span(), "this `let` needs a `;`")) };
-                let end = is_punct(Some(&t), ';');
-                statement.extend([t]);
-                if end {
-                    break;
-                }
-            }
-            lets.extend(rust(statement)?);
+            lets.extend(rust(statement(&mut p))?);
         } else {
-            items.push(view(&mut p)?);
+            let from = p.at;
+            items.push(item(&mut p).unwrap_or_else(|e| {
+                p.recover(from);
+                check::wrong(e)
+            }));
         }
     }
     let combined = combine(items);
     Ok(if lets.is_empty() { combined } else { quote!({ #lets #combined }) })
+}
+
+/// A `let` with its semicolon, which is put there if it is missing.
+fn statement(p: &mut Parser) -> TokenStream {
+    let (start, mut out) = (p.span(), TokenStream::new());
+    while let Some(t) = p.peek().cloned() {
+        // The next line starts with a view.
+        let is_view = ident(Some(&t)).is_some_and(is_type_name) && matches!(p.look(1), Some(T::Group(_)));
+        if is_view && !matches!(&p.tokens[p.at - 1], T::Punct(_)) && check::line(t.span()) != check::line(p.tokens[p.at - 1].span()) {
+            break;
+        }
+        p.at += 1;
+        let end = is_punct(Some(&t), ';');
+        out.extend([t]);
+        if end {
+            return out;
+        }
+    }
+    check::report(start, "this `let` needs a `;` at its end");
+    out.extend([T::Punct(Punct::new(';', Spacing::Alone))]);
+    out
 }
 
 fn combine(mut items: Vec<TokenStream>) -> TokenStream {
@@ -144,6 +182,15 @@ fn combine(mut items: Vec<TokenStream>) -> TokenStream {
         [one] => one.clone(),
         many => quote!((#(#many,)*)),
     }
+}
+
+/// A view among others. If it may be something else, that is checked by itself:
+/// what is around it would not be a view either, and Rust would say that too.
+fn item(p: &mut Parser) -> Result<TokenStream> {
+    let known = ident(p.peek()).is_some_and(|i| check::is_known(&i.to_string()) || ["if", "match", "for"].iter().any(|w| i == w));
+    let span = p.span();
+    let view = view(p)?;
+    Ok(if known { view } else { quote_spanned!(span=> ::rustui::view::given(#view)) })
 }
 
 fn view(p: &mut Parser) -> Result<TokenStream> {
@@ -161,9 +208,8 @@ fn view(p: &mut Parser) -> Result<TokenStream> {
         }
         p.at += 1;
         let items = rust(p.until_brace())?;
-        let body = brace(p, "a loop body")?;
         // Plain loops have nothing but the position to identify items by.
-        let f = closure(quote!(|(_, #pattern)|), views(body.stream())?);
+        let f = closure(quote!(|(_, #pattern)|), block(p, "for")?);
         return Ok(quote!(::rustui::views_api::ForEachBy(::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#items)), |(i, _)| *i, #f)));
     }
     if let Some(g) = p.group(Delimiter::Brace) {
@@ -188,15 +234,24 @@ fn brace(p: &mut Parser, what: &str) -> Result<Group> {
     p.group(Delimiter::Brace).ok_or_else(|| Error::new(span, format!("expected {what} in braces")))
 }
 
+/// The views in braces after `if` and the like.
+fn block(p: &mut Parser, what: &str) -> Result<TokenStream> {
+    if let Some(g) = p.group(Delimiter::Brace) {
+        return views(g.stream());
+    }
+    check::report(p.span(), format!("the views of `{what}` go in braces: `{what} .. {{ .. }}`"));
+    if p.done() { Ok(quote!(())) } else { item(p) }
+}
+
 fn conditional(p: &mut Parser) -> Result<TokenStream> {
     p.at += 1;
     let condition = rust(p.until_brace())?;
-    let yes = views(brace(p, "the views to show")?.stream())?;
+    let yes = block(p, "if")?;
     if !p.word("else") {
         return Ok(quote!(if #condition { ::core::option::Option::Some(#yes) } else { ::core::option::Option::None }));
     }
     p.at += 1;
-    let no = if p.word("if") { conditional(p)? } else { views(brace(p, "the views to show otherwise")?.stream())? };
+    let no = if p.word("if") { conditional(p)? } else { block(p, "else")? };
     Ok(quote!(if #condition { ::rustui::view::Either::Left(#yes) } else { ::rustui::view::Either::Right(#no) }))
 }
 
@@ -214,7 +269,7 @@ fn match_view(p: &mut Parser) -> Result<TokenStream> {
         q.at += 2;
         let value = match q.group(Delimiter::Brace) {
             Some(g) => views(g.stream())?,
-            None => view(&mut q)?,
+            None => item(&mut q)?,
         };
         if is_punct(q.peek(), ',') {
             q.at += 1;
@@ -236,7 +291,12 @@ fn match_view(p: &mut Parser) -> Result<TokenStream> {
 fn primary(p: &mut Parser) -> Result<TokenStream> {
     let span = p.span();
     let Some(first) = ident(p.peek()).cloned() else {
-        return Err(Error::new(span, "expected a view"));
+        return Err(match p.peek() {
+            Some(T::Literal(l)) if l.to_string().starts_with('"') => Error::new(span, format!("text is shown with a view: `Text({l})`")),
+            Some(T::Literal(l)) => Error::new(span, format!("this is not a view; `Text(\"{l}\")` shows it")),
+            Some(T::Punct(d)) if d.as_char() == '.' => Error::new(span, "a modifier needs a view before it"),
+            _ => Error::new(span, "expected a view"),
+        });
     };
     p.at += 1;
     let mut path = first.to_token_stream();
@@ -274,16 +334,57 @@ fn primary(p: &mut Parser) -> Result<TokenStream> {
         p.at += 3;
         blocks.push((snake(&name.to_string()), g.stream()));
     }
+    let name = last.to_string();
+    if trailing.is_none() && check::needs_braces(&name) {
+        return Err(Error::new(last.span(), format!("the views of `{name}` go in braces: `{name} {{ .. }}`")));
+    }
     if args.is_none() && trailing.is_none() {
         return Ok(path);
     }
     let args = match &args {
-        Some(g) => arguments(g.stream()),
+        Some(g) => check::arguments(&name, arguments(g.stream())),
         None => Vec::new(),
     };
-    let name = last.to_string();
     let path = if simple { quote!(#first) } else { path };
+    if !check::is_known(&name) {
+        return own_view(path, args, trailing.map(|g| g.stream()), blocks);
+    }
     constructor(&name, path, args, trailing.map(|g| g.stream()), blocks)
+}
+
+/// Says that the parentheses of the last call are those in the code, where
+/// editors look for them.
+fn in_place(call: TokenStream, parentheses: Option<Span>) -> TokenStream {
+    let mut tokens: Vec<T> = call.into_iter().collect();
+    if let (Some(T::Group(g)), Some(span)) = (tokens.last_mut(), parentheses) {
+        g.set_span(span);
+    }
+    tokens.into_iter().collect()
+}
+
+/// A view of the app. Its labels are the names of its fields, in their order.
+fn own_view(path: TokenStream, args: Vec<Arg>, body: Option<TokenStream>, blocks: Vec<(String, TokenStream)>) -> Result<TokenStream> {
+    let labels: Vec<TokenStream> = args
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| {
+            let l = a.label.as_ref()?;
+            let (l, is_at) = (renamed(l), Ident::new("is_at", l.span()));
+            let place = Literal::usize_suffixed(i);
+            Some(quote_spanned!(l.span()=> labels.#l.#is_at::<#place>();))
+        })
+        .collect();
+    let args = args.into_iter().map(|a| Arg { label: None, ..a }).collect();
+    let span = path.clone().into_iter().last().map_or(Span::call_site(), |t| t.span());
+    let view = constructor("", path, args, body, blocks)?.into_iter().map(|t| match t {
+        T::Group(mut g) => {
+            g.set_span(span);
+            T::Group(g)
+        }
+        t => t,
+    });
+    let view: TokenStream = view.collect();
+    Ok(if labels.is_empty() { view } else { quote!(::rustui::view::labelled(#view, |labels| { #(#labels)* })) })
 }
 
 /// `Color.blue` and `Font.system(..)`, written with a dot as in Swift.
@@ -318,9 +419,11 @@ fn static_member(ty: &Ident, p: &mut Parser) -> Result<Option<TokenStream>> {
 
 /// `Type::NAME` or `Type::name(args)`.
 fn member(ty: TokenStream, name: &Ident, args: Option<Group>) -> Result<TokenStream> {
-    let args = args.map(|g| arguments(g.stream())).unwrap_or_default();
+    let args = args.map(|g| check::arguments(&format!("{ty}.{name}"), arguments(g.stream()))).unwrap_or_default();
     if args.is_empty() {
-        let c = Ident::new(&snake(&name.to_string()).to_uppercase(), name.span());
+        // `.blue`, or `.BLUE` as an editor may complete it.
+        let is_constant = check::is_completed(name) || !name.to_string().contains(|c: char| c.is_ascii_lowercase());
+        let c = if is_constant { name.clone() } else { Ident::new(&snake(&name.to_string()).to_uppercase(), name.span()) };
         return Ok(quote!(#ty::#c));
     }
     let f = renamed(name);
@@ -378,11 +481,14 @@ fn named_by_labels(ty: &TokenStream, f: &Ident, args: &[Arg]) -> Result<Option<T
     }))
 }
 
-struct Arg {
-    label: Option<Ident>,
-    value: TokenStream,
+pub struct Arg {
+    pub label: Option<Ident>,
+    pub value: TokenStream,
 }
 impl Arg {
+    pub fn span(&self) -> Span {
+        self.label.as_ref().map(Ident::span).or(self.value.clone().into_iter().next().map(|t| t.span())).unwrap_or(Span::call_site())
+    }
     fn label(&self, l: &str) -> bool {
         self.label.as_ref().is_some_and(|i| snake(&i.to_string()) == l)
     }
@@ -400,7 +506,11 @@ impl Arg {
     /// The argument as Rust, resolving `.name` for the position it is in.
     fn value(&self, callee: &str, label: &str) -> Result<TokenStream> {
         let label = if label.is_empty() { self.name() } else { label.to_string() };
-        argument(self.value.clone(), dot_type(callee, &label))
+        let value = argument(self.value.clone(), dot_type(callee, &label)).unwrap_or_else(check::wrong);
+        // As with views, a label that is none spoils nothing else.
+        let is_label = label.is_empty() && matches!(callee, "Button" | "Toggle" | "Stepper" | "NavigationLink" | "Menu" | "Link" | "ShareLink");
+        let is_expression = is_label && ident(self.value.clone().into_iter().next().as_ref()).is_some_and(|i| i != "move");
+        Ok(if is_expression { quote_spanned!(self.span()=> ::rustui::view::given_label(#value)) } else { value })
     }
 }
 
@@ -543,6 +653,8 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("navigation_bar_title_display_mode", _) => "TitleDisplayMode",
         ("presentation_detents", _) => "PresentationDetent",
         ("rotation_effect" | "hue_rotation", _) | (_, "angle" | "start_angle" | "end_angle" | "minimum_angle_delta") => "Angle",
+        // `.constant(true)`
+        (_, "is_on" | "is_presented" | "selection" | "text") | ("Slider" | "Stepper", "value") => "Binding",
         _ => return None,
     })
 }
@@ -552,7 +664,7 @@ fn is_mark(callee: &str) -> bool {
     ["BarMark", "LineMark", "AreaMark", "PointMark", "RuleMark", "SectorMark"].contains(&callee)
 }
 /// Labels that are set with a method after construction.
-fn is_setter(callee: &str, label: &str) -> bool {
+pub fn is_setter(callee: &str, label: &str) -> bool {
     // All that a mark of a chart has is named.
     if is_mark(callee) {
         return true;
@@ -807,11 +919,19 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
 fn postfix(p: &mut Parser, mut out: TokenStream) -> Result<TokenStream> {
     while is_punct(p.peek(), '.') && !is_punct(p.look(1), '.') {
         let dot = p.next();
-        let Some(name) = ident(p.peek()).cloned() else {
+        let Some(name) = ident(p.peek()).filter(|i| !is_type_name(i)).cloned() else {
             // A tuple index.
-            out.extend(dot);
-            out.extend(p.next());
-            continue;
+            if matches!(p.peek(), Some(T::Literal(_))) {
+                out.extend(dot);
+                out.extend(p.next());
+                continue;
+            }
+            if check::in_editor() {
+                out.extend(dot);
+                break;
+            }
+            check::report(dot.map_or(Span::call_site(), |d| d.span()), "expected a modifier after this dot");
+            break;
         };
         p.at += 1;
         let args = p.group(Delimiter::Parenthesis);
@@ -820,6 +940,7 @@ fn postfix(p: &mut Parser, mut out: TokenStream) -> Result<TokenStream> {
             out = quote!(#out.#name);
             continue;
         }
+        let parentheses = args.as_ref().map(Group::span);
         let args = args.map(|g| arguments(g.stream())).unwrap_or_default();
         // `{ actions } message: { text }`.
         const SECOND: [&str; 5] = ["message", "animation", "keyframes", "onPressingChanged", "isTargeted"];
@@ -832,9 +953,29 @@ fn postfix(p: &mut Parser, mut out: TokenStream) -> Result<TokenStream> {
             }
             _ => None,
         };
-        out = modifier(out, &renamed(&name), args, trailing, second)?;
+        let (name, args) = known_modifier(name, args);
+        out = modifier(out, &renamed(&name), args, trailing, second).unwrap_or_else(check::wrong);
+        out = in_place(out, parentheses);
     }
     Ok(out)
+}
+
+/// Checks how a modifier is written. One that nobody knows may still be a
+/// method, but then `.name` in its arguments stands for nothing.
+fn known_modifier(name: Ident, args: Vec<Arg>) -> (Ident, Vec<Arg>) {
+    let f = snake(&name.to_string());
+    if check::is_known(&f) {
+        return (name, check::arguments(&f, args));
+    }
+    let lost = |a: &Arg| is_punct(a.value.clone().into_iter().next().as_ref(), '.') && dot_type(&f, &a.name()).is_none();
+    match check::meant(&f) {
+        Some(meant) if args.iter().any(lost) && !check::in_editor() => {
+            check::report(name.span(), format!("there is no modifier `.{name}`; did you mean `.{meant}`?"));
+            let name = Ident::new(meant, name.span());
+            (name, check::arguments(&snake(meant), args))
+        }
+        _ => (name, args),
+    }
 }
 
 fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>, message: Option<Group>) -> Result<TokenStream> {
@@ -1173,7 +1314,8 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             quote!(#out.environment_value(#(#v),*))
         }
         "visual_effect" | "scroll_transition" if body.is_some() => {
-            let effect = view_closure(body.unwrap_or_default())?;
+            let (params, body) = parameters(body.unwrap_or_default());
+            let effect = closure(quote!(|#params|), sequence(body, view)?);
             quote!(#out.#f(#effect))
         }
         // `.task { .. }` and `.task(id: value) { .. }`
@@ -1259,12 +1401,16 @@ fn view_closure(body: TokenStream) -> Result<TokenStream> {
 /// A `move` closure with its own copies of the fields of `self` it mentions, so
 /// several closures can use the same field and each can run more than once.
 fn closure(bars: TokenStream, body: TokenStream) -> TokenStream {
-    let mut fields = BTreeSet::new();
+    // An editor knows what follows `self.` if that is still there.
+    if check::in_editor() {
+        return quote!(move #bars #body);
+    }
+    let mut fields = BTreeMap::new();
     let body = capture(body, &mut fields);
     if fields.is_empty() {
         return quote!(move #bars #body);
     }
-    let names: Vec<Ident> = fields.iter().map(|f| Ident::new(f, Span::call_site())).collect();
+    let names: Vec<Ident> = fields.into_values().collect();
     let locals: Vec<Ident> = names.iter().map(local).collect();
     quote!({
         #(let #locals = ::core::clone::Clone::clone(&self.#names);)*
@@ -1279,7 +1425,7 @@ fn local(field: &Ident) -> Ident {
     format_ident!("__self_{}", field, span = field.span())
 }
 
-fn capture(ts: TokenStream, fields: &mut BTreeSet<String>) -> TokenStream {
+fn capture(ts: TokenStream, fields: &mut BTreeMap<String, Ident>) -> TokenStream {
     let tokens: Vec<T> = ts.into_iter().collect();
     let mut out = Vec::with_capacity(tokens.len());
     let mut i = 0;
@@ -1289,7 +1435,7 @@ fn capture(ts: TokenStream, fields: &mut BTreeSet<String>) -> TokenStream {
             && ident(tokens.get(i + 2)).is_some()
             && !matches!(tokens.get(i + 3), Some(T::Group(g)) if g.delimiter() == Delimiter::Parenthesis);
         if is_field && let Some(name) = ident(tokens.get(i + 2)) {
-            fields.insert(name.to_string());
+            fields.entry(name.to_string()).or_insert_with(|| name.clone());
             out.push(T::Ident(local(name)));
             i += 3;
             continue;
@@ -1331,6 +1477,11 @@ fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStream> {
             let value = postfix(&mut rest, head)?;
             let tail = rust(rest.tokens[rest.at.min(rest.tokens.len())..].iter().cloned().collect())?;
             Ok(quote!(#value #tail))
+        }
+        // An editor is about to show what `.` can be.
+        (Some(T::Punct(p)), None) if p.as_char() == '.' && check::in_editor() => {
+            let ty = dot.map(|ty| Ident::new(ty, p.span()));
+            Ok(quote!(#ty::))
         }
         (Some(T::Literal(l)), _) => {
             let head = interpolate(l, dot == Some(TEXT) && tokens.len() == 1)?;
@@ -1450,7 +1601,7 @@ fn interpolate(l: &Literal, translate: bool) -> Result<TokenStream> {
     }
     if translate {
         let key = syn::LitStr::new(&key, l.span());
-        return Ok(quote!(::rustui::resource::LocalizedStringResource::interpolated(#key, {
+        return Ok(quote_spanned!(l.span()=> ::rustui::resource::LocalizedStringResource::interpolated(#key, {
             #[allow(unused_imports)]
             use ::rustui::resource::{NumberArgument, ResourceArgument, TextArgument};
             ::std::vec![#({
@@ -1461,7 +1612,7 @@ fn interpolate(l: &Literal, translate: bool) -> Result<TokenStream> {
         })));
     }
     let format = syn::LitStr::new(&format, l.span());
-    Ok(quote!(::std::format!(#format #(, #values)*)))
+    Ok(quote_spanned!(l.span()=> ::std::format!(#format #(, #values)*)))
 }
 /// Separates `:.2` from the expression before it, ignoring `::`.
 fn split_spec(code: &str) -> (&str, &str) {

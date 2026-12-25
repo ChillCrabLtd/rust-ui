@@ -1,6 +1,7 @@
+use crate::check;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
-use syn::{Expr, Fields, ItemStruct, Result, Type, spanned::Spanned};
+use syn::{Expr, Fields, Result, Type, spanned::Spanned};
 
 enum Kind {
     Plain,
@@ -18,11 +19,11 @@ enum Kind {
 
 pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> {
     let animatable = attribute.to_string() == "animatable";
-    let mut item: ItemStruct = syn::parse2(item)?;
+    let mut item = check::a_struct("view", &item)?;
     let named = match std::mem::replace(&mut item.fields, Fields::Unit) {
         Fields::Named(n) => n.named,
         Fields::Unit => Default::default(),
-        f @ Fields::Unnamed(_) => return Err(syn::Error::new(f.span(), "#[view] needs named fields")),
+        f @ Fields::Unnamed(_) => return Err(syn::Error::new(f.span(), "#[view] needs fields with names, as in `struct Card { title: String }`")),
     };
     let mut fields = Vec::new();
     let mut params = Vec::new();
@@ -30,6 +31,8 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
     let mut states = Vec::new();
     let mut values = Vec::new();
     let mut binds = Vec::new();
+    let mut labels = Vec::new();
+    let mut shown = Vec::new();
     if animatable {
         binds.push(quote!(*self = cx.animated(&*self);));
     }
@@ -37,8 +40,23 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
     let mut inputs = Vec::new();
     let names: Vec<syn::Ident> = named.iter().filter_map(|f| f.ident.clone()).collect();
     for mut f in named {
-        let kind = take_kind(&mut f)?;
+        check::wrappers(&mut f);
+        let kind = take_kind(&mut f).unwrap_or_else(|e| {
+            check::report_error(e);
+            Kind::Plain
+        });
         let (name, ty) = (f.ident.clone().expect("fields are named"), f.ty.clone());
+        if matches!(kind, Kind::Plain | Kind::Binding) {
+            labels.push(name.clone());
+        }
+        // How to show the value of `state`, for `cargo rustui snapshot --views`.
+        let text = quote!(::rustui::inspect::Value);
+        match kind {
+            Kind::State(_) | Kind::Stored(..) => shown.push((name.clone(), quote!(state.with(|v| (&&#text(v)).text())))),
+            Kind::Binding => shown.push((name.clone(), quote!((&&#text(&state.get())).text()))),
+            Kind::StateObject(_) => shown.push((name.clone(), quote!((&&#text(&*state)).text()))),
+            _ => {}
+        }
         match kind {
             Kind::Plain if is_text(&ty) => {
                 params.push(quote!(#name: impl ::core::convert::Into<#ty>));
@@ -118,13 +136,29 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
         }
         fields.push(f);
     }
+    let facts = shown.iter().map(|(name, value)| {
+        let label = name.to_string();
+        quote!({
+            let state = ::core::clone::Clone::clone(&self.#name);
+            cx.describe(#label, move || {
+                #[allow(unused_imports)]
+                use ::rustui::inspect::{Printable as _, Unprintable as _};
+                #value
+            });
+        })
+    });
+    let facts = quote!(#[cfg(debug_assertions)] if cx.is_inspected() { #(#facts)* });
     let (attrs, vis, name, generics) = (&item.attrs, &item.vis, &item.ident, &item.generics);
     let (impl_generics, ty_generics, bounds) = generics.split_for_impl();
     // Views are values; the attribute may be there already.
     let is_clone = attrs.iter().any(|a| a.path().is_ident("derive") && a.meta.to_token_stream().to_string().contains("Clone"));
     let derive = (!is_clone).then(|| quote!(#[derive(::core::clone::Clone)]));
     let doc = format!("Creates a [`struct@{name}`].");
+    let labels = check::labels(name, generics, &labels.iter().collect::<Vec<_>>());
+    let mistakes = check::beside(None);
     Ok(quote! {
+        #mistakes
+        #labels
         #(#attrs)*
         #derive
         #vis struct #name #generics #bounds { #(#fields),* }
@@ -139,7 +173,7 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
 
         impl #impl_generics ::rustui::view::Dynamic for #name #ty_generics #bounds {
             #[allow(unused_variables)]
-            fn bind(&mut self, cx: &mut ::rustui::BindCx) { #(#binds)* }
+            fn bind(&mut self, cx: &mut ::rustui::BindCx) { #(#binds)* #facts }
             #[allow(unused_variables, unused_imports, clippy::float_cmp, clippy::needless_borrow)]
             fn same(&self, other: &Self) -> bool {
                 use ::rustui::view::{ComparableInput as _, HandleInput as _, OpaqueInput as _};

@@ -354,7 +354,8 @@ fn perform(id: Id, action: AccessibilityAction) -> Option<String> {
     let v = view()?;
     let ivars = v.ivars();
     let time = ivars.origin.elapsed().as_secs_f64();
-    ivars.host.try_borrow_mut().ok()?.perform(id, action, time)
+    let mut host = ivars.host.try_borrow_mut().ok()?;
+    crate::guard(|| host.perform(id, action, time)).flatten()
 }
 pub fn escape(id: Id) -> bool {
     perform(id, AccessibilityAction::Escape).is_some()

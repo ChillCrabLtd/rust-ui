@@ -287,6 +287,7 @@ dependencies = [
 name = "cargo-rustui"
 version = "0.1.0"
 dependencies = [
+ "proc-macro2",
  "serde_json",
 ]
 

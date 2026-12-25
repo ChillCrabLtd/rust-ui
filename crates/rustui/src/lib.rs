@@ -27,20 +27,24 @@
 /// Every built-in view and modifier.
 pub use rustui_core::views as views_api;
 pub use rustui_core::{
-    BindCx, accessibility, attributed, audit, editing, format, geometry, gesture, host, kurbo, peniko, picture, platform, resource, scene, state, storage,
-    style, task, view,
+    BindCx, accessibility, attributed, audit, editing, format, geometry, gesture, host, kurbo, peniko, picture, platform, preview, resource, scene, state,
+    storage, style, task, view,
 };
-pub use rustui_macros::{animatable, observable, resources, ui, view};
+pub use rustui_macros::{animatable, observable, preview, resources, ui, view};
 pub use rustui_render as render;
 pub use rustui_render::Snapshot;
+pub use rustui_render::testing::{self, TestApp};
 pub use rustui_shell as shell;
 
 // Lets the macros refer to this crate as `::rustui` from its own code.
 extern crate self as rustui;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use rustui_core::inspect;
 
 /// Everything an app usually needs.
 pub mod prelude {
-    pub use crate::{animatable, observable, ui, view};
+    pub use crate::{animatable, observable, preview, ui, view};
     pub use rustui_core::animation::{Animation, Transition};
     pub use rustui_core::attributed::{AttributeContainer, AttributedString, LinePattern, LineStyle};
     pub use rustui_core::format::{DateStyle, FormatStyle, Formatted, TimeStyle};
@@ -75,6 +79,12 @@ macro_rules! app {
         /// Runs the app; does not return on iOS.
         pub fn run() {
             $crate::shell::run(|| $root);
+        }
+        /// Found by name in new versions of the code while the app runs.
+        #[cfg(debug_assertions)]
+        #[doc(hidden)]
+        pub fn __rustui_root() -> $crate::view::AnyView {
+            $crate::view::AnyView::new($root)
         }
         #[cfg(target_os = "android")]
         #[unsafe(no_mangle)]

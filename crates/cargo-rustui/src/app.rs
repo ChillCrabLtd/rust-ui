@@ -74,8 +74,8 @@ impl App {
         })
     }
 
-    pub fn artifact(&self, triple: &str, o: &Options, file: &str) -> PathBuf {
-        self.target_dir.join(triple).join(if o.release { "release" } else { "debug" }).join(file)
+    pub fn artifact(&self, triple: Option<&str>, o: &Options, file: &str) -> PathBuf {
+        self.target_dir.join(triple.unwrap_or_default()).join(if o.release { "release" } else { "debug" }).join(file)
     }
     /// A folder for what is made for a platform.
     pub fn output_dir(&self, platform: &str) -> Result<PathBuf> {

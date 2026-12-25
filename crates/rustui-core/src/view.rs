@@ -20,6 +20,11 @@ use std::rc::Rc;
 /// A parent whose own body runs again skips the children that would get the
 /// same values as before. Views are values, and the framework keeps a copy of
 /// each to run it again without its parent.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a view",
+    label = "expected a view here",
+    note = "`Text(\"{{value}}\")` shows a value, and a struct becomes a view with `#[view]` and `impl View for`"
+)]
 pub trait View: Dynamic + Clone + 'static {
     /// Whether it is a section of a list, or one with modifiers, so that a
     /// `ForEach` of them is taken apart.
@@ -56,6 +61,92 @@ pub trait Dynamic {
         false
     }
 }
+
+/// What `ui!` found where a view or a label belongs, unchanged. If it is none,
+/// its type stays unknown, and Rust does not go on to complain about all that
+/// is around it. That takes the second of each pair of implementations: with
+/// only one to choose from, the type would be known in any case.
+#[doc(hidden)]
+#[inline]
+pub fn given<T: GivenView<U>, U>(view: T) -> U {
+    view.given()
+}
+#[doc(hidden)]
+#[inline]
+pub fn given_label<T: GivenLabel<U>, U>(label: T) -> U {
+    label.given()
+}
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a view",
+    label = "expected a view here",
+    note = "`Text(\"{{value}}\")` shows a value, and a struct becomes a view with `#[view]` and `impl View for`"
+)]
+pub trait GivenView<U> {
+    fn given(self) -> U;
+}
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(message = "`{Self}` cannot be a label", label = "expected text or a view")]
+pub trait GivenLabel<U> {
+    fn given(self) -> U;
+}
+#[doc(hidden)]
+pub struct Nothing;
+trait Nobody {}
+#[diagnostic::do_not_recommend]
+impl<V: View> GivenView<V> for V {
+    #[inline]
+    fn given(self) -> V {
+        self
+    }
+}
+#[diagnostic::do_not_recommend]
+#[allow(private_bounds)]
+impl<T: Nobody> GivenView<Nothing> for T {
+    fn given(self) -> Nothing {
+        Nothing
+    }
+}
+#[diagnostic::do_not_recommend]
+impl<L: IntoLabel> GivenLabel<L> for L {
+    #[inline]
+    fn given(self) -> L {
+        self
+    }
+}
+#[diagnostic::do_not_recommend]
+#[allow(private_bounds)]
+impl<T: Nobody> GivenLabel<Nothing> for T {
+    fn given(self) -> Nothing {
+        Nothing
+    }
+}
+
+/// A view of an app, whose arguments can have labels in `ui!`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(message = "`{Self}` has no labels", note = "only structs with `#[view]` have them")]
+pub trait Labelled {
+    type Labels;
+}
+/// Checks the labels that `ui!` found.
+#[doc(hidden)]
+pub fn labelled<V: Labelled>(view: V, _: fn(&V::Labels)) -> V {
+    view
+}
+/// Which argument a label is for.
+#[doc(hidden)]
+pub struct Place<const N: usize>;
+impl<const N: usize> Place<N> {
+    pub fn is_at<const M: usize>(&self)
+    where
+        Self: SamePlace<M>,
+    {
+    }
+}
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(message = "this label is in the wrong place", label = "arguments go in the order of the view's fields")]
+pub trait SamePlace<const N: usize> {}
+impl<const N: usize> SamePlace<N> for Place<N> {}
 
 /// Compares fields of a view: handles by what they lead to, other values with
 /// `==` if their type has it. The rest counts as different. Rust picks the
@@ -442,7 +533,20 @@ impl<T, H, F: Fn(&T) -> H> KeyOutput<T, H> for F {}
 pub trait ViewOutput<T, V> {}
 impl<T, V, F: FnMut(T) -> V> ViewOutput<T, V> for F {}
 
+/// What `Text` shows.
+#[diagnostic::on_unimplemented(message = "`{Self}` cannot be shown as text", label = "write `\"{{value}}\"` to put a value into text")]
+pub trait IntoText {
+    fn into_text(self) -> LocalizedStringResource;
+}
+#[diagnostic::do_not_recommend]
+impl<T: Into<LocalizedStringResource>> IntoText for T {
+    fn into_text(self) -> LocalizedStringResource {
+        self.into()
+    }
+}
+
 /// Text or a view used as the label of a control.
+#[diagnostic::on_unimplemented(message = "`{Self}` cannot be a label", label = "expected text or a view")]
 pub trait IntoLabel {
     fn into_label(self) -> impl View;
 }
@@ -461,6 +565,7 @@ impl IntoLabel for LocalizedStringResource {
         crate::views::Text(self)
     }
 }
+#[diagnostic::do_not_recommend]
 impl<V: View> IntoLabel for V {
     fn into_label(self) -> impl View {
         self

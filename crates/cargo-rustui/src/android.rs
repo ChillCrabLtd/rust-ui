@@ -48,7 +48,7 @@ fn compile(app: &App, o: &Options, sdk: &Sdk, triple: &str) -> Result<()> {
     let clang = sdk.ndk_bin.join(format!("{triple}{MIN_SDK}-clang"));
     let lower = triple.replace('-', "_");
     check(
-        build(app, o, triple, &["--lib"])
+        build(app, o, Some(triple), &["--lib"])
             .env(format!("CARGO_TARGET_{}_LINKER", lower.to_uppercase()), &clang)
             .env(format!("CC_{lower}"), &clang)
             .env(format!("AR_{lower}"), sdk.ndk_bin.join("llvm-ar")),
@@ -79,7 +79,7 @@ fn package(app: &App, o: &Options, sdk: &Sdk, triple: &str, abi: &str) -> Result
     let libs = dir.join("lib").join(abi);
     create_dir(&libs)?;
     let so = format!("lib{}.so", app.lib);
-    copy(&app.artifact(triple, o, &so), &libs.join(&so))?;
+    copy(&app.artifact(Some(triple), o, &so), &libs.join(&so))?;
     write(&dir.join("AndroidManifest.xml"), &manifest(app, sdk))?;
 
     let tool = |name: &str| {

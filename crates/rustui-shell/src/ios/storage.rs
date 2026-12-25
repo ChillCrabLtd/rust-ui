@@ -9,6 +9,7 @@ use rustui_core::storage::{self, KeyValueStore, StoredValue};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
+use std::ptr::null_mut;
 
 struct Defaults;
 fn defaults() -> *mut AnyObject {
@@ -114,17 +115,22 @@ pub fn scene_activity() -> Option<Retained<AnyObject>> {
 /// # Safety
 /// With a UIScene or null.
 pub unsafe fn restore_scene(scene: *mut AnyObject) {
-    // SAFETY: messages to null do nothing.
+    // SAFETY: the types are those that UIKit and Foundation declare. Debug
+    // builds do not allow messages to null.
     unsafe {
-        let session: *mut AnyObject = msg_send![scene, session];
-        let activity: *mut AnyObject = msg_send![session, stateRestorationActivity];
-        let info: *mut AnyObject = msg_send![activity, userInfo];
-        let keys: *mut AnyObject = msg_send![info, allKeys];
-        let count: usize = msg_send![keys, count];
-        for i in 0..count {
-            let key: *mut AnyObject = msg_send![keys, objectAtIndex: i];
-            if let (Some(name), Some(value)) = (text(key), from_object(msg_send![info, objectForKey: key])) {
-                SCENE.with_borrow_mut(|s| s.insert(name, value));
+        if let Some(scene) = scene.as_ref() {
+            let session: *mut AnyObject = msg_send![scene, session];
+            let activity: *mut AnyObject = session.as_ref().map_or(null_mut(), |s| msg_send![s, stateRestorationActivity]);
+            let info: *mut AnyObject = activity.as_ref().map_or(null_mut(), |a| msg_send![a, userInfo]);
+            if let Some(info) = info.as_ref() {
+                let keys: Retained<AnyObject> = msg_send![info, allKeys];
+                let count: usize = msg_send![&*keys, count];
+                for i in 0..count {
+                    let key: *mut AnyObject = msg_send![&*keys, objectAtIndex: i];
+                    if let (Some(name), Some(value)) = (text(key), from_object(msg_send![info, objectForKey: key])) {
+                        SCENE.with_borrow_mut(|s| s.insert(name, value));
+                    }
+                }
             }
         }
     }

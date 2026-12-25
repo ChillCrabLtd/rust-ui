@@ -2,7 +2,9 @@
 
 mod animatable;
 mod builder;
+mod check;
 mod observable;
+mod preview;
 mod resources;
 mod view;
 
@@ -32,7 +34,13 @@ use proc_macro::TokenStream;
 /// bound fields in order: `Counter("Apples", is_on.binding())`.
 #[proc_macro_attribute]
 pub fn view(attribute: TokenStream, item: TokenStream) -> TokenStream {
-    view::expand(attribute.into(), item.into()).unwrap_or_else(|e| e.to_compile_error()).into()
+    or_as_it_was(view::expand(attribute.into(), item.clone().into()), item)
+}
+
+/// After a mistake the struct is still there, so that nothing else complains
+/// that it is missing.
+fn or_as_it_was(made: syn::Result<proc_macro2::TokenStream>, item: TokenStream) -> TokenStream {
+    made.map(Into::into).unwrap_or_else(|e| TokenStream::from_iter([check::beside(Some(e)).into(), item]))
 }
 
 /// Has the numbers in a shape or a view follow the animation when they change,
@@ -57,7 +65,7 @@ pub fn view(attribute: TokenStream, item: TokenStream) -> TokenStream {
 /// for every frame of the animation, with the values in between.
 #[proc_macro_attribute]
 pub fn animatable(_: TokenStream, item: TokenStream) -> TokenStream {
-    animatable::expand(item.into()).unwrap_or_else(|e| e.to_compile_error()).into()
+    or_as_it_was(animatable::expand(item.clone().into()), item)
 }
 
 /// Turns a struct into a model that views can share, like SwiftUI's
@@ -87,7 +95,23 @@ pub fn animatable(_: TokenStream, item: TokenStream) -> TokenStream {
 /// order: `Cart(vec![], "")`.
 #[proc_macro_attribute]
 pub fn observable(_: TokenStream, item: TokenStream) -> TokenStream {
-    observable::expand(item.into()).unwrap_or_else(|e| e.to_compile_error()).into()
+    or_as_it_was(observable::expand(item.clone().into()), item)
+}
+
+/// Shows what a function returns with `cargo rustui preview`, like SwiftUI's
+/// `#Preview`. It is left out of release builds.
+///
+/// ```ignore
+/// #[preview]
+/// fn empty_list() -> impl View {
+///     NoteList(vec![])
+/// }
+/// #[preview("A long title")]
+/// fn long_title() -> impl View { .. }
+/// ```
+#[proc_macro_attribute]
+pub fn preview(attribute: TokenStream, item: TokenStream) -> TokenStream {
+    or_as_it_was(preview::expand(attribute.into(), item.clone().into()), item)
 }
 
 /// Builds views with SwiftUI's syntax.
@@ -114,7 +138,7 @@ pub fn observable(_: TokenStream, item: TokenStream) -> TokenStream {
 /// - `{ expression }` in place of a view inserts Rust code unchanged
 #[proc_macro]
 pub fn ui(input: TokenStream) -> TokenStream {
-    builder::expand(input.into()).unwrap_or_else(|e| e.to_compile_error()).into()
+    builder::expand(input.into()).into()
 }
 
 /// Gives names to the files in the app's `resources` folder.

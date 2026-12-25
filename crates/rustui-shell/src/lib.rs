@@ -2,12 +2,18 @@
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(debug_assertions)]
+mod crash;
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod decode;
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod fetch;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod files;
+#[cfg(all(debug_assertions, not(any(target_os = "ios", target_os = "android"))))]
+mod headless;
+#[cfg(all(debug_assertions, target_vendor = "apple"))]
+mod hot;
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -23,7 +29,7 @@ use rustui_core::host::{Host, NextFrame};
 use rustui_core::resource::Locale;
 use rustui_core::style::ColorScheme;
 use rustui_core::task;
-use rustui_core::view::View;
+use rustui_core::view::{AnyView, View};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -62,6 +68,11 @@ thread_local! {
 }
 
 fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: impl Fn() -> V + 'static) {
+    let root: Root = Rc::new(move || AnyView::new(root()));
+    #[cfg(debug_assertions)]
+    let root = previewed(root);
+    #[cfg(all(debug_assertions, not(any(target_os = "ios", target_os = "android"))))]
+    headless::run(&root);
     #[cfg(target_os = "ios")]
     {
         ios::register_classes();
@@ -86,11 +97,42 @@ fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: im
     task::set_waker(move || {
         let _ = proxy.send_event(());
     });
-    let host = Rc::new(RefCell::new(Host::new(root)));
+    #[cfg(debug_assertions)]
+    crash::listen();
+    #[cfg(all(debug_assertions, target_vendor = "apple"))]
+    {
+        let proxy = events.create_proxy();
+        hot::start(move || {
+            let _ = proxy.send_event(());
+        });
+    }
+    let mut app = App::new(root);
     #[cfg(target_os = "ios")]
-    ios::watch_scene(&host);
-    let mut app = App::new(host);
+    ios::watch_scene(&app.host);
     events.run_app(&mut app).expect("the event loop runs");
+}
+
+type Root = Rc<dyn Fn() -> AnyView>;
+
+/// The preview that `cargo rustui preview --window` asks for, or the app itself.
+#[cfg(debug_assertions)]
+fn previewed(root: Root) -> Root {
+    let Ok(name) = std::env::var("RUSTUI_PREVIEW") else { return root };
+    // Looked for each time, as its code may be new.
+    Rc::new(move || match rustui_core::preview::Preview::named(&name).first() {
+        Some(preview) => AnyView::new(preview.view()),
+        None => AnyView::new(rustui_core::views::Text(format!("There is no preview {name:?}"))),
+    })
+}
+
+/// Runs a part of the app, which may panic.
+#[cfg(debug_assertions)]
+fn guard<R>(f: impl FnOnce() -> R) -> Option<R> {
+    crash::guard(f)
+}
+#[cfg(not(debug_assertions))]
+fn guard<R>(f: impl FnOnce() -> R) -> Option<R> {
+    Some(f())
 }
 
 struct App {
@@ -111,6 +153,11 @@ struct App {
     keyboard_height: f64,
     scheme_shown: Option<ColorScheme>,
     stats: Option<Stats>,
+    #[cfg(debug_assertions)]
+    root: Root,
+    /// The app, while something shows that it panicked.
+    #[cfg(debug_assertions)]
+    broken: Option<Host>,
 }
 
 /// Frame timings on the CPU, printed when `RUSTUI_STATS` is set. Drawing
@@ -137,9 +184,14 @@ impl Stats {
 }
 
 impl App {
-    fn new(host: Rc<RefCell<Host>>) -> Self {
+    fn new(root: Root) -> Self {
+        let shown = root.clone();
         App {
-            host,
+            #[cfg(debug_assertions)]
+            root,
+            #[cfg(debug_assertions)]
+            broken: None,
+            host: Rc::new(RefCell::new(Host::new(move || shown()))),
             window: None,
             screen: Screen::default(),
             origin: Instant::now(),
@@ -153,6 +205,45 @@ impl App {
             keyboard_height: 0.0,
             scheme_shown: None,
             stats: std::env::var_os("RUSTUI_STATS").map(|_| Stats::default()),
+        }
+    }
+
+    /// Shows what went wrong, goes on after that, and takes new code.
+    #[cfg(debug_assertions)]
+    fn supervise(&mut self) {
+        #[cfg(target_vendor = "apple")]
+        let (is_watched, new) = (hot::is_on(), hot::take());
+        #[cfg(not(target_vendor = "apple"))]
+        let (is_watched, new) = (false, None::<Root>);
+        if crash::has_failed() {
+            let mut screen = crash::screen(is_watched);
+            screen.set_languages(&preferred_languages());
+            if self.broken.is_some() {
+                panic!("the screen that shows a panic has panicked");
+            }
+            screen.set_color_scheme(self.host.borrow().color_scheme());
+            self.broken = Some(self.host.replace(screen));
+            self.next = NextFrame::Now;
+        }
+        let answer = crash::answer();
+        if answer == Some(crash::Answer::StartAgain) {
+            let root = self.root.clone();
+            let mut new = Host::new(move || root());
+            new.set_color_scheme(self.host.borrow().color_scheme());
+            self.broken = Some(new);
+        }
+        if let Some(root) = new.clone().map(previewed) {
+            self.root = root.clone();
+            self.broken.as_mut().unwrap_or(&mut self.host.borrow_mut()).set_root(move || root());
+            self.next = NextFrame::Now;
+        }
+        if (answer.is_some() || new.is_some())
+            && let Some(mut app) = self.broken.take()
+        {
+            app.recover();
+            self.host.replace(app);
+            self.update_languages();
+            self.next = NextFrame::Now;
         }
     }
 
@@ -443,6 +534,20 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        guard(|| self.handle(event_loop, event));
+    }
+
+    /// Schedules the next frame. Redraws are requested from here rather than
+    /// while drawing, because iOS ignores requests made during a redraw.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(debug_assertions)]
+        self.supervise();
+        self.schedule(event_loop);
+    }
+}
+
+impl App {
+    fn handle(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         let time = self.time();
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
@@ -510,9 +615,7 @@ impl ApplicationHandler for App {
         }
     }
 
-    /// Schedules the next frame. Redraws are requested from here rather than
-    /// while drawing, because iOS ignores requests made during a redraw.
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+    fn schedule(&mut self, event_loop: &ActiveEventLoop) {
         // These change without an event of their own; the loop does wake up.
         self.measure_window();
         let Some(window) = self.window.clone().filter(|_| self.screen.is_ready()) else {

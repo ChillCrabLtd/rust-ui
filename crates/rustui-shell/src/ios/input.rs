@@ -711,7 +711,7 @@ impl InputView {
     /// Makes a change that the keyboard asked for and so knows about.
     fn change(&self, f: impl FnOnce(&Editor)) {
         self.with((), |e| {
-            f(e);
+            crate::guard(|| f(e));
             self.ivars().known.replace(Known::of(e));
         });
     }

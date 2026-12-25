@@ -8,7 +8,7 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
     if !cfg!(target_os = "macos") {
         return Err("apps for iOS can only be built on a Mac".into());
     }
-    check(&mut build(app, o, TRIPLE, &["--bin", &app.bin]))?;
+    check(&mut build(app, o, Some(TRIPLE), &["--bin", &app.bin]))?;
     let bundle = package(app, o)?;
     println!("Packaged {}", bundle.display());
     if !o.run {
@@ -29,6 +29,9 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
     if o.stats {
         launch.env("SIMCTL_CHILD_RUSTUI_STATS", "1");
     }
+    if let Some(folder) = &o.hot {
+        launch.env("SIMCTL_CHILD_RUSTUI_HOT", folder);
+    }
     println!("Running on {}", device.name);
     launch.args([&device.udid, &app.identifier]);
     if o.logs { check(&mut launch) } else { capture(&mut launch).map(drop) }
@@ -41,7 +44,7 @@ fn package(app: &App, o: &Options) -> Result<PathBuf> {
         std::fs::remove_dir_all(&bundle).map_err(|e| format!("cannot replace {}: {e}", bundle.display()))?;
     }
     create_dir(&bundle)?;
-    copy(&app.artifact(TRIPLE, o, &app.bin), &bundle.join(&app.bin))?;
+    copy(&app.artifact(Some(TRIPLE), o, &app.bin), &bundle.join(&app.bin))?;
     let icon = app.icon.as_deref().map(|icon| compile_icon(app, icon, &dir.join(format!("{}-icon", app.bin)))).transpose()?;
     for file in icon.iter().flat_map(std::fs::read_dir).flatten().flatten() {
         copy(&file.path(), &bundle.join(file.file_name()))?;

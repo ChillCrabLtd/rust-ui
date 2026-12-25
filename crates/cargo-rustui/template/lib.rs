@@ -30,3 +30,9 @@ impl View for App {
         }
     }
 }
+
+// Shown by `cargo rustui preview`, in light and dark.
+#[preview]
+fn app() -> impl View {
+    App()
+}

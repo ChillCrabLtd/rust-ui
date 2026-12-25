@@ -344,6 +344,15 @@ fn claim(id: SlotId) {
     });
 }
 
+/// Forgets what was going on when a view or an action panicked.
+pub(crate) fn recover() {
+    READER.set(None);
+    READS.take();
+    TRANSACTION.set(None);
+    PENDING.set(None);
+    end_build();
+}
+
 #[cfg(test)]
 pub(crate) fn live_slots() -> usize {
     ARENA.with_borrow(|a| a.slots.iter().filter(|s| s.value.is_some()).count())
@@ -472,6 +481,12 @@ impl<T: 'static> State<T> {
     /// from the current value the first time that identity appears.
     pub(crate) fn connect(&mut self, storage: &mut Vec<SlotId>, index: usize) {
         match storage.get(index) {
+            // New code may have another type in this place.
+            #[cfg(debug_assertions)]
+            Some(existing) if lookup(*existing).is_some_and(|v| !v.is::<Tracked<T>>()) => {
+                claim(self.id);
+                release(std::mem::replace(&mut storage[index], self.id));
+            }
             Some(existing) => {
                 // The freshly constructed initial value is discarded, unless
                 // the handle was created outside a body and is still shared.

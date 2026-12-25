@@ -8,6 +8,7 @@
 mod emoji;
 mod glass;
 mod gpu;
+pub mod testing;
 
 pub use gpu::Gpu;
 pub use wgpu;
@@ -748,6 +749,7 @@ fn set_brush(cx: &mut vello_gpu::Scene, brush: &Brush) {
 }
 
 /// An off-screen device for tests, previews and documentation.
+#[derive(Clone, Debug)]
 pub struct Snapshot {
     pub size: Size,
     pub safe_area: Insets,
@@ -810,12 +812,16 @@ impl Snapshot {
     /// If the computer has no GPU, not even one in software.
     pub fn png(&self, host: &mut Host, time: f64) -> Vec<u8> {
         let (width, height, pixels) = self.pixels(host, time);
-        let mut out = Vec::new();
-        let mut encoder = png::Encoder::new(&mut out, width, height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.write_header().and_then(|mut w| w.write_image_data(&pixels)).expect("encoding to memory succeeds");
-        out
+        png(width, height, &pixels)
     }
+}
+/// Makes a PNG of RGBA pixels.
+pub fn png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.write_header().and_then(|mut w| w.write_image_data(pixels)).expect("encoding to memory succeeds");
+    out
 }
 
 /// Copies a texture's pixels out of the GPU.
