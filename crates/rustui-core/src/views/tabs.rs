@@ -10,7 +10,7 @@ use crate::state::with_animation;
 use crate::style::*;
 use crate::view::{AnyView, View, component, primitive};
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 const BAR: f64 = 62.0;
 /// Space between the bar and the edges of the screen.
@@ -33,6 +33,23 @@ pub(crate) struct TabItem {
     pub title: String,
     pub icon: String,
     pub searches: bool,
+    pub badge: Option<String>,
+}
+/// What is showing in the current tab, for a second tap on it.
+#[derive(Default)]
+pub(crate) struct TabTop {
+    pub scroll: RefCell<Weak<super::scroll::ScrollState>>,
+    pub pages: RefCell<Weak<super::navigation::Controller>>,
+}
+impl TabTop {
+    /// Goes back to the first page, or else to the top of the content.
+    fn go_to_start(&self) {
+        let pages = self.pages.borrow().upgrade();
+        match pages.filter(|p| !p.is_empty()) {
+            Some(p) => p.pop_to(0),
+            None => self.scroll.borrow().upgrade().into_iter().for_each(|s| s.scroll_to_top()),
+        }
+    }
 }
 #[derive(Clone, Default)]
 pub(crate) struct TabItems(pub Rc<RefCell<Vec<TabItem>>>);
@@ -43,11 +60,12 @@ pub struct Tab<C> {
     title: LocalizedStringResource,
     icon: String,
     searches: bool,
+    badge: Option<LocalizedStringResource>,
     content: C,
 }
 #[allow(non_snake_case)]
 pub fn Tab<C: View>(title: impl Into<LocalizedStringResource>, system_image: impl Into<String>, content: C) -> Tab<C> {
-    Tab { title: title.into(), icon: system_image.into(), searches: false, content }
+    Tab { title: title.into(), icon: system_image.into(), searches: false, badge: None, content }
 }
 impl<C> Tab<C> {
     /// Makes this the search tab, which keeps a button of its own when the
@@ -56,10 +74,16 @@ impl<C> Tab<C> {
         self.searches = true;
         self
     }
+    /// Shows a number or a word on the tab's icon.
+    pub fn badge(mut self, badge: impl IntoBadge) -> Self {
+        self.badge = badge.into_badge();
+        self
+    }
 }
 primitive!([C: View] Tab<C>, |this, cx| {
     let title = this.title.resolve(&cx.env.locale);
-    cx.tell_tab(TabItem { title, icon: this.icon, searches: this.searches });
+    let badge = this.badge.map(|b| b.resolve(&cx.env.locale));
+    cx.tell_tab(TabItem { title, icon: this.icon, searches: this.searches, badge });
     // Shown as one view, however many the content has.
     VStack(this.content).build(cx);
 });
@@ -74,6 +98,20 @@ pub enum TabBarMinimizeBehavior {
 impl TabBarMinimizeBehavior {
     pub const NEVER: Self = Self::Never;
     pub const ON_SCROLL_DOWN: Self = Self::OnScrollDown;
+}
+
+/// How a tab view switches between its children; set it with
+/// `.tab_view_style(..)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TabViewStyle {
+    #[default]
+    Automatic,
+    /// By swiping, with a dot for every page.
+    Page,
+}
+impl TabViewStyle {
+    pub const AUTOMATIC: Self = Self::Automatic;
+    pub const PAGE: Self = Self::Page;
 }
 
 /// Folds a tab bar as the content scrolls down, and unfolds it on the way up.
@@ -147,14 +185,22 @@ impl<C> TabView<C> {
 }
 component!([C: View] TabView<C>, |this, cx| {
     let own = cx.state(0usize);
+    if cx.env.tab_view_style == TabViewStyle::Page {
+        let kids = cx.collect("pages", |cx| this.content.build(cx));
+        let selection = this.selection.unwrap_or_else(|| own.binding());
+        let state = (*cx.local(|| Rc::new(Pages::default()))).clone();
+        let selected = selection.get();
+        return cx.push(PagesEl { state, selected, selection }, kids);
+    }
     let folded = cx.scope("folded", |cx| cx.state(false));
     let selection = this.selection.unwrap_or_else(|| own.binding());
     let items = (*cx.local(TabItems::default)).clone();
     let sink = items.clone();
     let folding = (*cx.local(|| Rc::new(Folding { folded: folded.binding(), turned: Cell::new(0.0), last: Cell::new(0.0), home: Cell::new(0) }))).clone();
     let folds = (this.minimize == TabBarMinimizeBehavior::OnScrollDown).then(|| folding.clone());
+    let top = (*cx.local(|| Rc::new(TabTop::default()))).clone();
     let mut kids = cx.with_env(
-        |e| (e.tab_items, e.nav, e.folding, e.in_tabs) = (Some(sink), None, folds, true),
+        |e| (e.tab_items, e.nav, e.folding, e.in_tabs, e.tab_top) = (Some(sink), None, folds, true, Some(top.clone())),
         |cx| cx.collect("tabs", |cx| this.content.build(cx)),
     );
     let count = kids.len();
@@ -169,6 +215,11 @@ component!([C: View] TabView<C>, |this, cx| {
                 let (color, weight) = if selected { (tint, FontWeight::SEMIBOLD) } else { (Color::PRIMARY, FontWeight::MEDIUM) };
                 let title = titled.then(|| Text(&item.title).font(Font::system(10).weight(weight)).line_limit(1));
                 let icon = Image::system(super::image::filled(&item.icon)).font(Font::system(23.7));
+                let badge = item.badge.clone().map(|b| {
+                    let text = Text(b).font(Font::system(13)).foreground_style(Color::WHITE).line_limit(1).padding((Edge::HORIZONTAL, 6.0));
+                    text.frame(Frame::new().min_width(20).height(20)).background(Capsule().fill(Color::RED)).fixed_size().offset(25, -5)
+                });
+                let icon = icon.overlay_aligned(Alignment::TOP_LEADING, badge);
                 let label = VStack((icon, title)).spacing(1.0).foreground_style(color);
                 cx.scope(i, |cx| label.build(cx));
             }
@@ -185,12 +236,15 @@ component!([C: View] TabView<C>, |this, cx| {
         let bar = a.frame(Frame::new().max_width(f64::INFINITY).height(FOLDED)).glass_effect(Glass::REGULAR, Capsule());
         cx.collect("accessory", |cx| super::VStack(bar).build(cx))
     });
+    let choice = Choice::binding(count, selection.clone());
     let search = items.iter().position(|i| i.searches);
     if search != Some(selected) {
         folding.home.set(selected);
     }
+    let start = top.clone();
+    let tap = move |i: usize| if selection.get() == i { start.go_to_start() } else { selection.set(i) };
     let bar = BarEl {
-        choice: Choice::binding(count, selection),
+        choice: Choice { tap: Some(Rc::new(tap)), ..choice },
         slide,
         look: Look::new(Glass::REGULAR, cx.env.scheme),
         search,
@@ -201,8 +255,106 @@ component!([C: View] TabView<C>, |this, cx| {
     };
     kids.push(Node::new(cx.id.child("bar"), bar, labels));
     kids.extend(accessory.into_iter().flatten());
-    cx.push(TabEl { count, selected, search, folded: is_folded }, kids);
+    cx.push(TabEl { count, selected, search, folded: is_folded, top }, kids);
 });
+
+/// How far pages have been swiped.
+#[derive(Default)]
+struct Pages {
+    scroll: Rc<super::scroll::ScrollState>,
+    /// The page that was selected when it was painted last.
+    shown: Cell<Option<usize>>,
+    /// A finger turned pages, and the selection is still to be told.
+    turned: Cell<bool>,
+}
+struct PagesEl {
+    state: Rc<Pages>,
+    selected: usize,
+    selection: Binding<usize>,
+}
+impl Element for PagesEl {
+    fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
+        p.or_default()
+    }
+    fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
+        let scroll = &self.state.scroll;
+        if scroll.viewport.replace(size.width) != size.width {
+            // Shows the same page at the new width.
+            self.state.shown.set(None);
+        }
+        scroll.max.set(size.width * n.children.len().saturating_sub(1) as f64);
+        let p = Proposal::exact(size);
+        for (i, c) in n.children.iter_mut().enumerate() {
+            let s = c.measure(p, cx);
+            c.place(Point::new(size.width * i as f64, 0.0) + Alignment::CENTER.offset(size, s).to_vec2(), p, cx);
+        }
+    }
+    fn child_transform(&self, _: &Node, _: Size, _: &[f64]) -> Affine {
+        Affine::translate((-self.state.scroll.offset.get(), 0.0))
+    }
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        let (state, scroll, width) = (&self.state, &self.state.scroll, cx.size.width.max(1.0));
+        let last = n.children.len().saturating_sub(1);
+        let selected = self.selected.min(last);
+        match state.shown.replace(Some(selected)) {
+            None => scroll.offset.set(selected as f64 * width),
+            Some(s) if s != selected && !state.turned.get() => scroll.glide_to(selected as f64 * width),
+            _ => {}
+        }
+        scroll.land_on_next(width);
+        let moving = scroll.step();
+        cx.animating |= moving;
+        let page = ((scroll.offset.get() / width).round().max(0.0) as usize).min(last);
+        if !moving && !scroll.is_held() && state.turned.replace(false) && page != self.selected {
+            let selection = self.selection.clone();
+            state.shown.set(Some(page));
+            cx.store.noticed.borrow_mut().push(Rc::new(move || selection.set(page)));
+        }
+        cx.push_clip(cx.bounds().inflate(0.0, 200.0).to_path(0.1));
+        cx.with_transform(Affine::translate((-scroll.offset.get(), 0.0)), |cx| n.paint_children(cx));
+        cx.pop();
+        if last > 0 {
+            let start = width / 2.0 - DOT_STEP * last as f64 / 2.0;
+            for i in 0..=last {
+                let at = Point::new(start + DOT_STEP * i as f64, cx.size.height - 25.0);
+                let color = [1.0, 1.0, 1.0, if i == page { 1.0 } else { 0.4 }];
+                cx.fill(kurbo::Circle::new(at, 3.8).to_path(0.05), super::shapes::solid(color));
+            }
+        }
+    }
+    fn is_opaque(&self) -> bool {
+        true
+    }
+    fn clips_hits(&self) -> bool {
+        true
+    }
+    fn gesture(&self, _: &Node) -> Option<Gesture> {
+        let (a, b, c) = (self.state.clone(), self.state.clone(), self.state.clone());
+        Some(Gesture {
+            drag: Some(Drag {
+                axis: Some(Axis::Horizontal),
+                min_distance: 10.0,
+                leading_edge: None,
+                changed: Rc::new(move |v| {
+                    a.turned.set(true);
+                    a.scroll.drag(v.translation.x);
+                }),
+                ended: Rc::new(move |v| b.scroll.release(v.velocity.x)),
+            }),
+            touch_down: Some(Rc::new(move || {
+                if c.scroll.halt() {
+                    c.turned.set(true);
+                }
+            })),
+            ..Gesture::default()
+        })
+    }
+    fn allows_transition(&self) -> bool {
+        false
+    }
+}
+/// The distance between the dots below pages.
+const DOT_STEP: f64 = 18.0;
 
 struct TabEl {
     /// Screens come first among the children, then the bar, then perhaps an
@@ -211,8 +363,15 @@ struct TabEl {
     selected: usize,
     search: Option<usize>,
     folded: bool,
+    top: Rc<TabTop>,
 }
 impl Element for TabEl {
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        // What is painted now registers itself.
+        self.top.scroll.take();
+        self.top.pages.take();
+        n.paint_children(cx);
+    }
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         p.or_default()
     }

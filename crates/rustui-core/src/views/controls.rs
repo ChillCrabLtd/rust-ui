@@ -4,10 +4,9 @@ use super::shapes::solid;
 use super::*;
 use crate::animation::Animation;
 use crate::element::*;
-use crate::env::Rows;
+use crate::env::{MakeBody, Rows};
 use crate::geometry::*;
-use crate::resource::LocalizedStringResource;
-use crate::state::Binding;
+use crate::state::{Binding, with_animation};
 use crate::style::*;
 use crate::view::{AnyView, IntoLabel, View, component, primitive};
 use std::cell::Cell;
@@ -54,15 +53,27 @@ pub struct Button<L> {
     label: L,
     action: Rc<dyn Fn()>,
     destructive: bool,
+    /// Whether a row of a menu has a checkmark, if it can have one.
+    mark: Option<bool>,
+    /// Leaves the menu it is in open.
+    stays_open: bool,
 }
 #[allow(non_snake_case)]
 pub fn Button(label: impl IntoLabel, action: impl FnMut() + 'static) -> Button<impl View> {
-    Button { label: label.into_label(), action: super::modifiers::shared(action), destructive: false }
+    Button { label: label.into_label(), action: super::modifiers::shared(action), destructive: false, mark: None, stays_open: false }
 }
 impl<L> Button<L> {
     /// Marks the action as one that deletes something.
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
+        self
+    }
+    pub(crate) fn mark(mut self, on: bool) -> Self {
+        self.mark = Some(on);
+        self
+    }
+    pub(crate) fn stays_open(mut self) -> Self {
+        self.stays_open = true;
         self
     }
 }
@@ -79,20 +90,32 @@ component!([L: View] Button<L>, |this, cx| {
     let prominent = if this.destructive { Color::RED } else { env.tint };
     let is_pressed = pressed.get();
     let (state, action) = (pressed, this.action);
-    if let Rows::Menu(close) | Rows::Dialog(close) = &env.rows {
+    if !matches!(env.rows, Rows::None) {
         let color = match (env.disabled, this.destructive) {
             (true, _) => Color::TERTIARY,
             (_, true) => Color::RED,
             _ => Color::PRIMARY,
         };
-        let close = close.clone();
-        let tap = move |_| {
-            close();
-            action();
+        let color = if let Rows::Swipe(_) = env.rows { prominent } else { color };
+        let (rows, stays, destructive) = (env.rows.clone(), this.stays_open, this.destructive);
+        let tap = move |_| match &rows {
+            Rows::Swipe(row) => {
+                // Lists animate what becomes of their rows.
+                with_animation(Animation::DEFAULT, || action());
+                row.finish(destructive);
+            }
+            rows => {
+                match rows {
+                    Rows::Menu(menu) | Rows::Palette(menu) if !stays => menu.close(),
+                    Rows::Dialog(close) => close(),
+                    _ => {}
+                }
+                action();
+            }
         };
         let press = move |down| state.set(down);
         let gesture = Gesture { tap: Some(Rc::new(tap)), tap_count: 1, press: Some(Rc::new(press)), ..Gesture::default() };
-        return super::popups::row(AnyView::new(this.label), &env.rows, is_pressed, color).element(GestureEl(gesture)).build(cx);
+        return super::popups::row(AnyView::new(this.label), &env.rows, is_pressed, color, this.mark).element(GestureEl(gesture)).build(cx);
     }
     let gesture = Gesture {
         tap: Some(Rc::new(move |_| action())),
@@ -128,7 +151,8 @@ component!([L: View] Button<L>, |this, cx| {
         }
         ButtonStyle::BorderedProminent => {
             let (front, back) = if env.disabled { (Color::TERTIARY, Color::TERTIARY_FILL) } else { (Color::WHITE, prominent) };
-            AnyView::new(padded(label).foreground_style(front).background(Capsule().fill(back.opacity(press))))
+            let grey = if env.tinted || env.disabled || this.destructive { None } else { Some(INACTIVE_FILL) };
+            AnyView::new(padded(label).foreground_style(front).background(AccentFill(back.opacity(press), grey)))
         }
         ButtonStyle::Glass => {
             let front = if env.disabled || this.destructive { tint } else { env.foreground.unwrap_or(Color::PRIMARY) };
@@ -138,7 +162,9 @@ component!([L: View] Button<L>, |this, cx| {
             AnyView::new(padded(label).foreground_style(tint).glass_effect(Glass::REGULAR, Capsule()))
         }
         ButtonStyle::GlassProminent => {
-            AnyView::new(padded(label).foreground_style(Color::WHITE).glass_effect(Glass::REGULAR.tint(prominent).interactive(), Capsule()))
+            let glass = Glass::REGULAR.tint(prominent).interactive();
+            let glass = if env.tinted || this.destructive { glass } else { glass.accent() };
+            AnyView::new(padded(label).foreground_style(Color::WHITE).glass_effect(glass, Capsule()))
         }
         ButtonStyle::Custom(make) => make(ButtonConfiguration { label, is_pressed }),
     };
@@ -148,24 +174,142 @@ component!([L: View] Button<L>, |this, cx| {
     body.element(TransactionEl::new(fade)).element(GestureEl(gesture)).build(cx);
 });
 
-/// Switches a value on and off.
-#[allow(non_snake_case)]
-pub fn Toggle(label: impl IntoLabel, is_on: impl Into<Binding<bool>>) -> impl View {
-    LabeledRow { label: label.into_label(), control: Switch(is_on.into()), overhang: 3.0 }
+/// What the default accent colour becomes behind a sheet, an alert or a
+/// popover. As on iOS, text keeps its colour, and so does any other tint.
+const INACTIVE_FILL: Color = Color::light_dark(Color::hex(0xA0A0A0), Color::hex(0x727272));
+pub(crate) const INACTIVE_GLASS: Color = Color::light_dark(Color::hex(0xBDBDBD), Color::hex(0x616161));
+
+fn blend(a: [f32; 4], b: [f32; 4], t: f64) -> [f32; 4] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0) as f32)
+}
+/// What becomes of a slider's colour, whatever it is.
+fn greyed([r, g, b, a]: [f32; 4], dark: bool) -> [f32; 4] {
+    let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let light = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    let light = if light <= 0.003_130_8 { light * 12.92 } else { 1.055 * light.powf(1.0 / 2.4) - 0.055 };
+    let v = if dark { 0.02 } else { 0.18 } + 0.8 * light;
+    [v, v, v, a]
+}
+/// A capsule in the accent colour, and what it fades to behind something else.
+#[derive(Clone)]
+struct AccentFill(Color, Option<Color>);
+primitive!([] AccentFill, |this, cx| {
+    let scheme = cx.env.scheme;
+    cx.push(AccentEl { color: this.0.resolve(scheme), grey: this.1.map(|g| g.resolve(scheme)) }, vec![]);
+});
+struct AccentEl {
+    color: [f32; 4],
+    grey: Option<[f32; 4]>,
+}
+impl Element for AccentEl {
+    fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
+        p.or_default()
+    }
+    fn animatable(&self, out: &mut Vec<f64>) {
+        out.extend(self.color.map(f64::from));
+    }
+    fn paint(&self, _: &Node, cx: &mut PaintCx) {
+        let color = std::array::from_fn(|i| cx.data[i] as f32);
+        let color = self.grey.map_or(color, |g| blend(color, g, cx.behind));
+        cx.fill(Capsule().path(cx.bounds()), solid(color));
+    }
+    fn is_opaque(&self) -> bool {
+        true
+    }
 }
 
+/// The parts of a toggle a custom style arranges.
+pub struct ToggleStyleConfiguration {
+    pub label: AnyView,
+    pub is_on: Binding<bool>,
+}
+/// How toggles look; set it with `.toggle_style(..)`.
+#[derive(Clone, Default, PartialEq)]
+pub enum ToggleStyle {
+    #[default]
+    Automatic,
+    Switch,
+    /// A button that is filled while the value is on.
+    Button,
+    Custom(MakeBody<ToggleStyleConfiguration>),
+}
+impl ToggleStyle {
+    pub const AUTOMATIC: Self = Self::Automatic;
+    pub const SWITCH: Self = Self::Switch;
+    pub const BUTTON: Self = Self::Button;
+    pub fn custom<V: View>(make_body: impl Fn(ToggleStyleConfiguration) -> V + 'static) -> Self {
+        Self::Custom(MakeBody::new(make_body))
+    }
+}
+
+/// Switches a value on and off.
 #[derive(Clone)]
-struct LabeledRow<L, C> {
+pub struct Toggle<L> {
     label: L,
-    control: C,
+    is_on: Binding<bool>,
+}
+#[allow(non_snake_case)]
+pub fn Toggle(label: impl IntoLabel, is_on: impl Into<Binding<bool>>) -> Toggle<impl View> {
+    Toggle { label: label.into_label(), is_on: is_on.into() }
+}
+component!([L: View] Toggle<L>, |this, cx| {
+    let is_on = this.is_on;
+    if let Rows::Menu(_) = cx.env.rows {
+        let on = is_on.get();
+        return Button(this.label, move || is_on.set(!on)).mark(on).build(cx);
+    }
+    match cx.env.toggle_style.clone() {
+        ToggleStyle::Custom(make) => make.0(ToggleStyleConfiguration { label: AnyView::new(this.label), is_on }).build(cx),
+        ToggleStyle::Button => {
+            let on = is_on.get();
+            let style = if on { ButtonStyle::BorderedProminent } else { ButtonStyle::Bordered };
+            Button(this.label, move || is_on.set(!on)).button_style(style).build(cx);
+        }
+        _ => LabeledRow { label: this.label, control: Switch(is_on), overhang: 3.0 }.build(cx),
+    }
+});
+
+/// A control at the end of a row, after what it is for.
+#[derive(Clone)]
+pub(crate) struct LabeledRow<L, C> {
+    pub label: L,
+    pub control: C,
     /// How far the control reaches above and below a line of text.
-    overhang: f64,
+    pub overhang: f64,
 }
 primitive!([L: View, C: View] LabeledRow<L, C>, |this, cx| {
     // Rows of a list stay as high as their text.
     let slack = if cx.env.in_list { -this.overhang } else { 0.0 };
-    HStack((this.label, Spacer(), this.control.padding((Edge::VERTICAL, slack)))).build(cx);
+    let control = this.control.padding((Edge::VERTICAL, slack));
+    if cx.env.labels_hidden {
+        return control.build(cx);
+    }
+    HStack((this.label, Spacer(), control)).build(cx);
 });
+
+/// A number that sliders and steppers can change.
+pub trait Number: Copy + PartialOrd + 'static {
+    #[doc(hidden)]
+    fn to_f64(self) -> f64;
+    #[doc(hidden)]
+    fn from_f64(value: f64) -> Self;
+}
+macro_rules! numbers {
+    ($($ty:ty: |$v:ident| $round:expr),*) => {$(impl Number for $ty {
+        fn to_f64(self) -> f64 {
+            self as f64
+        }
+        fn from_f64($v: f64) -> Self {
+            $round as $ty
+        }
+    })*};
+}
+numbers!(f32: |v| v, f64: |v| v, i8: |v| v.round(), i16: |v| v.round(), i32: |v| v.round(), i64: |v| v.round(), isize: |v| v.round());
+numbers!(u8: |v| v.round(), u16: |v| v.round(), u32: |v| v.round(), u64: |v| v.round(), usize: |v| v.round());
+fn as_f64<T: Number>(value: Binding<T>) -> Binding<f64> {
+    let read = value.clone();
+    Binding::new(move || read.get().to_f64(), move |v| value.set(T::from_f64(v)))
+}
 
 #[derive(Clone)]
 struct Switch(Binding<bool>);
@@ -238,28 +382,52 @@ const KNOB: Size = Size::new(37.0, 24.0);
 #[derive(Clone)]
 pub struct Slider {
     value: Binding<f64>,
-    range: RangeInclusive<f64>,
+    range: (f64, f64),
     step: Option<f64>,
+    ends: (Option<AnyView>, Option<AnyView>),
+    editing: Option<Rc<dyn Fn(bool)>>,
 }
 #[allow(non_snake_case)]
-pub fn Slider(value: impl Into<Binding<f64>>, range: RangeInclusive<f64>) -> Slider {
-    Slider { value: value.into(), range, step: None }
+pub fn Slider<T: Number>(value: impl Into<Binding<T>>, range: RangeInclusive<T>) -> Slider {
+    let range = (range.start().to_f64(), range.end().to_f64());
+    Slider { value: as_f64(value.into()), range, step: None, ends: (None, None), editing: None }
 }
 impl Slider {
-    pub fn step(mut self, step: impl Into<f64>) -> Self {
-        self.step = Some(step.into());
+    pub fn step(mut self, step: impl Number) -> Self {
+        self.step = Some(step.to_f64());
+        self
+    }
+    pub fn minimum_value_label(mut self, label: impl View) -> Self {
+        self.ends.0 = Some(AnyView::new(label));
+        self
+    }
+    pub fn maximum_value_label(mut self, label: impl View) -> Self {
+        self.ends.1 = Some(AnyView::new(label));
+        self
+    }
+    /// Tells when a finger starts and stops moving the thumb.
+    pub fn on_editing_changed(mut self, action: impl Fn(bool) + 'static) -> Self {
+        self.editing = Some(Rc::new(action));
         self
     }
 }
-component!([] Slider, |this, cx| {
+primitive!([] Slider, |this, cx| {
+    match std::mem::take(&mut this.ends) {
+        (None, None) => SliderTrack(this).build(cx),
+        (low, high) => HStack((low, SliderTrack(this), high)).spacing(8.0).build(cx),
+    }
+});
+#[derive(Clone)]
+struct SliderTrack(Slider);
+component!([] SliderTrack, |this, cx| {
+    let this = this.0;
     let grabbed = cx.local(|| Cell::new(None::<f64>));
     let touch = (*cx.local(|| Rc::new(Touch::default()))).clone();
     let scheme = cx.env.scheme;
     let track = Color::PRIMARY.opacity(0.1).resolve(scheme);
-    cx.push(
-        SliderEl { fraction: this.fraction(), slider: this, grabbed, touch, tint: cx.env.tint.resolve(scheme), track },
-        vec![],
-    );
+    let tint = cx.env.tint.resolve(scheme);
+    let grey = greyed(tint, scheme == ColorScheme::Dark);
+    cx.push(SliderEl { fraction: this.fraction(), slider: this, grabbed, touch, tint, grey, track }, vec![]);
 });
 struct SliderEl {
     /// The value as a fraction of the range.
@@ -269,11 +437,13 @@ struct SliderEl {
     grabbed: Rc<Cell<Option<f64>>>,
     touch: Rc<Touch>,
     tint: [f32; 4],
+    /// Its colour behind a sheet or an alert.
+    grey: [f32; 4],
     track: [f32; 4],
 }
 impl Slider {
     fn fraction(&self) -> f64 {
-        let (lo, hi) = (*self.range.start(), *self.range.end());
+        let (lo, hi) = self.range;
         if hi > lo { ((self.value.get() - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 }
     }
 }
@@ -290,29 +460,38 @@ impl Element for SliderEl {
         let bar = |end: f64| Rect::new(0.0, 12.5, end, 18.5).to_rounded_rect(3.0).to_path(0.05);
         let lift = self.touch.step(cx);
         cx.fill(bar(w), solid(self.track));
-        cx.fill(bar(x + KNOB.width / 2.0), solid(self.tint));
+        cx.fill(bar(x + KNOB.width / 2.0), solid(blend(self.tint, self.grey, cx.behind)));
         knob(cx, Rect::from_origin_size((x, 3.5), KNOB), lift);
     }
     fn gesture(&self, n: &Node) -> Option<Gesture> {
         let travel = (n.frame.width() - KNOB.width).max(1.0);
-        let (lo, hi) = (*self.slider.range.start(), *self.slider.range.end());
+        let (lo, hi) = self.slider.range;
         let (value, step, grabbed, current) = (self.slider.value.clone(), self.slider.step, self.grabbed.clone(), self.fraction);
         let done = self.grabbed.clone();
+        let (begins, ends) = (self.slider.editing.clone(), self.slider.editing.clone());
         Some(Gesture {
             drag: Some(Drag {
                 axis: Some(Axis::Horizontal),
                 min_distance: 1.0,
                 leading_edge: None,
                 changed: Rc::new(move |v| {
+                    if let Some(f) = begins.as_ref().filter(|_| grabbed.get().is_none()) {
+                        f(true);
+                    }
                     let start = grabbed.get().unwrap_or(current);
                     grabbed.set(Some(start));
                     let mut x = lo + (start + v.translation.x / travel).clamp(0.0, 1.0) * (hi - lo);
                     if let Some(step) = step.filter(|s| *s > 0.0) {
                         x = (lo + ((x - lo) / step).round() * step).min(hi);
                     }
-                    value.set(x);
+                    if value.get() != x {
+                        value.set(x);
+                    }
                 }),
-                ended: Rc::new(move |_| done.set(None)),
+                ended: Rc::new(move |_| {
+                    done.set(None);
+                    ends.iter().for_each(|f| f(false));
+                }),
             }),
             ..self.touch.gesture()
         })
@@ -320,24 +499,69 @@ impl Element for SliderEl {
 }
 
 /// Increments and decrements a value.
-#[allow(non_snake_case)]
-pub fn Stepper(label: impl IntoLabel, value: impl Into<Binding<i32>>, range: RangeInclusive<i32>) -> impl View {
-    LabeledRow { label: label.into_label(), control: StepperButtons { value: value.into(), range }, overhang: 5.0 }
+#[derive(Clone)]
+pub struct Stepper<L> {
+    label: L,
+    /// Returns the actions for less and more, when they are possible.
+    actions: Rc<dyn Fn(f64) -> [Option<StepAction>; 2]>,
+    step: f64,
+    editing: Option<Rc<dyn Fn(bool)>>,
 }
+type StepAction = Rc<dyn Fn()>;
+#[allow(non_snake_case)]
+pub fn Stepper<T: Number>(label: impl IntoLabel, value: impl Into<Binding<T>>, range: RangeInclusive<T>) -> Stepper<impl View> {
+    let (value, low, high) = (as_f64(value.into()), range.start().to_f64(), range.end().to_f64());
+    let actions = move |step: f64| {
+        let now = value.get();
+        [(-step, now > low), (step, now < high)].map(|(by, possible)| {
+            let value = value.clone();
+            possible.then(|| Rc::new(move || value.set((now + by).clamp(low, high))) as StepAction)
+        })
+    };
+    Stepper { label: label.into_label(), actions: Rc::new(actions), step: 1.0, editing: None }
+}
+/// A [`Stepper`] that runs actions of your own: in `ui!`,
+/// `Stepper("Size", onIncrement: { .. }, onDecrement: { .. })`.
+#[allow(non_snake_case)]
+pub fn StepperActions(label: impl IntoLabel, on_increment: impl FnMut() + 'static, on_decrement: impl FnMut() + 'static) -> Stepper<impl View> {
+    let (more, less) = (super::modifiers::shared(on_increment), super::modifiers::shared(on_decrement));
+    Stepper { label: label.into_label(), actions: Rc::new(move |_| [Some(less.clone()), Some(more.clone())]), step: 1.0, editing: None }
+}
+impl<L> Stepper<L> {
+    pub fn step(mut self, step: impl Number) -> Self {
+        self.step = step.to_f64();
+        self
+    }
+    /// Tells before and after a button changes the value.
+    pub fn on_editing_changed(mut self, action: impl Fn(bool) + 'static) -> Self {
+        self.editing = Some(Rc::new(action));
+        self
+    }
+}
+primitive!([L: View] Stepper<L>, |this, cx| {
+    let control = StepperButtons { actions: this.actions, step: this.step, editing: this.editing };
+    LabeledRow { label: this.label, control, overhang: 5.0 }.build(cx);
+});
 #[derive(Clone)]
 struct StepperButtons {
-    value: Binding<i32>,
-    range: RangeInclusive<i32>,
+    actions: Rc<dyn Fn(f64) -> [Option<StepAction>; 2]>,
+    step: f64,
+    editing: Option<Rc<dyn Fn(bool)>>,
 }
 component!([] StepperButtons, |this, cx| {
-    let v = this.value.get();
-    let half = |icon: &'static str, next: i32, enabled: bool| {
-        let value = this.value.clone();
+    let [less, more] = (this.actions)(this.step);
+    let half = |icon: &'static str, action: Option<StepAction>| {
         let label = Image::system(icon).font(Font::system(15)).font_weight(FontWeight::MEDIUM).frame(Frame::new().width(46).height(32));
-        Button(label, move || value.set(next)).disabled(!enabled)
+        let (possible, editing) = (action.is_some(), this.editing.clone());
+        let run = move || {
+            editing.iter().for_each(|f| f(true));
+            action.iter().for_each(|f| f());
+            editing.iter().for_each(|f| f(false));
+        };
+        Button(label, run).disabled(!possible)
     };
     let divider = Color::TERTIARY.frame(Frame::new().width(1).height(18));
-    HStack((half("minus", v.saturating_sub(1), v > *this.range.start()), divider, half("plus", v.saturating_add(1), v < *this.range.end())))
+    HStack((half("minus", less), divider, half("plus", more)))
         .spacing(0.0)
         .tint(Color::PRIMARY)
         .button_style(ButtonStyle::Automatic)
@@ -345,117 +569,30 @@ component!([] StepperButtons, |this, cx| {
         .build(cx);
 });
 
-/// How a picker presents its options.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PickerStyle {
+/// The parts of a progress view a custom style arranges.
+pub struct ProgressViewStyleConfiguration {
+    /// From 0 to 1, or `None` when it is not known.
+    pub fraction_completed: Option<f64>,
+    pub label: Option<AnyView>,
+    pub current_value_label: Option<AnyView>,
+}
+/// How progress views look; set it with `.progress_view_style(..)`.
+#[derive(Clone, Default, PartialEq)]
+pub enum ProgressViewStyle {
+    /// A bar when the value is known, and a spinner otherwise.
     #[default]
-    Segmented,
-    /// One row per option with a checkmark, for use in lists.
-    Inline,
+    Automatic,
+    Linear,
+    /// A spinner, or a ring that fills up.
+    Circular,
+    Custom(MakeBody<ProgressViewStyleConfiguration>),
 }
-impl PickerStyle {
-    pub const SEGMENTED: Self = Self::Segmented;
-    pub const INLINE: Self = Self::Inline;
-}
-
-/// Selects one of several values.
-#[derive(Clone)]
-pub struct Picker<T: 'static> {
-    selection: Binding<T>,
-    options: Vec<(T, LocalizedStringResource)>,
-}
-/// `options` pairs each value with its title.
-#[allow(non_snake_case)]
-pub fn Picker<T: PartialEq + Clone, S: Into<LocalizedStringResource>>(
-    selection: impl Into<Binding<T>>,
-    options: impl IntoIterator<Item = (T, S)>,
-) -> Picker<T> {
-    Picker { selection: selection.into(), options: options.into_iter().map(|(v, s)| (v, s.into())).collect() }
-}
-component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
-    let selection = this.selection;
-    let current = selection.get();
-    let selected = this.options.iter().position(|(v, _)| *v == current);
-    match cx.env.picker_style {
-        PickerStyle::Inline => {
-            for (i, (value, title)) in this.options.into_iter().enumerate() {
-                let selection = selection.clone();
-                let check = (selected == Some(i)).then(|| Image::system("checkmark").font_weight(FontWeight::SEMIBOLD).foreground_style(cx.env.tint));
-                let row = HStack((Text(title), Spacer(), check));
-                let button = Button(row, move || selection.set(value.clone())).button_style(ButtonStyle::Plain);
-                cx.scope(i, |cx| button.build(cx));
-            }
-        }
-        PickerStyle::Segmented => {
-            let count = this.options.len();
-            let titles: Vec<_> = this
-                .options
-                .iter()
-                .enumerate()
-                .map(|(i, (_, title))| {
-                    let weight = if selected == Some(i) { FontWeight::MEDIUM } else { FontWeight::REGULAR };
-                    Text(title.clone()).font(Font::FOOTNOTE).font_weight(weight).line_limit(1)
-                })
-                .collect();
-            let kids = cx.collect("segments", |cx| titles.build(cx));
-            let values: Vec<T> = this.options.into_iter().map(|o| o.0).collect();
-            let choose: Rc<dyn Fn(usize)> = Rc::new(move |i| {
-                if let Some(v) = values.get(i) {
-                    selection.set(v.clone());
-                }
-            });
-            let slide = (*cx.local(|| Rc::new(Slide::default()))).clone();
-            if let Some(i) = selected {
-                slide.rest_at(i as f64);
-            }
-            let scheme = cx.env.scheme;
-            let pill = Color::light_dark(Color::WHITE, Color::hex(0x69696F)).resolve(scheme);
-            let track = Color::TERTIARY_FILL.resolve(scheme);
-            cx.push(SegmentsEl { selected: selected.is_some(), choice: Choice { count, choose }, slide, pill, track }, kids);
-        }
-    }
-});
-struct SegmentsEl {
-    selected: bool,
-    choice: Choice,
-    slide: Rc<Slide>,
-    pill: [f32; 4],
-    track: [f32; 4],
-}
-impl SegmentsEl {
-    fn cell(&self, width: f64) -> f64 {
-        width / self.choice.count.max(1) as f64
-    }
-}
-impl Element for SegmentsEl {
-    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
-        let widest = n.children.iter().map(|c| c.measure(Proposal::UNSPECIFIED, cx).width).fold(0.0, f64::max);
-        let natural = (widest + 24.0) * self.choice.count as f64;
-        Size::new(p.width.map_or(natural, |w| if w.is_finite() { w } else { natural.max(w) }), 32.0)
-    }
-    fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
-        let w = self.cell(size.width);
-        for (i, c) in n.children.iter_mut().enumerate() {
-            let p = Proposal::new(w - 8.0, 32.0);
-            let s = c.measure(p, cx);
-            c.place(Point::new(w * i as f64 + (w - s.width) / 2.0, (32.0 - s.height) / 2.0), p, cx);
-        }
-    }
-    fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        let w = self.cell(cx.size.width);
-        cx.fill(cx.bounds().to_rounded_rect(16.0).to_path(0.05), solid(self.track));
-        if !self.selected {
-            return n.paint_children(cx);
-        }
-        let (at, lift) = self.slide.step(cx);
-        let give = self.slide.give(cx, w, 28.0);
-        let pill = Rect::new(w * at + 2.0, 2.0, w * (at + 1.0) - 2.0, 30.0);
-        marker(cx, pill, lift, self.pill);
-        labels(cx, pill, (Vec2::new(11.8, 8.2) + give) * lift, lift, 0.0, &n.children, &n.children);
-    }
-    fn gesture(&self, n: &Node) -> Option<Gesture> {
-        let w = self.cell(n.frame.width());
-        Some(self.choice.gesture(&self.slide, false, move |x| x / w - 0.5))
+impl ProgressViewStyle {
+    pub const AUTOMATIC: Self = Self::Automatic;
+    pub const LINEAR: Self = Self::Linear;
+    pub const CIRCULAR: Self = Self::Circular;
+    pub fn custom<V: View>(make_body: impl Fn(ProgressViewStyleConfiguration) -> V + 'static) -> Self {
+        Self::Custom(MakeBody::new(make_body))
     }
 }
 
@@ -463,22 +600,73 @@ impl Element for SegmentsEl {
 #[derive(Clone)]
 pub struct ProgressView {
     value: Option<f64>,
+    label: Option<AnyView>,
+    current: Option<AnyView>,
 }
 /// Pass `None` for a spinner, or `Some(0.0..=1.0)` for a bar.
 #[allow(non_snake_case)]
 pub fn ProgressView(value: impl Into<Option<f64>>) -> ProgressView {
-    ProgressView { value: value.into() }
+    ProgressView { value: value.into(), label: None, current: None }
 }
-primitive!([] ProgressView, |this, cx| {
+impl ProgressView {
+    pub fn label(mut self, label: impl IntoLabel) -> Self {
+        self.label = Some(AnyView::new(label.into_label()));
+        self
+    }
+    pub fn current_value_label(mut self, label: impl IntoLabel) -> Self {
+        self.current = Some(AnyView::new(label.into_label()));
+        self
+    }
+    /// The value at which the work is done, 1 by default.
+    pub fn total(mut self, total: impl Number) -> Self {
+        self.value = self.value.map(|v| v / total.to_f64());
+        self
+    }
+}
+#[derive(Clone)]
+struct Progress(Option<f64>);
+primitive!([] Progress, |this, cx| {
     let scheme = cx.env.scheme;
-    match this.value {
-        Some(v) => cx.push(BarEl { value: v.clamp(0.0, 1.0), tint: cx.env.tint.resolve(scheme), track: Color::FILL.resolve(scheme) }, vec![]),
+    let tint = cx.env.tint.resolve(scheme);
+    match this.0 {
+        Some(v) => {
+            let grey = if cx.env.tinted { tint } else { INACTIVE_FILL.resolve(scheme) };
+            cx.push(BarEl { value: v.clamp(0.0, 1.0), tint, grey, track: Color::FILL.resolve(scheme) }, vec![]);
+        }
         None => cx.push(SpinnerEl(Color::GRAY.resolve(scheme)), vec![]),
+    }
+});
+primitive!([] ProgressView, |this, cx| {
+    let value = this.value;
+    let round = match cx.env.progress_view_style.clone() {
+        ProgressViewStyle::Custom(make) => {
+            return make.0(ProgressViewStyleConfiguration { fraction_completed: value, label: this.label, current_value_label: this.current }).build(cx);
+        }
+        ProgressViewStyle::Circular => true,
+        ProgressViewStyle::Linear => false,
+        ProgressViewStyle::Automatic => value.is_none(),
+    };
+    let current = this.current.map(|c| c.font(Font::CAPTION).foreground_style(Color::SECONDARY));
+    if round {
+        let ring = value.map(|v| {
+            let v = v.clamp(0.0, 1.0);
+            ZStack((Circle().stroke(Color::FILL, 3), Circle().trim(0.0, v).stroke(cx.env.tint, 3).rotation_effect(-90))).frame(Frame::new().width(24).height(24))
+        });
+        let spinner = value.is_none().then_some(Progress(None));
+        let label = this.label.map(|l| l.font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY));
+        return if label.is_some() || current.is_some() { VStack((spinner, ring, label, current)).spacing(6).build(cx) } else { (spinner, ring).build(cx) };
+    }
+    let bar = Progress(Some(value.unwrap_or(0.0)));
+    match (&this.label, &current) {
+        (None, None) => bar.build(cx),
+        _ => VStack((this.label, bar, current)).alignment(HorizontalAlignment::LEADING).spacing(6).build(cx),
     }
 });
 struct BarEl {
     value: f64,
     tint: [f32; 4],
+    /// Its colour behind a sheet or an alert.
+    grey: [f32; 4],
     track: [f32; 4],
 }
 impl Element for BarEl {
@@ -492,7 +680,7 @@ impl Element for BarEl {
         let bar = |w: f64| Rect::new(0.0, 0.0, w, 4.0).to_rounded_rect(2.0).to_path(0.05);
         cx.fill(bar(cx.size.width), solid(self.track));
         if cx.data[0] > 0.0 {
-            cx.fill(bar((cx.size.width * cx.data[0]).max(4.0)), solid(self.tint));
+            cx.fill(bar((cx.size.width * cx.data[0]).max(4.0)), solid(blend(self.tint, self.grey, cx.behind)));
         }
     }
 }
@@ -502,15 +690,24 @@ impl Element for SpinnerEl {
         Size::new(20.0, 20.0)
     }
     fn paint(&self, _: &Node, cx: &mut PaintCx) {
-        let step = (now() * 8.0) as usize % 8;
-        for i in 0..8 {
-            let age = (step + 8 - i) % 8;
-            let mut c = self.0;
-            c[3] *= 1.0 - age as f32 * 0.11;
-            let t = Affine::translate((10.0, 10.0)) * Affine::rotate(std::f64::consts::TAU * i as f64 / 8.0);
-            let blade = Rect::new(-1.25, -9.5, 1.25, -4.5).to_rounded_rect(1.25).to_path(0.05);
+        spinner(cx, Point::new(10.0, 10.0), 9.5, self.0);
+    }
+}
+/// Eight blades that take turns.
+pub(crate) fn spinner(cx: &mut PaintCx, center: Point, radius: f64, color: [f32; 4]) {
+    let step = (now() * 8.0) as usize % 8;
+    blades(cx, center, radius, color, |i| 1.0 - ((step + 8 - i) % 8) as f64 * 0.11);
+    cx.wake_at(((now() * 8.0).floor() + 1.0) / 8.0 + 0.001);
+}
+pub(crate) fn blades(cx: &mut PaintCx, center: Point, radius: f64, color: [f32; 4], strength: impl Fn(usize) -> f64) {
+    let (inner, half) = (radius * 0.474, radius * 0.1316);
+    for i in 0..8 {
+        let mut c = color;
+        c[3] *= strength(i) as f32;
+        if c[3] > 0.0 {
+            let t = Affine::translate(center.to_vec2()) * Affine::rotate(std::f64::consts::TAU * i as f64 / 8.0);
+            let blade = Rect::new(-half, -radius, half, -inner).to_rounded_rect(half).to_path(0.05);
             cx.with_transform(t, |cx| cx.fill(blade, solid(c)));
         }
-        cx.wake_at(((now() * 8.0).floor() + 1.0) / 8.0 + 0.001);
     }
 }

@@ -244,7 +244,7 @@ impl View for LensControls {
         ui! {
             Toggle("Hold the knob", isOn: $on)
             Slider(value: $value, in: 0.0..=1.0)
-            Picker(selection: $part, options: [(0, "Day"), (1, "Week"), (2, "Month")])
+            Picker(selection: $part, options: [(0, "Day"), (1, "Week"), (2, "Month")]).pickerStyle(.segmented)
         }
     }
 }

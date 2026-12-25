@@ -170,7 +170,7 @@ fn opening_a_sheet_does_not_run_the_view_it_belongs_to() {
     tap(&mut h, 201.0, 451.0);
     assert_eq!(update(&mut h), "sheet");
     update(&mut h);
-    tap(&mut h, 201.0, 262.0);
+    tap(&mut h, 201.0, 451.0);
     assert_eq!(update(&mut h), "sheet", "state inside a sheet still works");
 }
 

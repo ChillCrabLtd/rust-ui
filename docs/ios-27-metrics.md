@@ -10,7 +10,7 @@ Các số này lấy từ app SwiftUI chạy trên simulator iPhone 18 Pro (402 
 |---|---|
 | Thanh điều hướng | Cao 54, không có nền. Tiêu đề lớn thêm 52, chữ 34 Bold, cách trái 16 |
 | Nút trên thanh | Kính cao 44, cách mép 16; nút quay lại là hình tròn 44 chỉ có mũi tên |
-| Nội dung cuộn dưới thanh | Mờ (σ ≈ 12) và nhạt đi, cắt thẳng ở đáy thanh; chỉ hiện khi tiêu đề lớn đã thu lại |
+| Nội dung cuộn dưới thanh | Chỉ hiện khi tiêu đề lớn đã thu lại, cắt thẳng ở đáy thanh bằng một đường 1 pixel (10% đen, hoặc trắng ở chế độ tối). Màu = 0,5 × nền trang + 0,18 × lớp nhòe nhẹ (bão hòa 1,2) + lớp nhòe rộng (σ 27, bão hòa 1,5) × 0,287 + 0,056; chế độ tối là × 0,204 + 0,03. σ của lớp nhẹ tăng từ 1,1 ở đáy thanh lên 3,8 ở cách đáy 44. Nội dung được soi gương ở đáy thanh, nên phần bên dưới không lọt vào |
 | Tab bar | Viên thuốc cao 62, cách đáy và hai bên 21. Tới 3 tab: mỗi tab cách nhau 86, vùng chọn 94 × 54. Từ 4 tab: trải hết bề ngang, vùng chọn phủ lên nhau 13,33 |
 | Vùng chọn khi để yên | Sáng: 1,133·c − 0,203; tối: 0,84·c − 0,063, với `c` là màu của thanh |
 | Tab bar thu nhỏ | Nút tròn 48 cách mép và đáy 28, chỉ còn icon. Tab tìm kiếm thành nút tròn riêng bên phải |
@@ -18,12 +18,18 @@ Các số này lấy từ app SwiftUI chạy trên simulator iPhone 18 Pro (402 
 | Thanh đáy, ô tìm kiếm | Cao 48, cách mép và đáy 28. Khi có bàn phím: cách mép và bàn phím 8, thêm nút đóng tròn cách 12; thanh điều hướng ẩn đi |
 | Lề trang | 16, hoặc 20 khi màn hình rộng từ 414 |
 | Mục trong tab bar | Icon khoảng 28, chữ 10 Medium, đang chọn thì Semibold và có màu nhấn |
-| Sheet lửng | Cách mép 8, bo liên tục 38, kính mờ hoàn toàn, thanh kéo 57,6 × 3,8 |
+| Huy hiệu của tab | Viên thuốc đỏ cao 20, chữ 13 trắng, đệm ngang 6; mép trái cách tâm icon 11, đỉnh cao hơn icon 5 |
+| Trang vuốt (`.page`) | Chấm đường kính 7,5 cách nhau 18, tâm cách đáy 25; đang xem trắng, còn lại trắng 40% |
+| Sheet lửng | Cách mép 8, bo liên tục 38, kính mờ hoàn toàn. Thanh kéo 57,6 × 3,8 chỉ hiện khi có từ hai mức cao trở lên. Nội dung nằm giữa sheet |
 | Sheet lớn | Bắt đầu từ đáy thanh trạng thái, nền đặc, bo trên 38 |
 | Alert | Rộng 320, bo 34, chữ căn trái, nút cao 48 cách nhau 8 |
 | Lớp tối phía sau | Đen 20% |
 | Menu | Rộng 250, bo 34, đệm trên dưới 10. Hàng cao 42; tâm icon cách trái 40, chữ cách trái 64. Vạch chia cao 22, thụt 24. Che đúng chỗ nút đã mở nó |
 | Popover, hộp xác nhận | Mũi tên rộng 26, cao 13, chạm vào view gốc; không có lớp tối. Hộp xác nhận rộng 240, nút xếp dọc |
+| Dấu chọn trong menu | Tâm cách trái 27; menu có hàng chọn được thì mọi chữ và icon lùi vào thêm 16 |
+| Mục trong menu | Tên cao 30, chữ 13 Medium màu phụ |
+| `ControlGroup` trong menu | Hàng cao 56,5, icon trên chữ 12 Medium |
+| Menu con | Rộng bằng menu cha, tên (Semibold, mũi tên xuống) nằm đúng hàng đã mở nó. Menu cha thu còn 0,97 quanh giữa cạnh trên và mờ 50% |
 | Context menu | View được giữ phóng 1,15 lần, menu cách nó 19,5 |
 
 ## Danh sách
@@ -32,9 +38,25 @@ Các số này lấy từ app SwiftUI chạy trên simulator iPhone 18 Pro (402 
 |---|---|
 | Nhóm | Cách hai bên 16, bo liên tục 26 |
 | Hàng | Cao ít nhất 54, đệm dọc 15, đệm ngang 20 |
-| Đường kẻ | Dày 1, thụt 20 cả hai bên |
+| Đường kẻ | Dày 1, bắt đầu từ chữ ngoài cùng bên trái của hàng, kết thúc cách mép 20 |
 | Đầu mục | Cao 42,33, chữ 17 Semibold màu phụ, không viết hoa |
 | Chân mục | Chữ 13 màu phụ, cách nhóm 9 |
+| Icon của `Label` | Màu nhấn, trong cột rộng 24, chữ cách trái 40 |
+
+Các số còn lại đo trên iPhone 18 Pro Max (440 × 956).
+
+| Thành phần | Số đo |
+|---|---|
+| Kiểu `grouped` | Hàng rộng hết màn hình, không bo; thêm đường kẻ dày 1 ở đầu và cuối nhóm |
+| Kiểu `plain` | Không có nền riêng, hàng cuối cũng có đường kẻ. Đầu mục cách nhóm trước 22, và cách đỉnh 22 nếu không có tiêu đề lớn. Chân mục trông như một hàng |
+| Đầu mục dính | Nằm ngay dưới thanh điều hướng, vùng mờ của thanh kéo xuống hết đầu mục. Đầu mục sau đẩy nó đi |
+| Kéo để làm mới | Vòng xoay rộng 29, tâm dưới thanh 30, đứng yên. Tám cánh hiện dần khi kéo từ 26 tới 190; tới 190 là chạy ngay, chưa cần nhấc tay. Trong lúc chạy nội dung lùi xuống 60 |
+| Hàng đang vuốt | Nền #E5E5EA (tối #2C2C2E), bo đầu tối đa 27, nền trang hiện ra phía sau |
+| Nút khi vuốt, hàng thấp | Viên thuốc cao kém hàng 8, cách nhau và cách mép 10, chữ 13 trắng bên cạnh icon, rộng bằng nút rộng nhất |
+| Nút khi vuốt, hàng từ khoảng 70 | Chỉ còn icon trên viên thuốc 60 × (cao hàng − 30), chữ 11 màu phụ ở dưới. Hàng rất cao: hình tròn 50 |
+| Chế độ sửa | Nút xóa và dấu chọn đường kính 22, tâm cách mép nhóm 32 và 72; mỗi thứ đẩy nội dung vào 40. Tay nắm rộng 22, cách phải 21. Nút "Sửa" thành nút tròn màu nhấn có dấu tích |
+| Hàng được chọn | Nền #D1D1D6 (tối #3A3A3C) |
+| Hàng đang được dời | Góc vuông, phóng 1,028, hơi trong, có bóng. Nhóm bo góc theo thứ tự mới, chỗ trống để lộ nền trang |
 
 ## Điều khiển
 
@@ -45,6 +67,14 @@ Các số này lấy từ app SwiftUI chạy trên simulator iPhone 18 Pro (402 
 | Stepper | 93 × 32, viên thuốc |
 | Picker phân đoạn | Cao 32, vùng chọn cách viền 2, chữ 13 |
 | Thanh tiến trình | Cao 4 |
+| Picker trong hàng | Giá trị màu phụ, mũi tên đôi 13; menu mở từ trên chữ 8 và thẳng mép phải với hàng |
+| Bánh xe | Cao 216, hàng cách nhau 32 trên mặt trụ bán kính 86 (mỗi hàng 0,3726 rad), chữ 21. Dải giữa cao 34, thụt 9, chữ 23,5 |
+| `DatePicker` thu gọn | Viên thuốc cao 38, đệm ngang 12, cách nhau 4; mở ra thì chữ thành màu nhấn. Khung lịch 320 × 334, khung giờ 232 × 205, cách viên thuốc 9, không có mũi tên |
+| Lịch | Ngày chữ 20, ô vuông rộng 1/7 (trong khung nổi cao 45,67); tâm tiêu đề cách đỉnh 35, tên thứ (13 Semibold, viết hoa) 78,5, tuần đầu bắt đầu từ 88,3 |
+| Ngày trong lịch | Đang chọn: tròn 44 màu chữ, số Semibold màu nền. Hôm nay: số màu nhấn trên tròn màu nhấn 13%, được chọn thì tròn màu nhấn và số trắng |
+| `Gauge` | Thanh cao 16. Vòng tròn 58, nét 5,5; vòng hở chừa 90° ở đáy, chấm có khoảng trống bao quanh |
+| `GroupBox` | Bo 8, đệm 16, tiêu đề Semibold cách nội dung 2 |
+| `ControlGroup` | Viên thuốc cao 32, các nút rộng bằng nhau |
 | Nút nhỏ, thường, lớn | Cao 30, 36, 52; đệm ngang 10, 12, 20 |
 
 Núm và vùng chọn là hình đặc khi để yên, thành thấu kính trong suốt khi chạm vào.
@@ -64,6 +94,16 @@ Núm và vùng chọn là hình đặc khi để yên, thành thấu kính trong
 | Một chạm | Con trỏ tới đầu hoặc cuối từ gần nhất, không vào giữa từ. Chạm lại đúng chỗ thì mở menu |
 | Nhấn giữ | Con trỏ theo ngón tay tới từng chữ cái; thả ra không mở menu |
 | Cuộn | Không ẩn bàn phím nếu không có `.scrollDismissesKeyboard` |
+
+## Màu nhấn phía sau sheet, alert và popover
+
+Chỉ phần **tô màu** chuyển sang xám; chữ màu nhấn giữ nguyên. Menu không làm xám. Nếu app đặt `.tint(..)` thì chỉ `Slider` đổi màu.
+
+| Thành phần | Sáng | Tối |
+|---|---|---|
+| Nút nổi (`borderedProminent`), thanh tiến trình | #A0A0A0 | #727272 |
+| Nút kính nổi (`glassProminent`) | #BDBDBD | #616161 |
+| Slider, với `L` là độ sáng của màu (0 đến 1, đã mã hóa sRGB) | 0,18 + 0,8·L | 0,02 + 0,8·L |
 
 ## Thấu kính khi giữ ngón tay
 

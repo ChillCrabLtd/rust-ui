@@ -28,14 +28,20 @@ impl Proposal {
     }
 }
 
-macro_rules! alignment {
-    ($name:ident { $($konst:ident = $value:expr),* }) => {
-        impl $name { $(pub const $konst: Self = Self($value);)* }
-    };
-}
+/// Where views in a [`VStack`](crate::views::VStack) line up: a fraction of
+/// their width, unless `.alignment_guide(..)` says something else.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HorizontalAlignment(pub(crate) f64);
-alignment!(HorizontalAlignment { LEADING = 0.0, CENTER = 0.5, TRAILING = 1.0 });
+pub struct HorizontalAlignment(pub(crate) f64, pub(crate) Option<std::any::TypeId>);
+impl HorizontalAlignment {
+    pub const LEADING: Self = Self(0.0, None);
+    pub const CENTER: Self = Self(0.5, None);
+    pub const TRAILING: Self = Self(1.0, None);
+    /// An alignment of the app's own, told apart by the type `Id`. Views without
+    /// a guide for it line up at `fraction` of their width.
+    pub fn custom<Id: 'static>(fraction: f64) -> Self {
+        Self(fraction, Some(std::any::TypeId::of::<Id>()))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VerticalAlignment {
@@ -43,12 +49,14 @@ pub enum VerticalAlignment {
     Center,
     Bottom,
     FirstTextBaseline,
+    LastTextBaseline,
 }
 impl VerticalAlignment {
     pub const TOP: Self = Self::Top;
     pub const CENTER: Self = Self::Center;
     pub const BOTTOM: Self = Self::Bottom;
     pub const FIRST_TEXT_BASELINE: Self = Self::FirstTextBaseline;
+    pub const LAST_TEXT_BASELINE: Self = Self::LastTextBaseline;
 }
 
 /// A position within a rectangle, as fractions of its width and height.

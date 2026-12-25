@@ -88,11 +88,12 @@ There is no Xcode or Gradle project to maintain: `cargo xtask` compiles and pack
 ## What is included
 
 - **State:** `#[state]`, bindings and shared `#[observable]` models; a change runs only the views that read it
-- **Layout:** stacks, grids, scroll views, safe areas, and lazy stacks, grids and lists with rows of any height
+- **Layout:** stacks, grids, scroll views that snap and scroll to a view, safe areas, layouts of your own, and lazy stacks, grids and lists with rows of any height
 - **Async:** `.task { }` that ends with its view, and works with Tokio
-- **Controls:** buttons, toggles, sliders, steppers, pickers, progress views
+- **Controls:** buttons, toggles, sliders, steppers, pickers, date and colour pickers, gauges, progress views, with styles of your own
+- **Lists:** several styles, swipe actions, pull to refresh, deleting, moving and selecting rows, headers that stay in sight
 - **Text input:** fields and editors with selection, an edit menu, undo, `#[focus_state]`, and the system's keyboards on iOS, including those that compose text
-- **Screens:** navigation, tabs, toolbars, search, lists, forms, sheets, alerts, menus, popovers
+- **Screens:** navigation by links or values, tabs with badges, toolbars, search, sheets with several heights, full-screen covers, alerts, nested menus, popovers
 - **Resources:** colours, images and translations with plurals, in plain files
 - **Look:** Liquid Glass, light and dark mode, shapes, gradients, shadows, images, about 60 icons
 - **Motion:** springs, transitions, and tap, long press and drag gestures

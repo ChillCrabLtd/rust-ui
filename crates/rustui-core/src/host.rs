@@ -257,6 +257,10 @@ impl Host {
         }
         state::end_build();
         self.store.diff(&tree, animation);
+        // A view that went away under a finger has nothing to do with it any more.
+        for h in self.pointer.iter_mut().flat_map(|p| &mut p.hits).filter(|h| !self.store.shows(h.id)) {
+            h.gesture = Gesture::default();
+        }
         self.tree = Some(tree);
     }
 
@@ -284,7 +288,16 @@ impl Host {
         let full = Rect::from_origin_size(Point::ZERO, self.window);
         let bottom = self.insets.y1.max(self.keyboard);
         let safe = Rect::new(self.insets.x0, self.insets.y0, full.x1 - self.insets.x1, full.y1 - bottom);
-        let mut cx = LayoutCx { store: &mut self.store, text: &mut text, origin: Point::ZERO, safe, full, keyboard: bottom - self.insets.y1 };
+        let mut cx = LayoutCx {
+            store: &mut self.store,
+            text: &mut text,
+            origin: Point::ZERO,
+            safe,
+            full,
+            keyboard: bottom - self.insets.y1,
+            container: safe.size(),
+            container_matters: false,
+        };
         tree.forget_layout();
         tree.place(Point::ZERO, Proposal::exact(self.window), &mut cx);
         // Views built during layout can present too.
@@ -556,6 +569,14 @@ impl Element for RootEl {
                 c.place(Point::ZERO, p, cx);
             }
         }
+    }
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        for (i, c) in n.children.iter().enumerate() {
+            // Controls turn grey behind a sheet or an alert.
+            cx.behind = n.children[i + 1..].iter().map(|o| o.el.presence()).fold(0.0, f64::max);
+            c.paint(cx);
+        }
+        cx.behind = 0.0;
     }
     fn allows_transition(&self) -> bool {
         true

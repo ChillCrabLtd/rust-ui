@@ -76,7 +76,7 @@ fn every_place_for_text_is_translated() {
         || AnyView::new(ui! { NavigationStack { Text("Settings").navigationTitle("Settings") } }),
         || AnyView::new(ui! { TabView { Text("Settings").tabItem("Settings", systemImage: "star") } }),
         || AnyView::new(ui! { List { Section("Settings", footer: "Settings") { Text("Settings") } } }),
-        || AnyView::new(ui! { Picker(selection: Binding::constant(0), options: [(0, "Settings"), (1, "Settings")]) }),
+        || AnyView::new(ui! { Picker(selection: Binding::constant(0), options: [(0, "Settings"), (1, "Settings")]).pickerStyle(.segmented) }),
         || {
             AnyView::new(ui! {
                 Text("Settings").alert("Settings", isPresented: Binding::constant(true), message: "Settings", buttons: [AlertButton::cancel("Settings")])

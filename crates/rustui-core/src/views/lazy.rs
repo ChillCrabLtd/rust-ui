@@ -5,7 +5,8 @@
 //! first ones were on average. When rows above the visible ones turn out
 //! different, the scroll view moves along, so nothing on screen jumps.
 
-use super::list::ListStyle;
+use super::list::ListLook;
+use super::rows::{RowPlace, RowTrait, finish_row};
 use super::scroll::ScrollState;
 use super::stacks::DEFAULT_SPACING;
 use crate::component::Late;
@@ -14,8 +15,8 @@ use crate::env::Env;
 use crate::geometry::*;
 use crate::state::{Mark, Scope};
 use crate::style::Axis;
-use crate::view::{View, component};
-use std::any::TypeId;
+use crate::view::{Edits, View, component};
+use std::any::{Any, TypeId};
 use std::cell::{Cell, LazyCell, RefCell};
 use std::collections::BTreeMap;
 use std::hash::Hash;
@@ -34,6 +35,13 @@ pub(crate) enum Role {
 pub(crate) trait Source {
     fn id(&self, within: Id, index: usize) -> Id;
     fn build(&self, index: usize, cx: &mut BuildCx);
+    /// What `ForEach` calls the row.
+    fn key(&self, _index: usize) -> Option<super::Target> {
+        None
+    }
+    fn edits(&self) -> Option<&Edits> {
+        None
+    }
 }
 struct One<V>(V);
 impl<V: View> Source for One<V> {
@@ -47,15 +55,25 @@ impl<V: View> Source for One<V> {
 
 #[derive(Clone)]
 struct Segment {
-    /// The index of its first row.
+    /// The index of its first row, and how many it has.
     first: usize,
+    count: usize,
     id: Id,
     env: Rc<Env>,
     source: Rc<dyn Source>,
     /// Modifiers that apply to every row, outermost first.
     wraps: Vec<(TypeId, Rc<dyn Element>)>,
+    /// Modifiers for the rows of a list.
+    traits: Vec<RowTrait>,
+    /// The value that `.tag(..)` gave these rows.
+    tag: Option<Rc<dyn Any>>,
     group: u32,
     role: Role,
+}
+impl Segment {
+    fn target(&self, index: usize) -> Option<super::Target> {
+        self.source.key(index)
+    }
 }
 
 /// The content of a lazy container, taken apart by [`View::rows`].
@@ -67,18 +85,23 @@ pub struct Rows {
     wraps: Vec<(TypeId, Rc<dyn Element>)>,
     /// Whether sections are taken apart too.
     pub(crate) in_list: bool,
+    /// Whether every row is its own segment, for content that is all built.
+    pub(crate) expands: bool,
+    traits: Vec<RowTrait>,
+    tag: Option<Rc<dyn Any>>,
     group: u32,
     role: Role,
 }
 impl Rows {
-    fn new(cx: &BuildCx, in_list: bool) -> Self {
+    pub(crate) fn new(cx: &BuildCx, in_list: bool) -> Self {
         let (id, env) = (cx.id.child("rows"), cx.env.clone());
-        Rows { segments: vec![], count: 0, id, env, wraps: vec![], in_list, group: 0, role: Role::Row }
+        Rows { segments: vec![], count: 0, id, env, wraps: vec![], in_list, expands: false, traits: vec![], tag: None, group: 0, role: Role::Row }
     }
     pub(crate) fn many(&mut self, source: impl Source + 'static, count: usize) {
         let (first, id, env, wraps) = (self.count, self.id, self.env.clone(), self.wraps.clone());
         if count > 0 {
-            self.segments.push(Segment { first, id, env, source: Rc::new(source), wraps, group: self.group, role: self.role });
+            let (traits, tag) = (self.traits.clone(), self.tag.clone());
+            self.segments.push(Segment { first, count, id, env, source: Rc::new(source), wraps, traits, tag, group: self.group, role: self.role });
             self.count += count;
         }
     }
@@ -101,6 +124,41 @@ impl Rows {
         self.wraps.push(element);
         f(self);
         self.wraps.pop();
+    }
+    pub(crate) fn with_trait(&mut self, row: RowTrait, f: impl FnOnce(&mut Self)) {
+        self.traits.push(row);
+        f(self);
+        self.traits.pop();
+    }
+    pub(crate) fn with_tag(&mut self, tag: Option<Rc<dyn Any>>, f: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.tag, tag);
+        f(self);
+        self.tag = outer;
+    }
+    /// Gives the last row a tag, unless it has one.
+    pub(crate) fn tag_rest(&mut self, tag: Rc<dyn Any>) {
+        if let Some(s) = self.segments.last_mut().filter(|s| s.tag.is_none()) {
+            s.tag = Some(tag);
+        }
+    }
+    /// Rows as views of their own, with their tags, for content that has one
+    /// segment per row.
+    pub(crate) fn into_options(self) -> Vec<(Option<Rc<dyn Any>>, RowView)> {
+        self.segments.into_iter().map(|s| (s.tag.clone(), RowView(s))).collect()
+    }
+    /// Builds all rows of a section that is itself a row of a list.
+    pub(crate) fn build_all(self, look: &Rc<ListLook>, cx: &mut BuildCx) {
+        let rows = Rc::new(self);
+        for index in 0..rows.count {
+            let (segment, i) = rows.segment(index);
+            let row = Row { segment: segment.clone(), index: i, list: Some(look.clone()), place: None };
+            let id = rows.id(index);
+            cx.scope(OwnId(id), |cx| cx.component(row, |_, _| false, build_row));
+        }
+    }
+    /// Whether footers look like rows, as in plain lists.
+    pub(crate) fn has_plain_footers(&self) -> bool {
+        self.env.list.as_ref().is_some_and(|l| l.pins_headers())
     }
     /// Rows from here on belong together, and apart from those before.
     pub(crate) fn start_group(&mut self) {
@@ -125,29 +183,52 @@ impl Rows {
     }
 }
 
+/// One of the options of a picker, wherever it is shown.
+#[derive(Clone)]
+pub(crate) struct RowView(Segment);
+crate::view::primitive!([] RowView, |this, cx| {
+    // Looks like where it is, not like where it was written.
+    this.0.source.build(0, cx);
+});
+#[derive(Hash)]
+struct OwnId(Id);
+
 /// One row, as a component of its own.
 #[derive(Clone)]
 struct Row {
     segment: Segment,
     index: usize,
-    list: Option<Rc<ListStyle>>,
+    list: Option<Rc<ListLook>>,
+    /// Its number in the whole list, unless it is part of a larger row.
+    place: Option<usize>,
 }
 fn build_row(row: Row, cx: &mut BuildCx) {
-    row.segment.source.build(row.index, cx);
+    let info = cx.local(super::RowInfo::default);
+    info.clear();
+    let is_row = row.list.is_some() && row.segment.role == Role::Row;
+    if is_row {
+        cx.with_env(|e| e.row = Some(info.clone()), |cx| row.segment.source.build(row.index, cx));
+    } else {
+        row.segment.source.build(row.index, cx);
+    }
     for (kind, element) in row.segment.wraps.iter().rev() {
         let id = cx.id.child(kind);
         let inner = std::mem::take(&mut cx.out);
         cx.out.extend(inner.into_iter().enumerate().map(|(i, n)| Node::shared(id.child((n.id, i)), element.clone(), vec![n])));
     }
-    if let Some(list) = row.list.filter(|_| row.segment.role == Role::Row) {
-        for n in &mut cx.out {
-            // Whole sections, as from a view that contains one, stay as they are.
-            if n.el.section().is_none() {
-                let card = Node::new(n.id.child("row"), list.row(), vec![]);
-                let inner = std::mem::replace(n, card);
-                n.children.push(inner);
-            }
-        }
+    if let Some(list) = row.list {
+        let tag = row.segment.tag.clone().or_else(|| row.segment.target(row.index).map(|t| t.1));
+        let segment = &row.segment;
+        let place = RowPlace {
+            index: row.place,
+            within: row.index,
+            edits: segment.source.edits().cloned().unwrap_or_default(),
+            first: segment.first,
+            count: segment.count,
+            tag,
+            role: segment.role,
+        };
+        finish_row(&list, &info, &segment.traits, place, cx);
     }
 }
 
@@ -263,7 +344,7 @@ fn column_widths(items: &[GridItem], spacing: f64, total: f64) -> Vec<f64> {
 pub(crate) enum Arrangement {
     Stack { spacing: f64, alignment: f64 },
     Grid { items: Rc<Vec<GridItem>>, spacing: f64 },
-    List(Rc<ListStyle>),
+    List(Rc<ListLook>),
 }
 
 /// Rows along `axis`, built as they come into view.
@@ -302,7 +383,7 @@ impl LazyEl {
         match &self.arrangement {
             _ if lines == 0 => 0.0,
             Arrangement::Stack { spacing, .. } | Arrangement::Grid { spacing, .. } => (end - spacing).max(0.0),
-            Arrangement::List(_) => end + 20.0,
+            Arrangement::List(look) => end + look.bottom(),
         }
     }
     /// The nearest row before or after `index` that shows something.
@@ -321,7 +402,7 @@ impl LazyEl {
         }
     }
     /// Places the nodes of a row of a list, and returns its length.
-    fn place_list_row(&self, style: &ListStyle, index: usize, nodes: &mut [Node], at: f64, across: f64, cx: &mut LayoutCx) -> f64 {
+    fn place_list_row(&self, style: &ListLook, index: usize, nodes: &mut [Node], at: f64, across: f64, cx: &mut LayoutCx) -> f64 {
         let (segment, _) = self.rows.segment(index);
         let joins = |other: Option<(usize, Option<Odd>)>| {
             other.is_some_and(|(i, odd)| {
@@ -347,9 +428,19 @@ impl LazyEl {
                 });
                 y += style.gap(before.is_some() || i > 0, footer, has_header);
             }
-            y += style.place(n, segment.role, (first && i == 0, last && i + 1 == count), y, across, cx);
+            y += style.place(n, segment.role, (first && i == 0, last && i + 1 == count), Some(index), y, across, cx);
         }
         y - at
+    }
+    /// The header of the section that a row is in, if it comes before the row.
+    fn header_above(&self, index: usize) -> Option<usize> {
+        let (segment, _) = self.rows.segment(index);
+        if segment.role == Role::Header {
+            return None;
+        }
+        let at = self.rows.segments.partition_point(|s| s.first <= index) - 1;
+        let same = self.rows.segments[..at].iter().rev().take_while(|s| s.group == segment.group);
+        same.into_iter().find(|s| s.role == Role::Header).map(|s| s.first)
     }
     fn follows_header(&self, before: Option<(usize, Option<Odd>)>, group: u32) -> bool {
         before.is_some_and(|(b, _)| {
@@ -383,6 +474,9 @@ impl Element for LazyEl {
         let columns = cells.len().max(1);
         let lines = self.rows.count.div_ceil(columns);
         let line_id = |line: usize| self.rows.id(line * columns);
+        if let Arrangement::List(look) = &self.arrangement {
+            look.state.forget_places();
+        }
         let fresh = self.fresh.replace(false);
         let previous = lazy.content.replace(Some(self.rows.clone()));
         // Looking at every row takes a while when there are many.
@@ -434,7 +528,7 @@ impl Element for LazyEl {
                 } else {
                     let (segment, i) = self.rows.segment(index);
                     let list = if let Arrangement::List(style) = &self.arrangement { Some(style.clone()) } else { None };
-                    let row = Row { segment: segment.clone(), index: i, list };
+                    let row = Row { segment: segment.clone(), index: i, list, place: Some(index) };
                     let late = Late { id, parent: self.owner.id, env: segment.env.clone(), old: nodes, from: n.id };
                     let mut new = cx.build(late, row, build_row);
                     // Coming into view by scrolling is not an insertion.
@@ -500,6 +594,32 @@ impl Element for LazyEl {
             lazy.across.set(lazy.across.get().max(widest));
         }
 
+        // The header of the rows at the top stays in sight.
+        if let Arrangement::List(look) = &self.arrangement
+            && look.pins_headers()
+            && first < lines
+            && let Some(index) = self.header_above(first)
+        {
+            let (segment, i) = self.rows.segment(index);
+            let id = self.rows.id(index);
+            rows.push(id);
+            let start = n.children.len();
+            let nodes = old.remove(&id).unwrap_or_default();
+            if had.contains(&id) && !fresh {
+                n.children.extend(nodes);
+            } else {
+                let row = Row { segment: segment.clone(), index: i, list: Some(look.clone()), place: Some(index) };
+                let late = Late { id, parent: self.owner.id, env: segment.env.clone(), old: nodes, from: n.id };
+                let mut new = cx.build(late, row, build_row);
+                new.iter_mut().for_each(|n| n.scrolled_in = true);
+                n.children.append(&mut new);
+            }
+            // Where it is by itself does not matter, only that it is above.
+            for c in &mut n.children[start..] {
+                look.place(c, Role::Header, (true, true), None, lazy.start(index), across, cx);
+            }
+        }
+
         // Rows that are out of sight, or gone from the content.
         cx.leave(self.owner.id, n.id, old, &rows, || fresh.then(|| self.rows.ids()));
         *lazy.rows.borrow_mut() = rows;
@@ -508,6 +628,9 @@ impl Element for LazyEl {
         let shift = lazy.start(first) - begin;
         if shift != 0.0 {
             n.children.iter_mut().for_each(|c| c.frame = c.frame + self.point(shift, 0.0).to_vec2());
+            if let Arrangement::List(look) = &self.arrangement {
+                look.state.shift_places(shift);
+            }
         }
         lazy.built.set((begin + shift, at + shift));
         lazy.more.set((first > 0, line < lines));
@@ -535,7 +658,39 @@ impl Element for LazyEl {
         if missing((to - from) * RESERVE) {
             self.ask_for_layout();
         }
-        n.paint_children(cx);
+        match &self.arrangement {
+            Arrangement::List(look) => look.paint_rows(n, self.scroll.as_ref(), cx),
+            _ => n.paint_children(cx),
+        }
+    }
+    fn locate(&self, n: &Node, id: u64) -> Option<Rect> {
+        // Views in rows that are built may have an id of their own.
+        let columns = self.cells(self.lazy.across.get()).len().max(1);
+        let index = (0..self.rows.count).find(|i| {
+            let (s, at) = self.rows.segment(*i);
+            s.target(at).is_some_and(|t| t.0 == id)
+        });
+        let Some(index) = index else {
+            return n.children.iter().find_map(|c| locate_in(c, id));
+        };
+        let (start, end) = (self.lazy.start(index / columns), self.lazy.start(index / columns + 1));
+        let spacing = match &self.arrangement {
+            Arrangement::Stack { spacing, .. } | Arrangement::Grid { spacing, .. } => *spacing,
+            Arrangement::List(_) => 0.0,
+        };
+        Some(Rect::from_points(self.point(start, 0.0), self.point((end - spacing).max(start), self.lazy.across.get())))
+    }
+    fn target_near(&self, _: &Node, at: f64) -> Option<(f64, Option<super::Target>)> {
+        if self.rows.count == 0 {
+            return Some((0.0, None));
+        }
+        let columns = self.cells(self.lazy.across.get()).len().max(1);
+        let lines = self.rows.count.div_ceil(columns);
+        let line = self.lazy.line_at(at, lines);
+        let (start, next) = (self.lazy.start(line), self.lazy.start(line + 1));
+        let (line, start) = if line + 1 < lines && next - at < at - start { (line + 1, next) } else { (line, start) };
+        let (segment, i) = self.rows.segment(line * columns);
+        Some((start, segment.target(i)))
     }
     fn takes_any_number(&self) -> bool {
         true
@@ -546,6 +701,13 @@ impl Element for LazyEl {
     fn wants_layout(&self) -> bool {
         self.lazy.wants_layout.get()
     }
+}
+fn locate_in(n: &Node, id: u64) -> Option<Rect> {
+    if n.el.identity().is_some_and(|i| i.0 == id) {
+        return Some(n.frame);
+    }
+    let inner = n.frame.origin().to_vec2() + n.el.child_transform(n, n.frame.size(), &[]).translation();
+    n.children.iter().find_map(|c| locate_in(c, id)).map(|r| r + inner)
 }
 impl LazyEl {
     fn ask_for_layout(&self) {
@@ -618,7 +780,7 @@ lazy_stack!(
     |a| match a {
         VerticalAlignment::Top | VerticalAlignment::FirstTextBaseline => 0.0,
         VerticalAlignment::Center => 0.5,
-        VerticalAlignment::Bottom => 1.0,
+        VerticalAlignment::Bottom | VerticalAlignment::LastTextBaseline => 1.0,
     }
 );
 

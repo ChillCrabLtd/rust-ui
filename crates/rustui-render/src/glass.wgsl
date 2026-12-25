@@ -208,12 +208,43 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
 }
 
 // Blurs what is under a bar and washes it out. `look` holds the page's
-// background, which tells light from dark.
+// background, which tells light from dark. Two blurs add up: a faint one that
+// grows from almost nothing at the bar's lower edge, and a wide one.
 @fragment
 fn scroll_edge(@builtin(position) at: vec4f) -> @location(0) vec4f {
-    let c = textureSampleLevel(wide_blur, smooth_sampler, at.xy / layer.target_size, 0.0).rgb;
     let page = layer.look.rgb;
-    let light = min(0.518 + 0.55 * c, vec3f(1.0));
-    let shown = select(mix(page, c, 0.46), light, luminance(page) > 0.5);
+    let uv = at.xy / layer.target_size;
+    // Points above the lower edge.
+    let up = (layer.bounds.w - at.y) / layer.scale;
+    let sigma = 1.1 + 2.7 * smoothstep(8.0, 44.0, up);
+    let softness = clamp((sigma * sigma - 1.0) / 11.5, 0.0, 1.0);
+    let near = mix(textureSampleLevel(quarter_blur, smooth_sampler, uv, 0.0), textureSampleLevel(soft_blur, smooth_sampler, uv, 0.0), softness).rgb;
+    // Widens the widest copy from 12 points to 29. The bar is mirrored at its
+    // edges, so that what is below it does not show.
+    let top = layer.bounds.y;
+    let bottom = layer.bounds.w - 10.0 * layer.scale;
+    var wide = vec3f(0.0);
+    var total = 0.0;
+    for (var i = -2; i <= 2; i++) {
+        var y = at.y + f32(i) * 26.0 * layer.scale;
+        y = top + abs(y - top);
+        y = clamp(layer.bounds.w - abs(layer.bounds.w - y), top, max(bottom, top));
+        for (var j = -2; j <= 2; j++) {
+            let x = at.x + f32(j) * 26.0 * layer.scale;
+            let w = exp(-0.5 * f32(i * i + j * j));
+            wide += w * textureSampleLevel(wide_blur, smooth_sampler, vec2f(x, y) / layer.target_size, 0.0).rgb;
+            total += w;
+        }
+    }
+    wide = mix(vec3f(luminance(wide)), wide, 1.5) / total;
+    let detail = 0.18 * mix(vec3f(luminance(near)), near, 1.2);
+    let light = 0.056 + 0.5 * page + detail + 0.287 * wide;
+    let dark = 0.03 + 0.5 * page + detail + 0.204 * wide;
+    let bright = luminance(page) > 0.5;
+    var shown = clamp(select(dark, light, bright), vec3f(0.0), vec3f(1.0));
+    // A line one pixel thick closes the bar.
+    if layer.bounds.w - at.y < 1.0 {
+        shown = mix(shown, select(vec3f(1.0), vec3f(0.0), bright), 0.1);
+    }
     return vec4f(shown, 1.0) * layer.more.x;
 }

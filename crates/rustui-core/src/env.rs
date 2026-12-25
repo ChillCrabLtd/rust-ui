@@ -1,12 +1,12 @@
 //! Values that flow down the view tree.
 
 use crate::editing::{FocusLink, InputTraits};
+use crate::geometry::Insets;
 use crate::resource::Locale;
-use crate::state::Observed;
+use crate::state::{Binding, Observed};
 use crate::style::*;
-use crate::views::PresentationDetent;
+use crate::views::{EditMode, OpenUrlAction};
 use std::any::{Any, TypeId};
-use std::cell::Cell;
 use std::rc::Rc;
 
 /// How buttons look in a list of choices, and how to close that list.
@@ -14,8 +14,12 @@ use std::rc::Rc;
 pub(crate) enum Rows {
     #[default]
     None,
-    Menu(Rc<dyn Fn()>),
+    Menu(Rc<crate::views::MenuPane>),
     Dialog(Rc<dyn Fn()>),
+    /// Icons side by side at the top of a menu.
+    Palette(Rc<crate::views::MenuPane>),
+    /// Revealed by swiping a row of a list.
+    Swipe(Rc<crate::views::RowState>),
 }
 
 /// A view whose inputs have not changed still runs again when its environment
@@ -58,6 +62,37 @@ pub struct Env {
     pub(crate) scroll: Option<(Axis, Rc<crate::views::ScrollState>)>,
     /// The tab bar that folds as this content scrolls.
     pub(crate) folding: Option<Rc<crate::views::Folding>>,
+    /// The list that rows and sections are in.
+    pub(crate) list: Option<Rc<crate::views::ListLook>>,
+    /// What the views in a row tell it.
+    pub(crate) row: Option<Rc<crate::views::RowInfo>>,
+    pub(crate) list_style: crate::views::ListStyle,
+    pub(crate) tab_view_style: crate::views::TabViewStyle,
+    /// Whether rows can be deleted, moved and selected.
+    pub(crate) edit_mode: Option<Binding<crate::views::EditMode>>,
+    /// The app keeps the edit mode itself.
+    pub(crate) edit_given: bool,
+    pub(crate) refresh: Option<Rc<crate::views::Refresh>>,
+    /// The sheet this is in, unless something else is shown over it.
+    pub(crate) sheet: Option<Rc<crate::views::SheetState>>,
+    /// What a tap on the current tab brings back to its start.
+    pub(crate) tab_top: Option<Rc<crate::views::TabTop>>,
+    /// For the next scroll view inside.
+    pub(crate) content_margins: Insets,
+    pub(crate) scroll_targets: Option<crate::views::ScrollTargetBehavior>,
+    pub(crate) scroll_position: Option<Rc<dyn crate::views::Position>>,
+    pub(crate) scroll_reader: Option<crate::views::ScrollViewProxy>,
+    /// Something wants to find views by their id.
+    pub(crate) scroll_ids: bool,
+    /// The tint is not the default accent colour.
+    pub(crate) tinted: bool,
+    pub(crate) labels_hidden: bool,
+    pub(crate) toggle_style: crate::views::ToggleStyle,
+    pub(crate) label_style: crate::views::LabelStyle,
+    pub(crate) progress_view_style: crate::views::ProgressViewStyle,
+    pub(crate) gauge_style: crate::views::GaugeStyle,
+    pub(crate) date_picker_style: crate::views::DatePickerStyle,
+    pub(crate) open_url: Option<crate::views::OpenUrlAction>,
     pub(crate) dismiss: Dismiss,
     /// What text fields ask of the keyboard.
     pub(crate) input: InputTraits,
@@ -100,6 +135,28 @@ impl Default for Env {
             tab_items: None,
             scroll: None,
             folding: None,
+            list: None,
+            row: None,
+            list_style: Default::default(),
+            tab_view_style: Default::default(),
+            edit_mode: None,
+            edit_given: false,
+            refresh: None,
+            sheet: None,
+            tab_top: None,
+            content_margins: Insets::ZERO,
+            scroll_targets: None,
+            scroll_position: None,
+            scroll_reader: None,
+            scroll_ids: false,
+            tinted: false,
+            labels_hidden: false,
+            toggle_style: Default::default(),
+            label_style: Default::default(),
+            progress_view_style: Default::default(),
+            gauge_style: Default::default(),
+            date_picker_style: Default::default(),
+            open_url: None,
             dismiss: Dismiss(None),
             input: InputTraits::default(),
             submit: Vec::new(),
@@ -117,6 +174,8 @@ impl Env {
     pub(crate) fn detached(&self, dismiss: Dismiss) -> Self {
         Env {
             tint: self.tint,
+            tinted: self.tinted,
+            open_url: self.open_url.clone(),
             scheme: self.scheme,
             locale: self.locale.clone(),
             display_scale: self.display_scale,
@@ -127,7 +186,7 @@ impl Env {
     }
     /// Whether values of this type are part of every view's environment.
     pub(crate) fn is_builtin(key: TypeId) -> bool {
-        key == TypeId::of::<Locale>() || key == TypeId::of::<ColorScheme>()
+        [TypeId::of::<Locale>(), TypeId::of::<ColorScheme>(), TypeId::of::<OpenUrlAction>()].contains(&key)
     }
     pub(crate) fn insert(&mut self, value: Rc<dyn Any>, key: TypeId) {
         if let Some(locale) = value.downcast_ref::<Locale>() {
@@ -136,6 +195,10 @@ impl Env {
         }
         if let Some(scheme) = value.downcast_ref::<ColorScheme>() {
             self.scheme = *scheme;
+            return;
+        }
+        if let Some(open) = value.downcast_ref::<OpenUrlAction>() {
+            self.open_url = Some(open.clone());
             return;
         }
         let custom = Rc::make_mut(&mut self.custom);
@@ -150,6 +213,10 @@ impl Env {
             Some(Rc::new(self.scheme))
         } else if key == TypeId::of::<Locale>() {
             Some(Rc::new(self.locale.clone()))
+        } else if key == TypeId::of::<EditMode>() {
+            Some(Rc::new(self.edit_mode()))
+        } else if key == TypeId::of::<OpenUrlAction>() {
+            Some(Rc::new(self.open_url.clone().unwrap_or_default()))
         } else {
             None
         };
@@ -158,6 +225,10 @@ impl Env {
             Ok(given) => Some(given.with(Rc::clone)),
             Err(value) => value.downcast().ok(),
         }
+    }
+    /// Reading it makes a view run again when it changes.
+    pub(crate) fn edit_mode(&self) -> EditMode {
+        self.edit_mode.as_ref().map_or(EditMode::Inactive, Binding::get)
     }
     pub(crate) fn resolved_font(&self) -> Font {
         let mut font = self.font;
@@ -179,12 +250,14 @@ impl Env {
     fn nav_info(&self) -> Option<&Rc<crate::views::NavInfo>> {
         self.nav.as_ref().map(|n| &n.info)
     }
+    pub(crate) fn same_row(&self, other: &Env) -> bool {
+        same(self.row.as_ref(), other.row.as_ref())
+    }
     /// Whether what a view tells the containers above it goes to the same ones.
     pub(crate) fn same_containers(&self, other: &Env) -> bool {
-        let detent = |e: &Env| e.custom.iter().find(|(k, _)| *k == TypeId::of::<Cell<PresentationDetent>>()).map(|(_, v)| Rc::as_ptr(v).cast::<()>());
         same(self.nav_info(), other.nav_info())
             && same(self.tab_items.as_ref().map(|t| &t.0), other.tab_items.as_ref().map(|t| &t.0))
-            && detent(self) == detent(other)
+            && same(self.sheet.as_ref(), other.sheet.as_ref())
     }
 }
 impl PartialEq for Env {
@@ -222,6 +295,28 @@ impl PartialEq for Env {
             tab_items: _,
             scroll,
             folding,
+            row,
+            sheet: _,
+            list,
+            list_style,
+            tab_view_style,
+            edit_mode,
+            edit_given,
+            refresh,
+            tab_top,
+            content_margins,
+            scroll_targets,
+            scroll_position,
+            scroll_reader,
+            scroll_ids,
+            tinted,
+            labels_hidden,
+            toggle_style,
+            label_style,
+            progress_view_style,
+            gauge_style,
+            date_picker_style,
+            open_url,
             dismiss,
             custom,
         } = self;
@@ -239,6 +334,24 @@ impl PartialEq for Env {
             && scroll.as_ref().map(|s| s.0) == other.scroll.as_ref().map(|s| s.0)
             && same(scroll.as_ref().map(|s| &s.1), other.scroll.as_ref().map(|s| &s.1))
             && same(folding.as_ref(), other.folding.as_ref())
+            && same(list.as_ref(), other.list.as_ref())
+            && same(row.as_ref(), other.row.as_ref())
+            && (list_style, tab_view_style, edit_given, content_margins)
+                == (&other.list_style, &other.tab_view_style, &other.edit_given, &other.content_margins)
+            && match (edit_mode, &other.edit_mode) {
+                (Some(a), Some(b)) => a.same_source(b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
+            && same(refresh.as_ref(), other.refresh.as_ref())
+            && same(tab_top.as_ref(), other.tab_top.as_ref())
+            && same(scroll_position.as_ref(), other.scroll_position.as_ref())
+            && match (scroll_reader, &other.scroll_reader) {
+                (Some(a), Some(b)) => a.same(b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
+            && (scroll_targets, scroll_ids, tinted, labels_hidden) == (&other.scroll_targets, &other.scroll_ids, &other.tinted, &other.labels_hidden)
+            && (toggle_style, label_style, progress_view_style) == (&other.toggle_style, &other.label_style, &other.progress_view_style)
+            && (gauge_style, date_picker_style, open_url) == (&other.gauge_style, &other.date_picker_style, &other.open_url)
             && custom.len() == other.custom.len()
             && custom.iter().zip(&*other.custom).all(|(a, b)| a.0 == b.0 && Rc::ptr_eq(&a.1, &b.1))
     }
@@ -247,7 +360,9 @@ impl PartialEq for Rows {
     fn eq(&self, other: &Rows) -> bool {
         match (self, other) {
             (Rows::None, Rows::None) => true,
-            (Rows::Menu(a), Rows::Menu(b)) | (Rows::Dialog(a), Rows::Dialog(b)) => Rc::ptr_eq(a, b),
+            (Rows::Menu(a), Rows::Menu(b)) | (Rows::Palette(a), Rows::Palette(b)) => Rc::ptr_eq(a, b),
+            (Rows::Dialog(a), Rows::Dialog(b)) => Rc::ptr_eq(a, b),
+            (Rows::Swipe(a), Rows::Swipe(b)) => Rc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -289,6 +404,25 @@ pub(crate) struct Keyed<K: EnvironmentKey>(pub K::Value);
 impl<K: EnvironmentKey> PartialEq for Keyed<K> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
+    }
+}
+
+/// A closure that makes the view for a custom style. Two are the same only if
+/// one is a copy of the other.
+pub struct MakeBody<C>(pub(crate) Rc<dyn Fn(C) -> crate::view::AnyView>);
+impl<C> Clone for MakeBody<C> {
+    fn clone(&self) -> Self {
+        MakeBody(self.0.clone())
+    }
+}
+impl<C> PartialEq for MakeBody<C> {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl<C: 'static> MakeBody<C> {
+    pub(crate) fn new<V: crate::view::View>(make: impl Fn(C) -> V + 'static) -> Self {
+        MakeBody(Rc::new(move |c| crate::view::AnyView::new(make(c))))
     }
 }
 

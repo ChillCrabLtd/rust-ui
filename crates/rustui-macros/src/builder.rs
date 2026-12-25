@@ -249,11 +249,15 @@ fn primary(p: &mut Parser) -> Result<TokenStream> {
             None => path,
         });
     }
-    let mut trailing = p.group(Delimiter::Brace);
-    let mut label = None;
-    if trailing.is_some() && p.word("label") && is_punct(p.look(1), ':') {
-        p.at += 2;
-        label = Some(brace(p, "a label")?);
+    let trailing = p.group(Delimiter::Brace);
+    // `{ .. } label: { .. } footer: { .. }`.
+    let mut blocks = Vec::new();
+    while trailing.is_some()
+        && let (Some(name), true, Some(T::Group(g))) = (ident(p.peek()).cloned(), is_punct(p.look(1), ':'), p.look(2).cloned())
+        && g.delimiter() == Delimiter::Brace
+    {
+        p.at += 3;
+        blocks.push((snake(&name.to_string()), g.stream()));
     }
     if args.is_none() && trailing.is_none() {
         return Ok(path);
@@ -264,12 +268,28 @@ fn primary(p: &mut Parser) -> Result<TokenStream> {
     };
     let name = last.to_string();
     let path = if simple { quote!(#first) } else { path };
-    constructor(&name, path, args, trailing.take(), label)
+    constructor(&name, path, args, trailing.map(|g| g.stream()), blocks)
 }
 
 /// `Color.blue` and `Font.system(..)`, written with a dot as in Swift.
 fn static_member(ty: &Ident, p: &mut Parser) -> Result<Option<TokenStream>> {
-    const TYPES: &[&str] = &["Color", "Font", "Animation", "Edge", "Alignment", "FontWeight", "Axis", "Transition", "ImageResource", "LocalizedStringResource"];
+    const TYPES: &[&str] = &[
+        "Date",
+        "EditMode",
+        "HorizontalAlignment",
+        "VerticalAlignment",
+        "PresentationDetent",
+        "Color",
+        "Font",
+        "Animation",
+        "Edge",
+        "Alignment",
+        "FontWeight",
+        "Axis",
+        "Transition",
+        "ImageResource",
+        "LocalizedStringResource",
+    ];
     if !TYPES.contains(&ty.to_string().as_str()) || !is_punct(p.peek(), '.') {
         return Ok(None);
     }
@@ -303,6 +323,14 @@ impl Arg {
     }
     fn name(&self) -> String {
         self.label.as_ref().map(|i| snake(&i.to_string())).unwrap_or_default()
+    }
+    /// The argument as something to run: `{ .. }`, or a closure.
+    fn action(&self) -> Result<TokenStream> {
+        let tokens: Vec<T> = self.value.clone().into_iter().collect();
+        match &tokens[..] {
+            [T::Group(g)] if g.delimiter() == Delimiter::Brace => action(g.stream(), ""),
+            _ => rust(self.value.clone()),
+        }
     }
     /// The argument as Rust, resolving `.name` for the position it is in.
     fn value(&self, callee: &str, label: &str) -> Result<TokenStream> {
@@ -347,16 +375,35 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("ToolbarSpacer", _) => "SpacerSizing",
         ("tab_bar_minimize_behavior", _) => "TabBarMinimizeBehavior",
         ("Text" | "Button" | "Toggle" | "Stepper" | "TextField" | "SecureField" | "Section" | "Label" | "NavigationLink" | "Menu" | "Tab", "") => TEXT,
+        ("Picker" | "DatePicker" | "ColorPicker" | "LabeledContent" | "GroupBox" | "ContentUnavailableView" | "Link" | "ShareLink" | "ProgressView", "") => {
+            TEXT
+        }
+        ("LabeledContent", "value") | ("ContentUnavailableView", "description") | (_, "header") | ("badge", _) => TEXT,
         ("navigation_title" | "tab_item" | "alert" | "confirmation_dialog" | TEXT, "") | ("alert", "message") | ("searchable", "prompt") | (_, "footer") => {
             TEXT
         }
         ("Image", "") => "ImageResource",
         ("Color", "") => "Color",
-        ("VStack", "alignment") => "HorizontalAlignment",
-        ("HStack", "alignment") => "VerticalAlignment",
+        ("VStack", "alignment") | ("grid_column_alignment" | "alignment_guide", _) => "HorizontalAlignment",
+        ("HStack" | "GridRow", "alignment") => "VerticalAlignment",
+        ("grid_cell_anchor", _) => "Alignment",
+        ("swipe_actions", "edge") => "HorizontalEdge",
+        ("safe_area_inset", "edge") => "Edge",
+        ("list_row_background", _) => "Color",
+        ("list_row_separator" | "presentation_drag_indicator", "") => "Visibility",
+        ("list_style", _) => "ListStyle",
+        ("tab_view_style", _) => "TabViewStyle",
+        ("toggle_style", _) => "ToggleStyle",
+        ("label_style", _) => "LabelStyle",
+        ("progress_view_style", _) => "ProgressViewStyle",
+        ("gauge_style", _) => "GaugeStyle",
+        ("date_picker_style", _) => "DatePickerStyle",
+        (_, "displayed_components") => "DatePickerComponents",
+        ("scroll_target_behavior", _) => "ScrollTargetBehavior",
+        ("container_relative_frame", "") | ("ViewThatFits", "in") => "Axis",
         (_, "alignment" | "anchor" | "start_point" | "end_point") => "Alignment",
         (_, "color" | "colors") => "Color",
-        (_, "edges") | ("padding", _) => "Edge",
+        (_, "edges") | ("padding" | "content_margins", _) => "Edge",
         (_, "content_mode") | ("aspect_ratio", _) => "ContentMode",
         ("frame", _) | (_, "width" | "height") => "f64",
         (_, "weight") | ("font_weight" | "weight", _) => "FontWeight",
@@ -388,89 +435,157 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
 /// Labels that are set with a method after construction.
 fn is_setter(callee: &str, label: &str) -> bool {
     matches!(label, "alignment" | "spacing" | "min_length" | "shows_indicators" | "step" | "footer" | "placement" | "axis")
-        || (callee == "TabView" && label == "selection")
+        || matches!(label, "minimum_value_label" | "maximum_value_label" | "current_value_label" | "on_editing_changed" | "displayed_components")
+        || matches!(label, "horizontal_spacing" | "vertical_spacing" | "supports_opacity" | "total")
+        || matches!((callee, label), ("TabView" | "List", "selection") | ("NavigationStack", "path") | ("ContentUnavailableView", "description" | "actions"))
 }
 
-fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, trailing: Option<Group>, label: Option<Group>) -> Result<TokenStream> {
+fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<TokenStream>, blocks: Vec<(String, TokenStream)>) -> Result<TokenStream> {
+    let has = |l: &str| args.iter().any(|a| a.label(l));
+    let mut path = path;
     let mut positional = Vec::new();
     let mut setters = TokenStream::new();
     let mut keyed = false;
-    let mut horizontal = None;
     for a in &args {
         let l = a.name();
-        if name == "Image" && l == "system_name" {
-            let v = a.value(name, "")?;
-            return Ok(quote!(#path::system(#v)));
-        }
-        if name == "Tab" && l == "role" {
-            positional.extend([quote!("Search"), quote!("magnifyingglass")]);
-            setters.extend(quote!(.searches()));
-        } else if name == "Button" && l == "role" {
-            let role = a.value.to_string();
-            if role.contains("destructive") {
-                setters.extend(quote!(.destructive()));
+        match (name, l.as_str()) {
+            ("Image", "system_name") => {
+                let v = a.value(name, "")?;
+                return Ok(quote!(#path::system(#v)));
             }
-        } else if name == "ScrollView" && l.is_empty() {
-            horizontal = Some(a.value(name, "")?);
-        } else if is_setter(name, &l) {
-            let (f, v) = (format_ident!("{}", l), a.value(name, "")?);
-            setters.extend(quote!(.#f(#v)));
-        } else {
-            keyed |= name == "ForEach" && l == "id";
-            positional.push(a.value(name, "")?);
+            ("Tab", "role") => {
+                positional.extend([quote!("Search"), quote!("magnifyingglass")]);
+                setters.extend(quote!(.searches()));
+            }
+            ("Button", "role") => {
+                if a.value.to_string().contains("destructive") {
+                    setters.extend(quote!(.destructive()));
+                }
+            }
+            ("ScrollView", "") => {
+                let axis = a.value(name, "")?;
+                setters.extend(quote!(.axis(#axis)));
+            }
+            ("DatePicker", "in") => {
+                let range = a.value(name, "")?;
+                setters.extend(quote!(.range(#range)));
+            }
+            ("ViewThatFits", "in") => {
+                let axis = a.value(name, "")?;
+                setters.extend(quote!(.axis(#axis)));
+            }
+            ("Stepper", "on_increment" | "on_decrement") => positional.push(a.action()?),
+            _ if is_setter(name, &l) => {
+                let f = format_ident!("{}", l);
+                let v = if l.starts_with("on_") { a.action()? } else { a.value(name, "")? };
+                setters.extend(quote!(.#f(#v)));
+            }
+            _ => {
+                keyed |= name == "ForEach" && l == "id";
+                positional.push(a.value(name, "")?);
+            }
         }
     }
-    if let Some(axis) = horizontal {
-        setters.extend(quote!(.axis(#axis)));
+    let mut label = None;
+    let mut header = None;
+    for (l, block) in blocks {
+        match l.as_str() {
+            "label" => label = Some(views(block)?),
+            "header" => header = Some(views(block)?),
+            l => {
+                let f = format_ident!("{}", l);
+                let v = if l.starts_with("on_") { action(block, "")? } else { views(block)? };
+                setters.extend(quote!(.#f(#v)));
+            }
+        }
     }
-    if name == "ProgressView" {
-        let v = positional.first().map_or(quote!(::core::option::Option::None), |v| quote!(::core::option::Option::Some(#v)));
-        return Ok(quote!(#path(#v)));
-    }
-    let body = trailing.map(|g| g.stream());
-    if name == "Button" && positional.len() == 2 {
+    let labelled = |mut positional: Vec<TokenStream>| {
         // A title and a system image.
-        let (title, icon) = (positional.remove(0), positional.remove(0));
-        positional.push(quote!(::rustui::views_api::Label(#title, #icon)));
-    }
+        if positional.len() == 2 {
+            let (title, icon) = (positional.remove(0), positional.remove(0));
+            positional.push(quote!(::rustui::views_api::Label(#title, #icon)));
+        }
+        positional
+    };
     match (name, body) {
-        ("Menu", Some(body)) => {
-            if let Some(l) = label {
-                positional.insert(0, views(l.stream())?);
-            }
-            if positional.len() == 2 {
-                let (title, icon) = (positional.remove(0), positional.remove(0));
-                positional.push(quote!(::rustui::views_api::Label(#title, #icon)));
+        ("ProgressView", body) => {
+            let value = args.iter().find(|a| a.label("value")).map(|a| a.value(name, "")).transpose()?;
+            let title = args.iter().find(|a| a.label.is_none()).map(|a| a.value(name, "")).transpose()?;
+            let label = body.map(views).transpose()?.or(title).map(|t| quote!(.label(#t)));
+            let v = value.map_or(quote!(::core::option::Option::None), |v| quote!(::core::option::Option::Some(#v)));
+            Ok(quote!(#path(#v)#label #setters))
+        }
+        ("Picker", None) if has("options") => Ok(quote!(::rustui::views_api::PickerOptions(#(#positional),*)#setters)),
+        ("Picker", Some(body)) => {
+            if positional.len() == 1 {
+                positional.insert(0, quote!(::std::string::String::new()));
             }
             let content = views(body)?;
             Ok(quote!(#path(#(#positional,)* #content)#setters))
         }
-        ("Button", Some(body)) => {
-            if let Some(l) = label {
-                positional.insert(0, views(l.stream())?);
+        ("Gauge", body) => {
+            if !has("in") {
+                positional.push(quote!(0.0..=1.0));
             }
+            let label = views(body.unwrap_or_default())?;
+            Ok(quote!(#path(#(#positional,)* #label)#setters))
+        }
+        // The label of a slider is only read aloud.
+        ("Slider", _) => Ok(quote!(#path(#(#positional),*)#setters)),
+        ("Stepper", _) if has("on_increment") => Ok(quote!(::rustui::views_api::StepperActions(#(#positional),*)#setters)),
+        ("NavigationLink", body) if has("value") => {
+            if let Some(body) = body {
+                positional.insert(0, views(body)?);
+            }
+            Ok(quote!(#path::value(#(#positional),*)))
+        }
+        ("ShareLink", body) => {
+            if positional.len() == 1 {
+                let label = body.map_or(Ok(quote!(::rustui::views_api::ShareLabel())), views)?;
+                positional.insert(0, label);
+            }
+            Ok(quote!(#path(#(#positional),*)))
+        }
+        ("List", Some(body)) if !positional.is_empty() => {
+            let f = view_closure(body)?;
+            let each = if has("id") { quote!(ForEachBy) } else { quote!(ForEach) };
+            Ok(quote!(#path(::rustui::views_api::#each(#(#positional,)* #f))#setters))
+        }
+        ("Menu", Some(body)) => {
+            positional = match label {
+                Some(l) => vec![l],
+                None => labelled(positional),
+            };
+            let content = views(body)?;
+            Ok(quote!(#path(#(#positional,)* #content)#setters))
+        }
+        ("Button", Some(body)) => {
+            positional = match label {
+                Some(l) => vec![l],
+                None => labelled(positional),
+            };
             let f = action(body, "")?;
             Ok(quote!(#path(#(#positional,)* #f)#setters))
         }
         ("NavigationLink", Some(body)) => {
-            if let Some(l) = label {
-                positional.insert(0, views(l.stream())?);
+            positional.splice(0..0, label);
+            let f = view_closure(body)?;
+            Ok(quote!(#path(#(#positional,)* #f)#setters))
+        }
+        ("ForEach" | "GeometryReader" | "ScrollViewReader", Some(body)) => {
+            let f = view_closure(body)?;
+            if keyed {
+                path = quote!(::rustui::views_api::ForEachBy);
             }
-            let f = view_closure(body)?;
             Ok(quote!(#path(#(#positional,)* #f)#setters))
         }
-        ("ForEach" | "GeometryReader", Some(body)) => {
-            let f = view_closure(body)?;
-            let path = if keyed { quote!(::rustui::views_api::ForEachBy) } else { path };
-            Ok(quote!(#path(#(#positional,)* #f)#setters))
-        }
-        ("Toggle", Some(body)) => {
+        ("Toggle" | "ColorPicker", Some(body)) => {
             let l = views(body)?;
             Ok(quote!(#path(#l, #(#positional),*)#setters))
         }
-        ("Section", Some(body)) => {
+        ("Section" | "GroupBox", Some(body)) => {
             let content = views(body)?;
-            let header = positional.pop().unwrap_or_else(|| quote!(()));
+            let header = header.or(label).or(positional.pop()).unwrap_or_else(|| quote!(()));
             Ok(quote!(#path(#header, #content)#setters))
         }
         (_, Some(body)) => {
@@ -527,7 +642,7 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             }
             quote!(#out.#f(#spec))
         }
-        "padding" => {
+        "padding" | "content_margins" => {
             let v = values()?;
             match &v[..] {
                 [] => quote!(#out.#f(())),
@@ -576,6 +691,78 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
         "fixed_size" if labeled => {
             let v = values()?;
             quote!(#out.fixed_size_axes(#(#v),*))
+        }
+        "swipe_actions" => {
+            let pick = |l: &str, otherwise: TokenStream| args.iter().find(|a| a.label(l)).map_or(Ok(otherwise), |a| a.value(&name, ""));
+            let (edge, full) = (pick("edge", quote!(HorizontalEdge::TRAILING))?, pick("allows_full_swipe", quote!(true))?);
+            let actions = views(body.unwrap_or_default())?;
+            quote!(#out.#f(#edge, #full, #actions))
+        }
+        "list_row_separator" if args.len() == 2 => {
+            let v = values()?;
+            quote!(#out.list_row_separator_edges(#(#v),*))
+        }
+        "sheet" | "full_screen_cover" if body.is_some() => {
+            let content = view_closure(body.unwrap_or_default())?;
+            let first = args.first().ok_or_else(|| Error::new(f.span(), "this needs `isPresented:` or `item:`"))?;
+            let v = first.value(&name, "")?;
+            match args.iter().find(|a| a.label("on_dismiss")) {
+                _ if first.label("item") => {
+                    let f = format_ident!("{}_item", name);
+                    quote!(#out.#f(#v, #content))
+                }
+                Some(a) => {
+                    let (f, run) = (format_ident!("{}_dismissed", name), a.action()?);
+                    quote!(#out.#f(#v, #run, #content))
+                }
+                None => quote!(#out.#f(#v, #content)),
+            }
+        }
+        "navigation_destination" if body.is_some() => {
+            let content = view_closure(body.unwrap_or_default())?;
+            let first = args.first().ok_or_else(|| Error::new(f.span(), "this needs `for:`, `isPresented:` or `item:`"))?;
+            if first.label("for") {
+                let ty = &first.value;
+                return Ok(quote!(#out.#f::<#ty, _>(#content)));
+            }
+            let v = first.value(&name, "")?;
+            let f = format_ident!("navigation_destination_{}", if first.label("item") { "item" } else { "presented" });
+            quote!(#out.#f(#v, #content))
+        }
+        "presentation_detents" if args.len() == 2 => {
+            let v = values()?;
+            quote!(#out.presentation_detents_selection(#(#v),*))
+        }
+        "scroll_position" if args.len() == 2 => {
+            let v = values()?;
+            quote!(#out.scroll_position_anchor(#(#v),*))
+        }
+        "container_relative_frame" if args.len() > 1 => {
+            let pick = |l: &str, otherwise: TokenStream| args.iter().find(|a| a.label(l)).map_or(Ok(otherwise), |a| a.value(&name, ""));
+            let axis = args[0].value(&name, "")?;
+            let (count, span, spacing) = (pick("count", quote!(1))?, pick("span", quote!(1))?, pick("spacing", quote!(0))?);
+            quote!(#out.container_relative_part(#axis, #count, #span, #spacing))
+        }
+        "alignment_guide" if body.is_some() => {
+            // `.top` and the like belong to the other direction.
+            let words = args.first().map(|a| a.value.to_string()).unwrap_or_default();
+            let down = ["top", "bottom", "firstTextBaseline", "lastTextBaseline"].iter().any(|w| words == format!(". {w}") || words == format!(".{w}"));
+            let v = match args.first() {
+                Some(a) if down => argument(a.value.clone(), Some("VerticalAlignment"))?,
+                Some(a) => a.value(&name, "")?,
+                None => return Err(Error::new(f.span(), "`.alignmentGuide` needs an alignment")),
+            };
+            let (params, body) = parameters(body.unwrap_or_default());
+            let (params, body) = (params.unwrap_or(quote!(_)), rust(body)?);
+            let guide = closure(quote!(|#params|), quote!({ #body }));
+            quote!(#out.#f(#v, #guide))
+        }
+        "interactive_dismiss_disabled" if args.is_empty() => quote!(#out.#f(true)),
+        // `.refreshable { .. }`
+        "refreshable" if body.is_some() => {
+            let body = rust(body.unwrap_or_default())?;
+            let work = closure(quote!(||), quote!(async move { #body; }));
+            quote!(#out.#f(#work))
         }
         "autocorrection_disabled" if args.is_empty() => quote!(#out.#f(true)),
         "focused" if args.iter().any(|a| a.label("equals")) => {
@@ -628,7 +815,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
                 (None, _) => None,
                 (Some(b), "on_change") => Some(action(b, "_, _")?),
                 (Some(b), n) if n.starts_with("on_") => Some(action(b, "")?),
-                (Some(b), "sheet") => Some(view_closure(b)?),
                 (Some(b), _) => Some(views(b)?),
             };
             quote!(#out.#f(#(#v,)* #extra))

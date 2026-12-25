@@ -71,7 +71,7 @@ primitive!([C: View] HStack<C>, |this, cx| {
 });
 primitive!([C: View] VStack<C>, |this, cx| {
     let kids = cx.with_env(|e| e.stack = Some(Axis::Vertical), |cx| cx.collect("v", |cx| this.content.build(cx)));
-    cx.push(StackEl { axis: Axis::Vertical, spacing: this.spacing, cross: Cross::Horizontal(this.alignment.0) }, kids);
+    cx.push(StackEl { axis: Axis::Vertical, spacing: this.spacing, cross: Cross::Horizontal(this.alignment) }, kids);
 });
 primitive!([C: View] ZStack<C>, |this, cx| {
     let kids = cx.with_env(|e| e.stack = None, |cx| cx.collect("z", |cx| this.content.build(cx)));
@@ -80,12 +80,62 @@ primitive!([C: View] ZStack<C>, |this, cx| {
 
 /// The element of a leading-aligned [`VStack`], for nodes already built.
 pub(crate) fn column() -> impl Element {
-    StackEl { axis: Axis::Vertical, spacing: None, cross: Cross::Horizontal(HorizontalAlignment::LEADING.0) }
+    StackEl { axis: Axis::Vertical, spacing: None, cross: Cross::Horizontal(HorizontalAlignment::LEADING) }
 }
+
+macro_rules! stack_layout {
+    ($(#[$doc:meta])* $name:ident, $alignment:ty, $center:expr, |$this:ident| $element:expr) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy)]
+        pub struct $name {
+            spacing: Option<f64>,
+            alignment: $alignment,
+        }
+        #[allow(non_snake_case)]
+        pub fn $name() -> $name {
+            $name { spacing: None, alignment: $center }
+        }
+        impl $name {
+            pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
+                self.spacing = Some(spacing.into());
+                self
+            }
+            pub fn alignment(mut self, alignment: $alignment) -> Self {
+                self.alignment = alignment;
+                self
+            }
+            pub(crate) fn element(self) -> std::rc::Rc<dyn Element> {
+                let $this = self;
+                std::rc::Rc::new($element)
+            }
+        }
+    };
+}
+stack_layout!(
+    /// An [`HStack`] without content, for [`AnyLayout`](super::AnyLayout).
+    HStackLayout,
+    VerticalAlignment,
+    VerticalAlignment::Center,
+    |this| StackEl { axis: Axis::Horizontal, spacing: this.spacing, cross: Cross::Vertical(this.alignment) }
+);
+stack_layout!(
+    /// A [`VStack`] without content, for [`AnyLayout`](super::AnyLayout).
+    VStackLayout,
+    HorizontalAlignment,
+    HorizontalAlignment::CENTER,
+    |this| StackEl { axis: Axis::Vertical, spacing: this.spacing, cross: Cross::Horizontal(this.alignment) }
+);
+stack_layout!(
+    /// A [`ZStack`] without content, for [`AnyLayout`](super::AnyLayout).
+    ZStackLayout,
+    Alignment,
+    Alignment::CENTER,
+    |this| ZStackEl { alignment: this.alignment }
+);
 
 #[derive(Clone, Copy)]
 enum Cross {
-    Horizontal(f64),
+    Horizontal(HorizontalAlignment),
     Vertical(VerticalAlignment),
 }
 
@@ -156,12 +206,34 @@ impl StackEl {
         result
     }
 
-    fn baseline_offsets(&self, n: &Node, sizes: &[Size], cx: &mut LayoutCx) -> Option<Vec<f64>> {
-        if !matches!(self.cross, Cross::Vertical(VerticalAlignment::FirstTextBaseline)) {
+    /// How far each child is from the start of the stack across the axis, when
+    /// they line up at more than a fraction of their size.
+    fn guides(&self, n: &Node, sizes: &[Size], cx: &mut LayoutCx) -> Option<Vec<f64>> {
+        let (horizontal, vertical, fraction) = match self.cross {
+            Cross::Horizontal(a) => (Some(a), None, a.0),
+            Cross::Vertical(a) => {
+                let fraction = match a {
+                    VerticalAlignment::Top => 0.0,
+                    VerticalAlignment::Center => 0.5,
+                    _ => 1.0,
+                };
+                (None, Some(a), fraction)
+            }
+        };
+        let baseline = matches!(vertical, Some(VerticalAlignment::FirstTextBaseline | VerticalAlignment::LastTextBaseline));
+        let own: Vec<Option<f64>> = n.children.iter().zip(sizes).map(|(c, s)| c.guide(horizontal, vertical, *s)).collect();
+        if !baseline && own.iter().all(Option::is_none) {
             return None;
         }
-        let lines: Vec<f64> = n.children.iter().zip(sizes).map(|(c, s)| c.first_baseline(*s, cx)).collect();
-        let deepest = lines.iter().copied().fold(0.0, f64::max);
+        let mut lines = Vec::with_capacity(sizes.len());
+        for ((c, s), own) in n.children.iter().zip(sizes).zip(own) {
+            lines.push(own.unwrap_or_else(|| match vertical {
+                Some(VerticalAlignment::FirstTextBaseline) => c.first_baseline(*s, cx),
+                Some(VerticalAlignment::LastTextBaseline) => c.last_baseline(*s, cx),
+                _ => self.split(*s).1 * fraction,
+            }));
+        }
+        let deepest = lines.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         Some(lines.into_iter().map(|b| deepest - b).collect())
     }
 }
@@ -172,8 +244,8 @@ impl Element for StackEl {
         let sizes: Vec<Size> = n.children.iter().zip(&proposals).map(|(c, q)| c.measure(*q, cx)).collect();
         let gaps: f64 = n.children.windows(2).map(|w| self.gap(&w[0], &w[1])).sum();
         let main = sizes.iter().map(|s| self.split(*s).0).sum::<f64>() + gaps;
-        let cross = match self.baseline_offsets(n, &sizes, cx) {
-            Some(tops) => tops.iter().zip(&sizes).map(|(t, s)| t + s.height).fold(0.0, f64::max),
+        let cross = match self.guides(n, &sizes, cx) {
+            Some(starts) => starts.iter().zip(&sizes).map(|(t, s)| t + self.split(*s).1).fold(0.0, f64::max),
             None => sizes.iter().map(|s| self.split(*s).1).fold(0.0, f64::max),
         };
         match self.axis {
@@ -185,22 +257,19 @@ impl Element for StackEl {
     fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
         let proposals = self.distribute(n, p, cx);
         let sizes: Vec<Size> = n.children.iter().zip(&proposals).map(|(c, q)| c.measure(*q, cx)).collect();
-        let tops = self.baseline_offsets(n, &sizes, cx);
+        let starts = self.guides(n, &sizes, cx);
         let gaps: Vec<f64> = n.children.windows(2).map(|w| self.gap(&w[0], &w[1])).chain([0.0]).collect();
         let mut at = 0.0;
         for (i, c) in n.children.iter_mut().enumerate() {
-            let origin = match self.cross {
-                Cross::Horizontal(f) => Point::new((size.width - sizes[i].width) * f, at),
-                Cross::Vertical(a) => Point::new(
-                    at,
-                    match a {
-                        VerticalAlignment::Top => 0.0,
-                        VerticalAlignment::Center => (size.height - sizes[i].height) / 2.0,
-                        VerticalAlignment::Bottom => size.height - sizes[i].height,
-                        VerticalAlignment::FirstTextBaseline => tops.as_ref().map_or(0.0, |t| t[i]),
-                    },
-                ),
+            let slack = self.split(size).1 - self.split(sizes[i]).1;
+            let across = match (&starts, self.cross) {
+                (Some(starts), _) => starts[i],
+                (None, Cross::Horizontal(a)) => slack * a.0,
+                (None, Cross::Vertical(VerticalAlignment::Top)) => 0.0,
+                (None, Cross::Vertical(VerticalAlignment::Center)) => slack / 2.0,
+                (None, Cross::Vertical(_)) => slack,
             };
+            let origin = if self.axis == Axis::Horizontal { Point::new(at, across) } else { Point::new(across, at) };
             c.place(origin, proposals[i], cx);
             at += self.split(sizes[i]).0 + gaps[i];
         }
@@ -286,9 +355,7 @@ pub fn Divider() -> Divider {
 }
 primitive!([] Divider, |_this, cx| {
     if let crate::env::Rows::Menu(_) = cx.env.rows {
-        use super::{Shape, ViewExt};
-        let line = super::Rectangle().fill(Color::SEPARATOR).frame(super::Frame::new().height(1)).padding((Edge::HORIZONTAL, 24.0));
-        return line.frame(super::Frame::new().height(22)).build(cx);
+        return super::popups::MenuGap().build(cx);
     }
     let vertical = cx.env.stack == Some(Axis::Horizontal);
     let color = Color::SEPARATOR.resolve(cx.env.scheme);

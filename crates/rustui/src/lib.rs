@@ -40,13 +40,13 @@ pub mod prelude {
     pub use crate::{observable, ui, view};
     pub use rustui_core::animation::{Animation, Transition};
     pub use rustui_core::geometry::{
-        Affine, Alignment, Angle, BezPath, Edge, HorizontalAlignment, Insets, Point, Rect, Size, UnitPoint, Vec2, VerticalAlignment,
+        Affine, Alignment, Angle, BezPath, Edge, HorizontalAlignment, Insets, Point, Proposal, Rect, Size, UnitPoint, Vec2, VerticalAlignment,
     };
     pub use rustui_core::resource::{ImageResource, Locale, LocalizedStringResource};
     pub use rustui_core::state::{Binding, Environment, State, with_animation};
     pub use rustui_core::style::{Axis, Color, ColorScheme, ControlSize, Font, FontWeight, TextAlignment};
     pub use rustui_core::task::{detached, run_on_main, sleep, spawn};
-    pub use rustui_core::view::{AnyView, Either, Group, Identifiable, IntoLabel, View};
+    pub use rustui_core::view::{AnyView, Either, Group, Identifiable, IndexSet, IntoLabel, RemoveAndMove, View};
     pub use rustui_core::views::*;
     pub use rustui_core::{Dismiss, DragValue, EnvironmentKey};
 }

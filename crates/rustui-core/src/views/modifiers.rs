@@ -10,7 +10,7 @@ use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
 use crate::state::{Binding, Observed};
 use crate::style::*;
-use crate::task::{Task, Tied};
+use crate::task::{LocalFuture, Task, Tied};
 use crate::view::{AnyView, Dynamic, Never, View, primitive};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
@@ -27,7 +27,7 @@ impl<V: Clone, E> Clone for Modified<V, E> {
         Modified { content: self.content.clone(), element: self.element.clone() }
     }
 }
-primitive!([V: View, E: Element] Modified<V, E>, rows |this, to| {
+primitive!([V: View, E: Element] Modified<V, E>, sections V::SECTIONS, rows |this, to| {
     to.wrapped((TypeId::of::<E>(), this.element), |to| this.content.rows(to));
 }, |this, cx| {
     let element: Rc<dyn Element> = this.element;
@@ -44,7 +44,7 @@ pub struct EnvModified<V, F> {
     content: V,
     change: F,
 }
-primitive!([V: View, F: FnOnce(&mut Env) + Clone + 'static] EnvModified<V, F>, rows |this, to| {
+primitive!([V: View, F: FnOnce(&mut Env) + Clone + 'static] EnvModified<V, F>, sections V::SECTIONS, rows |this, to| {
     to.with_env(this.change, |to| this.content.rows(to));
 }, |this, cx| {
     cx.with_env(this.change, |cx| this.content.build(cx));
@@ -553,10 +553,20 @@ pub struct Identified<V, K> {
     content: V,
     key: K,
 }
-primitive!([V: View, K: Hash + Clone + 'static] Identified<V, K>, rows |this, to| {
+primitive!([V: View, K: Hash + Clone + 'static] Identified<V, K>, sections V::SECTIONS, rows |this, to| {
     to.scope(("id", this.key), |to| this.content.rows(to));
 }, |this, cx| {
-    cx.scope(("id", this.key), |cx| this.content.build(cx));
+    if !cx.env.scroll_ids {
+        return cx.scope(("id", this.key), |cx| this.content.build(cx));
+    }
+    // Something may want to scroll to it.
+    let target = (hash_of(&this.key), Rc::new(this.key.clone()) as Rc<dyn std::any::Any>);
+    let nodes = cx.collect(("id", this.key), |cx| this.content.build(cx));
+    cx.scope(("mark", target.0), |cx| {
+        for (i, n) in nodes.into_iter().enumerate() {
+            cx.scope(i, |cx| cx.push(IdentifiedEl(target.clone()), vec![n]));
+        }
+    });
 });
 
 /// Whether content fits inside or covers the space it is offered.
@@ -635,6 +645,22 @@ impl BuildCx<'_> {
             self.tell(Some(hash(&item)), move |_| items.0.borrow_mut().push(item.clone()));
         }
     }
+    /// Puts a badge on the tab that was named last.
+    pub(crate) fn tell_tab_badge(&mut self, badge: Option<String>) {
+        if let Some(items) = self.env.tab_items.clone() {
+            self.tell(Some(hash(&badge)), move |_| {
+                if let Some(item) = items.0.borrow_mut().last_mut() {
+                    item.badge.clone_from(&badge);
+                }
+            });
+        }
+    }
+    /// Tells the sheet this view is in what it asks for.
+    fn tell_sheet(&mut self, message: impl Fn(&presentation::SheetState) + 'static) {
+        if let Some(sheet) = self.env.sheet.clone() {
+            self.tell(None, move |_| message(&sheet));
+        }
+    }
 }
 
 /// Supplies a value to the views below.
@@ -710,6 +736,43 @@ pub trait ViewExt: View {
     fn position(self, x: impl Into<f64>, y: impl Into<f64>) -> impl View {
         self.element(Position(Point::new(x.into(), y.into())))
     }
+    /// Sizes the view like the scroll view or the window it is in.
+    fn container_relative_frame(self, axis: Axis) -> impl View {
+        self.container_relative_part(axis, 1, 1, 0)
+    }
+    /// The same for `span` of `count` equal parts with `spacing` between them. In
+    /// `ui!`: `.containerRelativeFrame(.horizontal, count: 3, span: 1, spacing: 8)`.
+    fn container_relative_part(self, axis: Axis, count: usize, span: usize, spacing: impl Into<f64>) -> impl View {
+        let axes = (axis == Axis::Horizontal, axis == Axis::Vertical);
+        self.element(layout::RelativeFrame { axes, alignment: Alignment::CENTER, count: count.max(1), span: span.max(1), spacing: spacing.into() })
+    }
+    /// Puts a bar at the top or the bottom. What scrolls in the view goes on
+    /// under it, and can be scrolled out from there.
+    fn safe_area_inset(self, edge: Edge, bar: impl View) -> impl View {
+        layout::SafeAreaInset { content: self, bar, top: edge == Edge::TOP, spacing: 0.0 }
+    }
+    /// Says where this view lines up with others in a `VStack` of this alignment:
+    /// `.alignmentGuide(HorizontalAlignment::LEADING) { |d| d.width / 2.0 }`.
+    fn alignment_guide<A: AnyAlignment>(self, alignment: A, value: impl Fn(ViewDimensions) -> f64 + 'static) -> impl View {
+        let (horizontal, vertical) = alignment.parts();
+        layout::guided(self, layout::GuideEl { horizontal, vertical, value: Box::new(value) })
+    }
+    /// Gives a [`Layout`] around this view a value.
+    fn layout_value<K: LayoutValueKey>(self, _: K, value: impl Into<K::Value>) -> impl View {
+        self.element(layout::layout_value::<K>(value.into()))
+    }
+    /// How many columns of a [`Grid`] this cell takes.
+    fn grid_cell_columns(self, count: usize) -> impl View {
+        self.element(layout::cell_value::<layout::CellColumns>(count))
+    }
+    /// Where this view is in its cell of a [`Grid`].
+    fn grid_cell_anchor(self, anchor: UnitPoint) -> impl View {
+        self.element(layout::cell_value::<layout::CellAnchor>(anchor))
+    }
+    /// How the column of a [`Grid`] that this cell is in is aligned.
+    fn grid_column_alignment(self, alignment: HorizontalAlignment) -> impl View {
+        self.element(layout::cell_value::<layout::ColumnAlignment>(alignment))
+    }
     fn ignores_safe_area(self) -> impl View {
         self.element(IgnoresSafeArea(Edge::ALL))
     }
@@ -778,7 +841,7 @@ pub trait ViewExt: View {
         italic() |e| e.italic = true;
         foreground_style(color: Color) |e| e.foreground = Some(color);
         /// The accent colour of controls.
-        tint(color: Color) |e| e.tint = color;
+        tint(color: Color) |e| (e.tint, e.tinted) = (color, true);
         /// The most lines of text to show, or a range such as `2..=5`, whose
         /// start is space that is taken even by shorter text.
         line_limit(lines: impl IntoLineLimit) |e| (e.min_lines, e.line_limit) = lines.into_line_limit();
@@ -786,6 +849,15 @@ pub trait ViewExt: View {
         button_style(style: ButtonStyle) |e| e.button_style = style;
         picker_style(style: PickerStyle) |e| e.picker_style = style;
         control_size(size: ControlSize) |e| e.control_size = size;
+        toggle_style(style: ToggleStyle) |e| e.toggle_style = style;
+        label_style(style: LabelStyle) |e| e.label_style = style;
+        progress_view_style(style: ProgressViewStyle) |e| e.progress_view_style = style;
+        gauge_style(style: GaugeStyle) |e| e.gauge_style = style;
+        date_picker_style(style: DatePickerStyle) |e| e.date_picker_style = style;
+        list_style(style: ListStyle) |e| e.list_style = style;
+        tab_view_style(style: TabViewStyle) |e| e.tab_view_style = style;
+        /// Leaves out the labels of controls that are next to them.
+        labels_hidden() |e| e.labels_hidden = true;
         /// Overrides the appearance for this view and what it contains.
         color_scheme(scheme: ColorScheme) |e| e.scheme = scheme;
     }
@@ -942,6 +1014,80 @@ pub trait ViewExt: View {
         })
     }
 
+    // Lists
+
+    /// Shows `background` instead of the card behind this row of a list.
+    fn list_row_background(self, background: impl View) -> impl View {
+        WithTrait(self, RowTrait::Background(AnyView::new(background)))
+    }
+    /// Shows or hides the lines above and below this row.
+    fn list_row_separator(self, visibility: Visibility) -> impl View {
+        self.list_row_separator_edges(visibility, Edge::VERTICAL)
+    }
+    fn list_row_separator_edges(self, visibility: Visibility, edges: Edge) -> impl View {
+        WithTrait(self, RowTrait::Separator(visibility, edges))
+    }
+    /// Space around the content of this row: `.listRowInsets(EdgeInsets(top: 0, leading: 60, bottom: 0, trailing: 0))`.
+    fn list_row_insets(self, insets: Insets) -> impl View {
+        WithTrait(self, RowTrait::Insets(insets))
+    }
+    /// Buttons that show when this row of a list is swiped. Swiping all the way
+    /// runs the first of them if `allows_full_swipe` is true.
+    fn swipe_actions(self, edge: HorizontalEdge, allows_full_swipe: bool, actions: impl View) -> impl View {
+        WithTrait(self, RowTrait::Swipe(edge, allows_full_swipe, AnyView::new(actions)))
+    }
+    /// Keeps this row of a `ForEach` with `.on_delete(..)`.
+    fn delete_disabled(self, disabled: bool) -> impl View {
+        WithTrait(self, RowTrait::DeleteDisabled(disabled))
+    }
+    /// Keeps this row of a `ForEach` with `.on_move(..)` where it is.
+    fn move_disabled(self, disabled: bool) -> impl View {
+        WithTrait(self, RowTrait::MoveDisabled(disabled))
+    }
+    /// The value that this view stands for in a picker or the selection of a list.
+    fn tag<T: 'static>(self, value: T) -> impl View {
+        Tagged(self, Rc::new(value))
+    }
+    /// Shows a number or a word at the end of a row, or on the icon of a tab.
+    fn badge(self, badge: impl IntoBadge) -> impl View {
+        Badged(self, badge.into_badge())
+    }
+    /// Keeps the edit mode of the lists inside in a value of your own.
+    fn edit_mode(self, mode: impl Into<Binding<EditMode>>) -> impl View {
+        let mode = mode.into();
+        EnvModified { content: self, change: move |e: &mut Env| (e.edit_mode, e.edit_given) = (Some(mode), true) }
+    }
+    /// Lets the user pull the scroll views inside down to load anew. In `ui!`:
+    /// `.refreshable { self.items = load().await }`.
+    fn refreshable<W: Future<Output = ()> + 'static>(self, action: impl Fn() -> W + 'static) -> impl View {
+        scroll::Refreshable { content: self, action: Rc::new(move || Box::pin(action()) as LocalFuture) }
+    }
+
+    // Scrolling
+
+    /// Where the scroll views inside come to rest.
+    fn scroll_target_behavior(self, behavior: ScrollTargetBehavior) -> impl View {
+        EnvModified { content: self, change: move |e: &mut Env| e.scroll_targets = Some(behavior) }
+    }
+    /// Makes the views in this stack the ones that `.viewAligned` aligns.
+    fn scroll_target_layout(self) -> impl View {
+        scroll::target_layout(self)
+    }
+    /// Keeps the id of the view at the top of a scroll view in `id`, and scrolls
+    /// to a view when it is set. Ids are those of `.id(..)` and `ForEach`.
+    fn scroll_position<T: Hash + Clone + 'static>(self, id: impl Into<Binding<Option<T>>>) -> impl View {
+        self.scroll_position_anchor(id, Alignment::TOP_LEADING)
+    }
+    /// The same for another part of the scroll view, such as its middle.
+    fn scroll_position_anchor<T: Hash + Clone + 'static>(self, id: impl Into<Binding<Option<T>>>, anchor: UnitPoint) -> impl View {
+        scroll::WithPosition { content: self, binding: id.into(), anchor }
+    }
+    /// Space around the content of the scroll views inside.
+    fn content_margins(self, margins: impl IntoPadding) -> impl View {
+        let margins = margins.into_insets();
+        EnvModified { content: self, change: move |e: &mut Env| e.content_margins = margins }
+    }
+
     // Identity and animation
 
     /// Ties the view's identity to `key`: a new key means a new view, with
@@ -1006,20 +1152,96 @@ pub trait ViewExt: View {
         let (title, icon) = (title.into(), system_image.into());
         self.hook(move |cx| {
             let title = title.resolve(&cx.env.locale);
-            cx.tell_tab(TabItem { title, icon, searches: false });
+            cx.tell_tab(TabItem { title, icon, searches: false, badge: None });
         })
     }
     /// Shows `content` over the screen while `is_presented` is true.
     fn sheet<V: View>(self, is_presented: impl Into<Binding<bool>>, content: impl Fn() -> V + 'static) -> impl View {
-        let binding = is_presented.into();
-        self.presenter(move |cx| presentation::build_sheet(cx, binding.clone(), || AnyView::new(content())))
+        self.sheet_dismissed(is_presented, || {}, content)
     }
-    /// The height a sheet rests at; applied to the sheet's content.
-    fn presentation_detents(self, detent: PresentationDetent) -> impl View {
-        self.hook(move |cx| {
-            if let Some(d) = cx.env.custom::<Cell<PresentationDetent>>() {
-                cx.tell(Some(hash(&format!("{detent:?}"))), move |_| d.set(detent));
+    /// The same, and calls `on_dismiss` once it is gone. In `ui!`:
+    /// `.sheet(isPresented: $open, onDismiss: { .. }) { .. }`.
+    fn sheet_dismissed<V: View>(self, is_presented: impl Into<Binding<bool>>, on_dismiss: impl Fn() + 'static, content: impl Fn() -> V + 'static) -> impl View {
+        presented(self, false, is_presented.into(), Rc::new(on_dismiss), content)
+    }
+    /// Shows `content` for the value in `item` while there is one. In `ui!`:
+    /// `.sheet(item: $chosen) { |item| .. }`.
+    fn sheet_item<T: Clone + 'static, V: View>(self, item: impl Into<Binding<Option<T>>>, content: impl Fn(T) -> V + 'static) -> impl View {
+        presented_item(self, false, item.into(), content)
+    }
+    /// Shows `content` as a screen of its own, which does not follow a finger.
+    fn full_screen_cover<V: View>(self, is_presented: impl Into<Binding<bool>>, content: impl Fn() -> V + 'static) -> impl View {
+        self.full_screen_cover_dismissed(is_presented, || {}, content)
+    }
+    fn full_screen_cover_dismissed<V: View>(
+        self,
+        is_presented: impl Into<Binding<bool>>,
+        on_dismiss: impl Fn() + 'static,
+        content: impl Fn() -> V + 'static,
+    ) -> impl View {
+        presented(self, true, is_presented.into(), Rc::new(on_dismiss), content)
+    }
+    fn full_screen_cover_item<T: Clone + 'static, V: View>(self, item: impl Into<Binding<Option<T>>>, content: impl Fn(T) -> V + 'static) -> impl View {
+        presented_item(self, true, item.into(), content)
+    }
+    /// The heights a sheet can rest at, one or several; applied to the sheet's
+    /// content. It opens at the lowest, and can be dragged between them.
+    fn presentation_detents(self, detents: impl IntoDetents) -> impl View {
+        let detents = detents.into_detents();
+        self.hook(move |cx| cx.tell_sheet(move |s| s.ask_for(&detents, None)))
+    }
+    /// The same, and keeps the one that the sheet is at in `selection`.
+    fn presentation_detents_selection(self, detents: impl IntoDetents, selection: impl Into<Binding<PresentationDetent>>) -> impl View {
+        let (detents, selection) = (detents.into_detents(), selection.into());
+        self.hook(move |cx| cx.tell_sheet(move |s| s.ask_for(&detents, Some(&selection))))
+    }
+    /// Shows or hides the grabber of the sheet this is in. By itself it shows
+    /// when there are several detents.
+    fn presentation_drag_indicator(self, visibility: Visibility) -> impl View {
+        self.hook(move |cx| cx.tell_sheet(move |s| s.indicator.set(visibility)))
+    }
+    /// Keeps the sheet this is in open until a button closes it.
+    fn interactive_dismiss_disabled(self, disabled: bool) -> impl View {
+        self.hook(move |cx| cx.tell_sheet(move |s| s.locked.set(disabled)))
+    }
+    /// Shows a page for every value of type `T` in the path of the
+    /// `NavigationStack` around this view. In `ui!`:
+    /// `.navigationDestination(for: Fruit) { |fruit| FruitPage(fruit) }`.
+    fn navigation_destination<T: Clone + 'static, V: View>(self, destination: impl Fn(T) -> V + 'static) -> impl View {
+        let destination = Rc::new(destination);
+        self.hook(move |cx| navigation::destination(cx, destination))
+    }
+    /// Shows a page while `is_presented` is true. In `ui!`:
+    /// `.navigationDestination(isPresented: $open) { .. }`.
+    fn navigation_destination_presented<V: View>(self, is_presented: impl Into<Binding<bool>>, destination: impl Fn() -> V + 'static) -> impl View {
+        let (shown, make) = (is_presented.into(), Rc::new(move || AnyView::new(destination())));
+        self.presenter(move |cx| navigation::bound_destination(cx, shown.clone(), make.clone()))
+    }
+    /// Shows a page for the value in `item` while there is one. In `ui!`:
+    /// `.navigationDestination(item: $chosen) { |item| .. }`.
+    fn navigation_destination_item<T: Clone + 'static, V: View>(
+        self,
+        item: impl Into<Binding<Option<T>>>,
+        destination: impl Fn(T) -> V + 'static,
+    ) -> impl View {
+        let (item, make) = (item.into(), Rc::new(destination));
+        self.presenter(move |cx| {
+            // Still shown while the page goes away.
+            let last = cx.scope("item", |cx| cx.local(|| RefCell::new(None::<T>)));
+            if let Some(value) = item.get() {
+                last.replace(Some(value));
             }
+            let (read, write, make) = (item.clone(), item.clone(), make.clone());
+            let shown = Binding::new(
+                move || read.get().is_some(),
+                move |on: bool| {
+                    if !on {
+                        write.set(None)
+                    }
+                },
+            );
+            let value = move || last.borrow().clone();
+            navigation::bound_destination(cx, shown, Rc::new(move || AnyView::new(value().map(|v| make(v)))));
         })
     }
     /// Shows a modal alert with buttons made by `actions`. Any of them closes it.
@@ -1069,6 +1291,29 @@ pub trait ViewExt: View {
     }
 }
 impl<V: View> ViewExt for V {}
+
+fn presented<V: View>(on: impl View, cover: bool, shown: Binding<bool>, on_dismiss: Rc<dyn Fn()>, content: impl Fn() -> V + 'static) -> impl View {
+    on.presenter(move |cx| presentation::build_sheet(cx, cover, shown.clone(), Some(on_dismiss.clone()), || AnyView::new(content())))
+}
+fn presented_item<T: Clone + 'static, V: View>(on: impl View, cover: bool, item: Binding<Option<T>>, content: impl Fn(T) -> V + 'static) -> impl View {
+    on.presenter(move |cx| presentation::build_item_sheet(cx, cover, item.clone(), None, |v| AnyView::new(content(v))))
+}
+
+/// What `.alignment_guide(..)` accepts: a horizontal or a vertical alignment.
+pub trait AnyAlignment {
+    #[doc(hidden)]
+    fn parts(self) -> (Option<HorizontalAlignment>, Option<VerticalAlignment>);
+}
+impl AnyAlignment for HorizontalAlignment {
+    fn parts(self) -> (Option<HorizontalAlignment>, Option<VerticalAlignment>) {
+        (Some(self), None)
+    }
+}
+impl AnyAlignment for VerticalAlignment {
+    fn parts(self) -> (Option<HorizontalAlignment>, Option<VerticalAlignment>) {
+        (None, Some(self))
+    }
+}
 
 #[derive(Clone)]
 struct ShadowModified<V> {

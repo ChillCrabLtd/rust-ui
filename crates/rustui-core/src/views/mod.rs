@@ -1,17 +1,22 @@
 //! The built-in views.
 
+mod boxes;
 mod controls;
+mod dates;
 mod field;
 mod glass;
 mod image;
+mod layout;
 mod lazy;
 mod list;
 mod modifiers;
 mod navigation;
+mod pickers;
 mod popups;
 mod preference;
 mod presentation;
 mod reader;
+mod rows;
 mod scroll;
 mod shapes;
 mod stacks;
@@ -19,18 +24,23 @@ mod tabs;
 mod text;
 mod toolbar;
 
+pub use boxes::*;
 pub use controls::*;
+pub use dates::*;
 pub use field::*;
 pub use glass::*;
 pub use image::*;
+pub use layout::*;
 pub use lazy::*;
 pub use list::*;
 pub use modifiers::*;
 pub use navigation::*;
+pub use pickers::*;
 pub use popups::*;
 pub use preference::PreferenceKey;
 pub use presentation::*;
 pub use reader::*;
+pub use rows::*;
 pub use scroll::*;
 pub use shapes::*;
 pub use stacks::*;

@@ -66,6 +66,8 @@ fn is_outside(op: &DrawOp) -> bool {
             let (x, y, width) = run.baseline;
             transform.transform_rect_bbox(Rect::new(x, y - f64::from(run.size), x + width, y + f64::from(run.size) * 0.4))
         }
+        // A sheet that has left the screen may go a frame later.
+        DrawOp::Glass(layer) => layer.bounds(),
         _ => return false,
     };
     area.x1 <= 0.0 || area.y1 <= 0.0 || area.x0 >= 402.0 || area.y0 >= 874.0
@@ -103,6 +105,7 @@ fn describe(ops: &[DrawOp], out: &mut Vec<String>) {
 enum Screen {
     App,
     Data,
+    Parts,
 }
 
 /// Plays the inputs, and returns what every frame drew.
@@ -113,6 +116,7 @@ fn play(inputs: Vec<Input>, screen: Screen, reuse: bool) -> Vec<Vec<String>> {
         let mut h = match screen {
             Screen::App => device.host(showcase::Showcase),
             Screen::Data => device.host(|| NavigationStack(showcase::data::DataTour())),
+            Screen::Parts => device.host(|| NavigationStack(showcase::parts::PartsTour())),
         };
         if !reuse {
             h.reuse_nothing();
@@ -170,6 +174,11 @@ fn neither_does_it_for_data_and_long_lists() {
     compare(Screen::Data);
 }
 
+#[test]
+fn nor_for_lists_sheets_and_the_other_parts() {
+    compare(Screen::Parts);
+}
+
 fn compare(screen: Screen) {
     let number = |name: &str, default: u64| std::env::var(name).map_or(default, |n| n.parse().expect("a number"));
     let first = number("FIRST", 1);
@@ -179,7 +188,12 @@ fn compare(screen: Screen) {
         let (a, b) = (play(inputs.clone(), screen, true), play(inputs.clone(), screen, false));
         for (i, (a, b)) in a.iter().zip(&b).enumerate() {
             if let Some(at) = (0..a.len().max(b.len())).find(|k| a.get(*k) != b.get(*k)) {
-                let show = |ops: &[String]| ops.iter().skip(at).take(4).map(|o| o.chars().take(400).collect()).collect::<Vec<String>>().join("\n    ");
+                // Around the first difference, as paths are long.
+                let same = a.get(at).zip(b.get(at)).map_or(0, |(a, b)| a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count());
+                let show = |ops: &[String]| {
+                    let part = |o: &String| o.chars().skip(same.saturating_sub(60)).take(400).collect();
+                    ops.iter().skip(at).take(4).map(part).collect::<Vec<String>>().join("\n    ")
+                };
                 panic!("seed {seed}, frame {i}, operation {at}:\n reused\n    {}\n fresh\n    {}\n{inputs:?}", show(a), show(b));
             }
         }

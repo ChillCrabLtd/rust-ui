@@ -2,6 +2,7 @@
 
 pub mod data;
 mod glass;
+pub mod parts;
 pub mod resources;
 pub mod writing;
 
@@ -91,6 +92,10 @@ fn data_topic() -> Topic {
     Topic { title: "Data", subtitle: "Only what changed runs again", icon: "bolt.fill", color: Color::PURPLE }
 }
 
+fn parts_topic() -> Topic {
+    Topic { title: "Parts", subtitle: "Lists, sheets, dates, grids and more", icon: "square.grid.2x2.fill", color: Color::PINK }
+}
+
 #[view]
 struct HomeScreen {}
 
@@ -109,6 +114,8 @@ impl View for HomeScreen {
                             .buttonStyle(.plain)
                         }
                         NavigationLink(TopicCard(data_topic())) { data::DataTour() }
+                            .buttonStyle(.plain)
+                        NavigationLink(TopicCard(parts_topic())) { parts::PartsTour() }
                             .buttonStyle(.plain)
                         CounterCard("Counter")
                     }
@@ -356,7 +363,7 @@ impl View for ControlsScreen {
                             Text("{self.volume.get() * 100.0:.0}%").font(.body.monospacedDigit()).frame(width: 48, alignment: .trailing)
                         }
                         ProgressView(value: self.volume.get())
-                        Picker(selection: $size, options: [(0, "Small"), (1, "Medium"), (2, "Large")])
+                        Picker(selection: $size, options: [(0, "Small"), (1, "Medium"), (2, "Large")]).pickerStyle(.segmented)
                     }
                     Section("Presentation") {
                         Button("Show sheet") { self.sheet = true }

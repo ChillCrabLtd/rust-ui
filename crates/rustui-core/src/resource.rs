@@ -1,6 +1,7 @@
 //! Translated strings and pictures that come with the app. `resources!` turns
 //! files into the constants of this module's types.
 
+use crate::built_in::BUILT_IN;
 use crate::state::{Binding, State};
 use icu_plurals::PluralRules;
 use peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
@@ -236,33 +237,6 @@ fn registered() -> impl Iterator<Item = &'static StringCatalog> {
     inventory::iter::<Registered>.into_iter().map(|r| r.0)
 }
 
-/// What the framework itself says, as Apple translates it. Languages that say
-/// "OK" are left out, and an app's own translations go first.
-static BUILT_IN: StringCatalog = StringCatalog {
-    languages: &["en", "ar", "ca", "es", "he", "hi", "hr", "id", "ko", "ru", "sk", "sl", "th", "tr", "zh-Hans", "zh-Hant"],
-    strings: &[(
-        "OK",
-        &[
-            &[Piece::Text("OK")],
-            &[Piece::Text("موافق")],
-            &[Piece::Text("D’acord")],
-            &[Piece::Text("Aceptar")],
-            &[Piece::Text("אישור")],
-            &[Piece::Text("ठीक")],
-            &[Piece::Text("U redu")],
-            &[Piece::Text("OKE")],
-            &[Piece::Text("확인")],
-            &[Piece::Text("ОК")],
-            &[Piece::Text("Potvrdiť")],
-            &[Piece::Text("V redu")],
-            &[Piece::Text("ตกลง")],
-            &[Piece::Text("Tamam")],
-            &[Piece::Text("好")],
-            &[Piece::Text("好")],
-        ],
-    )],
-};
-
 // Images
 
 /// A picture from the app's `resources/images`, in every appearance and scale it has.
@@ -373,6 +347,8 @@ mod tests {
         let ko = Locale("ko-KR");
         assert_eq!(LocalizedStringResource("OK").resolve(&ko), "확인");
         assert_eq!(LocalizedStringResource("OK").resolve(&Locale("vi")), "OK");
+        assert_eq!(LocalizedStringResource("Edit").resolve(&Locale("vi")), "Sửa");
+        assert_eq!(LocalizedStringResource::interpolated("No Results for “{}”", vec!["x".into()]).resolve(&Locale("vi")), "Không có kết quả nào cho “x”");
         assert_eq!(LocalizedStringResource("OK".to_string()).resolve(&ko), "OK");
     }
 }

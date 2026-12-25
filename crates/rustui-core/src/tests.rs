@@ -454,7 +454,7 @@ fn dragging_a_scroll_view_scrolls_instead_of_tapping() {
 
 #[test]
 fn toggles_and_sliders_edit_their_bindings() {
-    let (on, value) = (State::new(false), State::new(0.0));
+    let (on, value) = (State::new(false), State::new(0.0_f64));
     let mut h = host(move || VStack((Toggle("Wi-Fi", on), Slider(value, 0.0..=10.0))).spacing(0));
     tap(&mut h, 275.0, 285.0, 1.0);
     assert!(on.get());

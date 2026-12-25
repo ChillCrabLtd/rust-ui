@@ -8,12 +8,15 @@
 //! - [`host`]: runs a view tree headlessly, turning input into display lists
 
 pub mod animation;
+mod built_in;
 mod component;
+pub mod date;
 pub mod editing;
 mod element;
 mod env;
 pub mod geometry;
 pub mod host;
+pub mod platform;
 pub mod resource;
 pub mod scene;
 pub mod state;

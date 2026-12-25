@@ -342,6 +342,11 @@ pub fn with_animation<R>(animation: Animation, body: impl FnOnce() -> R) -> R {
     result
 }
 
+/// The animation of the [`with_animation`] that is running.
+pub(crate) fn current_animation() -> Option<Animation> {
+    TRANSACTION.get()
+}
+
 /// Mutable state owned by a view, equivalent to SwiftUI's `@State`.
 ///
 /// The value belongs to the view's *identity*, not to the struct: it survives

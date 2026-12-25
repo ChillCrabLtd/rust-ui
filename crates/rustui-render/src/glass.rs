@@ -72,11 +72,11 @@ impl Placed<'_> {
         };
         r.intersect(self.clip)
     }
-    /// Whether this needs the blur that large panes show.
+    /// Whether this needs the blur that large panes and bars show.
     fn soft(&self) -> bool {
         match &self.pane {
             Pane::Glass(l) => sharpness(l) > 1.0,
-            Pane::Edge { .. } => false,
+            Pane::Edge { .. } => true,
         }
     }
 }
@@ -109,7 +109,7 @@ struct Step {
     to: wgpu::TextureView,
     /// `None` reads the picture.
     from: Option<wgpu::BindGroup>,
-    /// Only needed for large panes.
+    /// Only needed for large panes and under bars.
     soft: bool,
 }
 #[derive(Clone, Copy, PartialEq)]

@@ -7,11 +7,10 @@ use crate::element::{set_focus, *};
 use crate::env::{Dismiss, Rows};
 use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
-use crate::state::{Binding, Scope, request_repaint};
+use crate::state::{Binding, Mark, Scope, request_repaint};
 use crate::style::*;
 use crate::view::{AnyView, View, primitive};
-use std::any::{Any, TypeId};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The height a sheet rests at.
@@ -20,6 +19,8 @@ pub enum PresentationDetent {
     Medium,
     #[default]
     Large,
+    /// A fraction of the height of a large sheet.
+    Fraction(f64),
     /// A fixed height in points, not counting the space at the bottom edge.
     Height(f64),
 }
@@ -29,6 +30,51 @@ impl PresentationDetent {
     pub fn height(points: impl Into<f64>) -> Self {
         Self::Height(points.into())
     }
+    pub fn fraction(fraction: impl Into<f64>) -> Self {
+        Self::Fraction(fraction.into())
+    }
+    /// Where the top of the sheet is in a window of this height.
+    fn top(self, highest: f64, height: f64, safe_bottom: f64) -> f64 {
+        match self {
+            Self::Large => highest,
+            Self::Medium => height * 0.475,
+            Self::Fraction(f) => height - (height - highest) * f.clamp(0.0, 1.0),
+            Self::Height(h) => (safe_bottom.min(height - FLOAT) - h).max(highest),
+        }
+    }
+}
+/// One detent or several.
+pub trait IntoDetents {
+    fn into_detents(self) -> Vec<PresentationDetent>;
+}
+impl IntoDetents for PresentationDetent {
+    fn into_detents(self) -> Vec<PresentationDetent> {
+        vec![self]
+    }
+}
+impl<const N: usize> IntoDetents for [PresentationDetent; N] {
+    fn into_detents(self) -> Vec<PresentationDetent> {
+        self.into()
+    }
+}
+impl IntoDetents for Vec<PresentationDetent> {
+    fn into_detents(self) -> Vec<PresentationDetent> {
+        self
+    }
+}
+
+/// Whether something that the system shows by itself is there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Visibility {
+    #[default]
+    Automatic,
+    Visible,
+    Hidden,
+}
+impl Visibility {
+    pub const AUTOMATIC: Self = Self::Automatic;
+    pub const VISIBLE: Self = Self::Visible;
+    pub const HIDDEN: Self = Self::Hidden;
 }
 
 /// Corner radius of sheets.
@@ -41,13 +87,11 @@ const OPEN: Animation = Animation::spring(0.45, 1.0);
 pub(crate) struct Presented {
     shown: Cell<bool>,
     progress: Cell<Tween>,
-    /// Distance the sheet has been pulled down.
-    pulled: Cell<f64>,
     owner: Cell<Option<Scope>>,
 }
 impl Default for Presented {
     fn default() -> Self {
-        Presented { shown: Cell::new(false), progress: Cell::new(Tween::at(0.0)), pulled: Cell::new(0.0), owner: Cell::new(None) }
+        Presented { shown: Cell::new(false), progress: Cell::new(Tween::at(0.0)), owner: Cell::new(None) }
     }
 }
 impl Presented {
@@ -55,16 +99,22 @@ impl Presented {
     pub fn sync(&self, wanted: bool, animation: Animation) -> bool {
         self.owner.set(Scope::current());
         if self.shown.replace(wanted) != wanted {
-            let mut t = self.progress.get();
-            t.retarget(if wanted { 1.0 } else { 0.0 }, animation);
-            self.progress.set(t);
+            self.head_for(if wanted { 1.0 } else { 0.0 }, animation);
             // The keyboard belongs to what was in front until now.
             set_focus(None);
         }
         wanted || self.progress.get().value().1
     }
+    fn head_for(&self, target: f64, animation: Animation) {
+        let mut t = self.progress.get();
+        t.retarget(target, animation);
+        self.progress.set(t);
+    }
     pub fn is_open(&self) -> bool {
         self.shown.get() || self.progress.get().value().1
+    }
+    pub fn progress(&self) -> f64 {
+        self.progress.get().value().0
     }
     pub fn step(&self, cx: &mut PaintCx) -> f64 {
         let (p, moving) = self.progress.get().value();
@@ -76,26 +126,169 @@ impl Presented {
     }
 }
 
-pub(crate) fn build_sheet(cx: &mut BuildCx, binding: Binding<bool>, content: impl FnOnce() -> AnyView) {
-    let state = cx.local(Presented::default);
-    if !state.sync(binding.get(), OPEN) {
+/// A sheet on screen: what its content asked for, and where a finger or an
+/// animation has it now. All heights are places of its top edge in the window.
+pub(crate) struct SheetState {
+    open: Presented,
+    binding: RefCell<Binding<bool>>,
+    /// Fills the screen, and does not follow a finger.
+    cover: bool,
+    detents: RefCell<Vec<PresentationDetent>>,
+    selection: RefCell<Option<Binding<PresentationDetent>>>,
+    pub indicator: Cell<Visibility>,
+    pub locked: Cell<bool>,
+    chosen: Cell<Option<PresentationDetent>>,
+    /// Where the detents are, highest first.
+    tops: RefCell<Vec<(f64, PresentationDetent)>>,
+    at: Cell<Option<Tween>>,
+    grabbed: Cell<Option<f64>>,
+    /// The top of a large sheet, and the bottom of the window.
+    limits: Cell<(f64, f64)>,
+    /// Whether it was on screen when it was built last.
+    was_open: Cell<bool>,
+}
+impl SheetState {
+    fn new(binding: Binding<bool>, cover: bool) -> Self {
+        SheetState {
+            open: Presented::default(),
+            binding: RefCell::new(binding),
+            cover,
+            detents: RefCell::default(),
+            selection: RefCell::default(),
+            indicator: Cell::default(),
+            locked: Cell::default(),
+            chosen: Cell::default(),
+            tops: RefCell::default(),
+            at: Cell::default(),
+            grabbed: Cell::default(),
+            limits: Cell::default(),
+            was_open: Cell::default(),
+        }
+    }
+    pub fn ask_for(&self, detents: &[PresentationDetent], selection: Option<&Binding<PresentationDetent>>) {
+        *self.detents.borrow_mut() = detents.to_vec();
+        *self.selection.borrow_mut() = selection.cloned();
+    }
+    fn top(&self) -> f64 {
+        self.at.get().map_or(0.0, |t| t.value().0)
+    }
+    fn lowest(&self) -> f64 {
+        self.tops.borrow().last().map_or(0.0, |t| t.0)
+    }
+    fn highest(&self) -> f64 {
+        self.tops.borrow().first().map_or(0.0, |t| t.0)
+    }
+    /// How far it is below its lowest detent, on the way out.
+    fn pulled(&self) -> f64 {
+        (self.top() - self.lowest()).max(0.0)
+    }
+    /// From 0 for a pane of glass over the screen to 1 for a screen of its own.
+    pub fn solidity(&self) -> f64 {
+        if self.cover {
+            return 1.0;
+        }
+        let (highest, bottom) = self.limits.get();
+        if !self.tops.borrow().iter().any(|t| t.1 == PresentationDetent::Large) {
+            return 0.0;
+        }
+        (1.0 - (self.top() - highest) / ((bottom - highest) * 0.4).max(1.0)).clamp(0.0, 1.0)
+    }
+    /// Whether a drag that starts in this direction moves the sheet rather than
+    /// what scrolls in it.
+    pub fn takes(&self, by: f64) -> bool {
+        !self.cover && (by > 0.0 || self.top() > self.highest() + 0.5)
+    }
+    pub fn drag(&self, by: f64) {
+        let start = self.grabbed.get().unwrap_or_else(|| {
+            let top = self.top();
+            self.grabbed.set(Some(top));
+            top
+        });
+        let (highest, lowest, room) = (self.highest(), self.lowest(), self.limits.get().1.max(1.0));
+        let top = match start + by {
+            y if y < highest => highest - super::scroll::rubber_band(highest - y, room),
+            y if y > lowest && self.locked.get() => lowest + super::scroll::rubber_band(y - lowest, room),
+            y => y,
+        };
+        self.at.set(Some(Tween::at(top)));
+        self.lay_out();
+    }
+    pub fn release(&self, velocity: f64) {
+        self.grabbed.set(None);
+        if !self.open.shown.get() {
+            // It was closing already, and must not come back.
+            return;
+        }
+        let (top, lowest, bottom) = (self.top(), self.lowest(), self.limits.get().1);
+        // Judged by where the finger was heading, like iOS.
+        let end = top + velocity * 0.15;
+        if end > lowest + (bottom - lowest) * 0.35 && !self.locked.get() {
+            // Folds the pull into the progress, so that it goes on from here.
+            let pulled = self.pulled() / (bottom - lowest).max(1.0);
+            self.at.set(Some(Tween::at(top.min(lowest))));
+            self.open.progress.set(Tween::at(1.0 - pulled));
+            let binding = self.binding.borrow().clone();
+            binding.set(false);
+            if binding.get() {
+                self.open.head_for(1.0, OPEN);
+            }
+            return request_repaint();
+        }
+        let nearest = self.tops.borrow().iter().min_by(|a, b| (a.0 - end).abs().total_cmp(&(b.0 - end).abs())).copied();
+        let Some((to, detent)) = nearest else { return };
+        self.head_for(to);
+        self.chosen.set(Some(detent));
+        if let Some(s) = self.selection.borrow().clone().filter(|s| s.get() != detent) {
+            s.set(detent);
+        }
+        self.lay_out();
+    }
+    fn head_for(&self, top: f64) {
+        let mut t = self.at.get().unwrap_or(Tween::at(top));
+        t.retarget(top, Animation::spring(0.4, 0.9));
+        self.at.set(Some(t));
+    }
+    /// Its content follows its size.
+    fn lay_out(&self) {
+        self.open.owner.get().into_iter().for_each(|o| o.mark(Mark::Layout));
+        request_repaint();
+    }
+}
+
+/// Builds what `.sheet(..)` and `.fullScreenCover(..)` show.
+pub(crate) fn build_sheet(cx: &mut BuildCx, cover: bool, binding: Binding<bool>, on_dismiss: Option<Rc<dyn Fn()>>, content: impl FnOnce() -> AnyView) {
+    let state = (*cx.local(|| Rc::new(SheetState::new(binding.clone(), cover)))).clone();
+    let is_open = state.open.sync(binding.get(), OPEN);
+    if state.was_open.replace(is_open) && !is_open {
+        // It opens at its first detent again next time.
+        state.chosen.set(None);
+        state.at.set(None);
+        cx.store.callbacks.extend(on_dismiss);
+    }
+    if !is_open {
         return;
     }
-    let closing = binding.clone();
-    let mut env = cx.env.detached(Dismiss(Some(Rc::new(move || closing.set(false)))));
-    let detent = Rc::new(Cell::new(PresentationDetent::Large));
-    let shared: Rc<dyn Any> = detent.clone();
-    env.insert(shared, TypeId::of::<Cell<PresentationDetent>>());
-    let background = Color::light_dark(Color::SYSTEM_BACKGROUND, Color::SECONDARY_SYSTEM_BACKGROUND);
-    (env.in_sheet, env.backdrop) = (true, background);
+    *state.binding.borrow_mut() = binding.clone();
+    state.detents.borrow_mut().clear();
+    state.selection.take();
+    state.indicator.set(Visibility::Automatic);
+    state.locked.set(false);
+    let mut env = cx.env.detached(Dismiss(Some(Rc::new(move || binding.set(false)))));
+    let background = if cover { Color::SYSTEM_BACKGROUND } else { Color::light_dark(Color::SYSTEM_BACKGROUND, Color::SECONDARY_SYSTEM_BACKGROUND) };
+    (env.sheet, env.in_sheet, env.backdrop) = (Some(state.clone()), !cover, background);
     let outer = std::mem::replace(&mut cx.env, Rc::new(env));
     let kids = cx.collect("sheet", |cx| super::VStack(content()).build(cx));
     cx.env = outer;
+    if state.detents.borrow().is_empty() {
+        state.detents.borrow_mut().push(PresentationDetent::Large);
+    }
+    let wanted = state.selection.borrow().as_ref().map(Binding::get);
+    if let Some(d) = wanted {
+        state.chosen.set(Some(d));
+    }
     let scheme = cx.env.scheme;
     let el = SheetEl {
         state,
-        binding,
-        detent: detent.get(),
         panel: Cell::new(Rect::ZERO),
         background: background.resolve(scheme),
         glass: Look { shadow: false, ..Look::frosted(scheme) },
@@ -105,22 +298,51 @@ pub(crate) fn build_sheet(cx: &mut BuildCx, binding: Binding<bool>, content: imp
     cx.store.overlays.push(node);
 }
 
+/// Shows `content` for the value in a binding while there is one.
+pub(crate) fn build_item_sheet<T: Clone + 'static>(
+    cx: &mut BuildCx,
+    cover: bool,
+    item: Binding<Option<T>>,
+    on_dismiss: Option<Rc<dyn Fn()>>,
+    content: impl FnOnce(T) -> AnyView,
+) {
+    // Still needed while the sheet goes away.
+    let last = cx.scope("item", |cx| cx.local(|| RefCell::new(None::<T>)));
+    if let Some(value) = item.get() {
+        last.replace(Some(value));
+    }
+    let Some(value) = last.borrow().clone() else { return };
+    let (read, write) = (item.clone(), item);
+    let shown = Binding::new(
+        move || read.get().is_some(),
+        move |on| {
+            if !on {
+                write.set(None)
+            }
+        },
+    );
+    build_sheet(cx, cover, shown, on_dismiss, || content(value));
+}
+
 struct SheetEl {
-    state: Rc<Presented>,
-    binding: Binding<bool>,
-    detent: PresentationDetent,
+    state: Rc<SheetState>,
     panel: Cell<Rect>,
     glass: Look,
     background: [f32; 4],
     grabber: [f32; 4],
 }
 impl SheetEl {
-    /// Whether the sheet is a pane of glass over the screen, not a new screen.
-    fn floats(&self) -> bool {
-        self.detent != PresentationDetent::Large
-    }
     fn shift(&self) -> f64 {
-        (1.0 - self.state.progress.get().value().0) * self.panel.get().height() + self.state.pulled.get()
+        (1.0 - self.state.open.progress()) * (self.state.limits.get().1 - self.panel.get().y0) + if self.state.cover { 0.0 } else { self.state.pulled() }
+    }
+    fn place_cover(&self, n: &mut Node, size: Size, cx: &mut LayoutCx) {
+        self.panel.set(Rect::from_origin_size(Point::ZERO, size));
+        self.state.limits.set((0.0, size.height));
+        let (safe, p) = (cx.safe, Proposal::exact(cx.safe.size()));
+        for c in &mut n.children {
+            let s = c.measure(p, cx);
+            c.place(safe.origin() + Alignment::CENTER.offset(safe.size(), s).to_vec2(), p, cx);
+        }
     }
 }
 impl Element for SheetEl {
@@ -128,15 +350,30 @@ impl Element for SheetEl {
         p.or_default()
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
+        let state = &self.state;
+        if state.cover {
+            return self.place_cover(n, size, cx);
+        }
         let highest = cx.safe.y0.max(10.0);
-        let top = match self.detent {
-            PresentationDetent::Large => highest,
-            PresentationDetent::Medium => size.height * 0.475,
-            PresentationDetent::Height(h) => (cx.safe.y1.min(size.height - FLOAT) - h).max(highest),
-        };
-        let float = if self.floats() { FLOAT } else { 0.0 };
         // The keyboard lifts the content, not the sheet.
-        let panel = Rect::new(float, top, size.width - float, size.height - float);
+        let bottom = cx.safe.y1 + cx.keyboard;
+        let mut tops: Vec<_> = state.detents.borrow().iter().map(|d| (d.top(highest, size.height, bottom), *d)).collect();
+        tops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let same = *state.tops.borrow() == tops && state.limits.get() == (highest, size.height);
+        // Opens at the lowest.
+        let chosen = state.chosen.get().filter(|c| tops.iter().any(|t| t.1 == *c)).or(tops.last().map(|t| t.1));
+        let rest = tops.iter().find(|t| Some(t.1) == chosen).map_or(highest, |t| t.0);
+        state.chosen.set(chosen);
+        state.limits.set((highest, size.height));
+        *state.tops.borrow_mut() = tops;
+        match state.at.get() {
+            _ if state.grabbed.get().is_some() => {}
+            Some(at) if same && at.to != rest && state.open.shown.get() => state.head_for(rest),
+            Some(at) if same || at.to == rest => {}
+            _ => state.at.set(Some(Tween::at(rest))),
+        }
+        let float = FLOAT * (1.0 - state.solidity());
+        let panel = Rect::new(float, state.top().min(state.lowest()), size.width - float, size.height - float);
         self.panel.set(panel);
         let safe = cx.safe.intersect(panel);
         let full = std::mem::replace(&mut cx.full, panel);
@@ -144,7 +381,7 @@ impl Element for SheetEl {
             let p = Proposal::exact(safe.size());
             for c in &mut n.children {
                 let s = c.measure(p, cx);
-                c.place(safe.origin() + Alignment::TOP.offset(safe.size(), s).to_vec2(), p, cx);
+                c.place(safe.origin() + Alignment::CENTER.offset(safe.size(), s).to_vec2(), p, cx);
             }
         });
         cx.full = full;
@@ -153,38 +390,62 @@ impl Element for SheetEl {
         Affine::translate((0.0, self.shift()))
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        let p = self.state.step(cx);
+        let state = &self.state;
+        let p = state.open.step(cx);
+        if state.at.get().is_some_and(|t| t.value().1) {
+            cx.animating = true;
+            state.lay_out();
+        }
         let panel = self.panel.get();
         let shift = self.shift();
-        let dim = 0.2 * p.min(1.0) * (1.0 - (self.state.pulled.get() / panel.height().max(1.0)).clamp(0.0, 1.0));
+        if state.cover {
+            return cx.with_transform(Affine::translate((0.0, shift)), |cx| {
+                // Extends below the screen so a spring never uncovers the edge.
+                cx.fill_rect(Rect { y1: panel.y1 + 60.0, ..panel }, self.background);
+                n.paint_children(cx);
+            });
+        }
+        let dim = 0.2 * p.min(1.0) * (1.0 - (state.pulled() / panel.height().max(1.0)).clamp(0.0, 1.0));
         cx.fill_rect(cx.bounds(), [0.0, 0.0, 0.0, dim as f32]);
         cx.with_transform(Affine::translate((0.0, shift)), |cx| {
-            let shape = if self.floats() {
+            let solid_part = state.solidity();
+            let shape = if solid_part < 1.0 {
                 cx.glass(self.glass, panel, CORNER, None);
                 smooth_rect(panel, [CORNER; 4])
             } else {
-                // Extends below the screen so a spring never uncovers the edge.
-                let shape = smooth_rect(Rect { y1: panel.y1 + 60.0, ..panel }, [CORNER, CORNER, 0.0, 0.0]);
-                cx.fill(shape.clone(), solid(self.background));
-                shape
+                smooth_rect(Rect { y1: panel.y1 + 60.0, ..panel }, [CORNER, CORNER, 0.0, 0.0])
             };
+            let [r, g, b, a] = self.background;
+            cx.fill(shape.clone(), solid([r, g, b, a * (solid_part * 1.5 - 0.5).clamp(0.0, 1.0) as f32]));
             cx.push_clip(shape);
             n.paint_children(cx);
             cx.pop();
-            let c = Point::new(panel.center().x, panel.y0 + 7.7);
-            cx.fill(Rect::from_center_size(c, (57.6, 3.8)).to_rounded_rect(1.9).to_path(0.05), solid(self.grabber));
+            let shows = match state.indicator.get() {
+                Visibility::Automatic => state.tops.borrow().len() > 1,
+                v => v == Visibility::Visible,
+            };
+            if shows {
+                let c = Point::new(panel.center().x, panel.y0 + 7.7);
+                cx.fill(Rect::from_center_size(c, (57.6, 3.8)).to_rounded_rect(1.9).to_path(0.05), solid(self.grabber));
+            }
         });
     }
     fn is_opaque(&self) -> bool {
         true
     }
+    fn presence(&self) -> f64 {
+        self.state.open.progress()
+    }
     fn gesture(&self, _: &Node) -> Option<Gesture> {
-        let (state, changed) = (self.state.clone(), self.state.clone());
-        let (tapped, dragged, panel) = (self.binding.clone(), self.binding.clone(), self.panel.get());
+        if self.state.cover {
+            return None;
+        }
+        let (tapped, changed, ended, panel) = (self.state.clone(), self.state.clone(), self.state.clone(), self.panel.get());
         Some(Gesture {
             tap: Some(Rc::new(move |p| {
-                if p.y < panel.y0 {
-                    tapped.set(false);
+                if p.y < panel.y0 && !tapped.locked.get() {
+                    let binding = tapped.binding.borrow().clone();
+                    binding.set(false);
                 }
             })),
             tap_count: 1,
@@ -192,34 +453,20 @@ impl Element for SheetEl {
                 axis: Some(Axis::Vertical),
                 min_distance: 8.0,
                 leading_edge: None,
-                changed: Rc::new(move |v| {
-                    changed.pulled.set(v.translation.y.max(0.0));
-                    request_repaint();
-                }),
-                ended: Rc::new(move |v| {
-                    // Folds the pull into the progress so either way starts from here.
-                    let pulled = state.pulled.replace(0.0);
-                    if !state.shown.get() {
-                        // It was closing already, and must not come back.
-                        return;
-                    }
-                    state.progress.set(Tween::at(1.0 - pulled / panel.height().max(1.0)));
-                    if pulled + v.velocity.y * 0.15 > panel.height() * 0.35 {
-                        dragged.set(false);
-                    } else {
-                        let mut t = state.progress.get();
-                        t.retarget(1.0, OPEN);
-                        state.progress.set(t);
-                    }
-                    request_repaint();
-                }),
+                changed: Rc::new(move |v| changed.drag(v.translation.y)),
+                ended: Rc::new(move |v| ended.release(v.velocity.y)),
             }),
             ..Gesture::default()
         })
     }
     fn back(&self) -> Option<Rc<dyn Fn()>> {
-        let b = self.binding.clone();
-        Some(Rc::new(move || b.set(false)))
+        let b = self.state.binding.borrow().clone();
+        let locked = self.state.locked.get();
+        Some(Rc::new(move || {
+            if !locked {
+                b.set(false);
+            }
+        }))
     }
     fn allows_transition(&self) -> bool {
         false
@@ -373,6 +620,9 @@ impl Element for AlertEl {
     }
     fn is_opaque(&self) -> bool {
         true
+    }
+    fn presence(&self) -> f64 {
+        self.0.progress()
     }
     fn allows_transition(&self) -> bool {
         false

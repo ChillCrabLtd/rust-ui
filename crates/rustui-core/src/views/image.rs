@@ -1,11 +1,13 @@
 //! Bitmaps and the built-in icon set.
 
+use super::ViewExt;
 use crate::element::*;
+use crate::env::{MakeBody, Rows};
 use crate::geometry::*;
 use crate::resource::{self, ImageResource};
 use crate::scene::DrawOp;
-use crate::style::{Color, ColorScheme};
-use crate::view::{View, primitive};
+use crate::style::{Color, ColorScheme, Font, FontWeight};
+use crate::view::{AnyView, IntoLabel, View, primitive};
 use kurbo::{Cap, Join, Stroke, StrokeOpts};
 use peniko::ImageData;
 
@@ -161,6 +163,8 @@ macro_rules! icons {
     };
 }
 
+const FLAG_POLE_AND_CLOTH: &str = "M5 21.5V4C7 3 9.5 3 12 4.2C14.5 5.4 17 5.4 19.5 4.4V14.2C17 15.2 14.5 15.2 12 14C9.5 12.8 7 12.8 5 13.8";
+const PIN: &str = "M8 3.4H16L14.7 6.4V10.8C16.7 11.6 18 13.2 18 15H6C6 13.2 7.3 11.6 9.3 10.8V6.4ZM12 15V21.5";
 const CIRCLE: &str = "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z";
 const HEART: &str =
     "M12 20.3C6 16.2 3 12.9 3 9C3 6.2 5.1 4.2 7.6 4.2C9.4 4.2 11 5.1 12 6.8C13 5.1 14.6 4.2 16.4 4.2C18.9 4.2 21 6.2 21 9C21 12.9 18 16.2 12 20.3Z";
@@ -244,12 +248,46 @@ icons! {
     "person.2.fill": "", "M12 8.2A3.2 3.4 0 1 1 5.6 8.2A3.2 3.4 0 1 1 12 8.2ZM1.6 19C1.6 15.6 4.6 13.4 8.8 13.4C10.3 13.4 11.6 13.7 12.7 14.2C11 15.4 10.1 17.1 10.1 19ZM19.9 7.6A3.4 3.7 0 1 1 13.1 7.6A3.4 3.7 0 1 1 19.9 7.6ZM11.3 19C11.3 15.4 13.6 13 16.8 13C20 13 22.6 15.4 22.6 19Z";
     "calendar": "M4 5.5H20V20H4ZM4 10H20M8 3.5V7M16 3.5V7", "";
     "clock": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 6.8V12L15.5 14", "";
+    "trash.fill": "", "M9.2 2.6H14.8C15.8 2.6 16.4 3.2 16.4 4.2V4.8H20.2C20.7 4.8 21 5.1 21 5.6C21 6.1 20.7 6.4 20.2 6.4H19.3L18.4 19.4C18.3 20.8 17.4 21.6 16.1 21.6H7.9C6.6 21.6 5.7 20.8 5.6 19.4L4.7 6.4H3.8C3.3 6.4 3 6.1 3 5.6C3 5.1 3.3 4.8 3.8 4.8H7.6V4.2C7.6 3.2 8.2 2.6 9.2 2.6ZM9.2 4.8H14.8V4.2H9.2ZM8.3 9L8.8 18.6H10L9.5 9ZM11.4 9V18.6H12.6V9ZM14.5 9L14 18.6H15.2L15.7 9Z";
+    "flag": FLAG_POLE_AND_CLOTH, "";
+    "flag.fill": "M5 21.5V3.5", "M5 4C7 3 9.5 3 12 4.2C14.5 5.4 17 5.4 19.5 4.4V14.2C17 15.2 14.5 15.2 12 14C9.5 12.8 7 12.8 5 13.8Z";
+    "pin": PIN, "";
+    "pin.fill": "M12 15.5V21.5", "M8 2.8H16C16.6 2.8 16.9 3.2 16.7 3.7L15.3 6.6V10.4C17.2 11.3 18.4 12.9 18.6 14.7C18.6 15.3 18.3 15.6 17.7 15.6H6.3C5.7 15.6 5.4 15.3 5.4 14.7C5.6 12.9 6.8 11.3 8.7 10.4V6.6L7.3 3.7C7.1 3.2 7.4 2.8 8 2.8Z";
+    "tray": "M3 13L6 5.8Q6.4 5 7.3 5H16.7Q17.6 5 18 5.8L21 13V17.5Q21 19 19.5 19H4.5Q3 19 3 17.5ZM3 13H8.2C8.6 15 10.1 16 12 16C13.9 16 15.4 15 15.8 13H21", "";
+    "archivebox": "M3.5 4.5H20.5V8.5H3.5ZM5 8.5V18Q5 19.8 6.8 19.8H17.2Q19 19.8 19 18V8.5M9.5 12H14.5", "";
+    "globe": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM3.2 12H20.8M12 3C14.7 5.4 16 8.5 16 12C16 15.5 14.7 18.6 12 21C9.3 18.6 8 15.5 8 12C8 8.5 9.3 5.4 12 3Z", "";
     "square.and.arrow.up": "M12 15V3.5M7.8 7.5L12 3.5L16.2 7.5M8 10.5H5V20.5H19V10.5H16", "";
+}
+
+/// The parts of a label a custom style arranges.
+pub struct LabelStyleConfiguration {
+    pub title: AnyView,
+    pub icon: AnyView,
+}
+/// What labels show; set it with `.label_style(..)`.
+#[derive(Clone, Default, PartialEq)]
+pub enum LabelStyle {
+    /// Depends on where the label is; toolbars only have room for the icon.
+    #[default]
+    Automatic,
+    IconOnly,
+    TitleOnly,
+    TitleAndIcon,
+    Custom(MakeBody<LabelStyleConfiguration>),
+}
+impl LabelStyle {
+    pub const AUTOMATIC: Self = Self::Automatic;
+    pub const ICON_ONLY: Self = Self::IconOnly;
+    pub const TITLE_ONLY: Self = Self::TitleOnly;
+    pub const TITLE_AND_ICON: Self = Self::TitleAndIcon;
+    pub fn custom<V: View>(make_body: impl Fn(LabelStyleConfiguration) -> V + 'static) -> Self {
+        Self::Custom(MakeBody::new(make_body))
+    }
 }
 
 /// An icon next to a title.
 #[allow(non_snake_case)]
-pub fn Label(title: impl crate::view::IntoLabel, system_image: impl Into<String>) -> impl View {
+pub fn Label(title: impl IntoLabel, system_image: impl Into<String>) -> impl View {
     LabelView { title: title.into_label(), icon: system_image.into() }
 }
 #[derive(Clone)]
@@ -258,19 +296,36 @@ struct LabelView<T> {
     icon: String,
 }
 primitive!([T: View] LabelView<T>, |this, cx| {
+    use super::{Frame, HStack, VStack};
     let icon = Image::system(this.icon);
-    match cx.env.rows {
+    let style = cx.env.label_style.clone();
+    match (&cx.env.rows, style) {
+        (_, LabelStyle::Custom(make)) => make.0(LabelStyleConfiguration { title: AnyView::new(this.title), icon: AnyView::new(icon) }).build(cx),
+        (_, LabelStyle::TitleOnly) => this.title.build(cx),
         // Icons share a column.
-        crate::env::Rows::Menu(_) => super::HStack((super::ViewExt::frame(icon, super::Frame::new().width(24)), this.title)).spacing(12.0).build(cx),
-        // Bars have room for icons only.
-        _ if cx.env.in_bar => {
+        (Rows::Menu(_), _) => HStack((icon.frame(Frame::new().width(24)), this.title)).spacing(12.0).build(cx),
+        (Rows::Palette(_), _) => {
+            let title = this.title.font(Font::CAPTION.weight(FontWeight::MEDIUM)).line_limit(1);
+            VStack((icon.font(Font::system(17)).frame(Frame::new().height(24)), title)).spacing(4.0).build(cx);
+        }
+        (Rows::Swipe(_), _) => super::rows::swipe_label(Image::system(filled_or_same(icon)), this.title, cx),
+        (_, LabelStyle::IconOnly) => icon.build(cx),
+        (_, LabelStyle::Automatic) if cx.env.in_bar => {
             // Alone on its glass, an icon makes a circle.
             let tight = matches!(cx.env.button_style, super::ButtonStyle::Glass | super::ButtonStyle::GlassProminent);
-            super::ViewExt::padding(icon, (Edge::HORIZONTAL, if tight { -8.0 } else { 0.0 })).build(cx)
+            icon.padding((Edge::HORIZONTAL, if tight { -8.0 } else { 0.0 })).build(cx)
         }
-        _ => super::HStack((icon, this.title)).spacing(8.0).build(cx),
+        // Rows of a list have a column for icons too.
+        _ if cx.env.in_list => {
+            let color = cx.env.foreground.unwrap_or(cx.env.tint);
+            HStack((icon.foreground_style(color).frame(Frame::new().width(24)), this.title)).spacing(16.0).build(cx)
+        }
+        _ => HStack((icon, this.title)).spacing(8.0).build(cx),
     }
 });
+fn filled_or_same(icon: Image) -> String {
+    if let Source::Icon(name) = icon.source { filled(&name) } else { String::new() }
+}
 
 #[cfg(test)]
 mod tests {

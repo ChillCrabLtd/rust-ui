@@ -1,12 +1,18 @@
 //! Scrolling with iOS physics.
 
+use super::modifiers::ElementExt;
+use super::presentation::SheetState;
+use crate::animation::Animation;
 use crate::element::*;
 use crate::geometry::*;
-use crate::state::request_repaint;
+use crate::state::{Binding, request_repaint};
 use crate::style::Axis;
-use crate::view::{View, primitive};
-use std::cell::Cell;
-use std::rc::Rc;
+use crate::task::{LocalFuture, Task, Tied};
+use crate::view::{View, component, primitive};
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::hash::{Hash, Hasher};
+use std::rc::{Rc, Weak};
 
 /// A scrollable region. Content continues under bars at the screen's edges.
 #[derive(Clone)]
@@ -52,13 +58,36 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
     let state = cx.local(ScrollState::default);
     // Scrolling content behaves like a stack along the other axis.
     let scroll = (this.axis, state.clone());
-    let kids = cx.with_env(|e| (e.stack, e.scroll) = (Some(this.axis), Some(scroll)), |cx| cx.collect("s", |cx| super::VStack(this.content).build(cx)));
+    let vertical = this.axis == Axis::Vertical;
+    let margins = cx.env.content_margins;
+    state.margins.set(if vertical { (margins.y0, margins.y1) } else { (margins.x0, margins.x1) });
+    if let Some(reader) = &cx.env.scroll_reader {
+        reader.add(&state);
+    }
+    let extras = Extras {
+        margins,
+        behavior: cx.env.scroll_targets,
+        position: cx.env.scroll_position.clone(),
+        refresh: cx.env.refresh.clone().filter(|_| vertical),
+        spinner: crate::style::Color::GRAY.resolve(cx.env.scheme),
+        sheet: cx.env.sheet.clone().filter(|_| vertical),
+        tab: cx.env.tab_top.clone().filter(|_| vertical),
+    };
+    let inside = |e: &mut crate::env::Env| {
+        (e.stack, e.scroll) = (Some(this.axis), Some(scroll));
+        // These are for this scroll view, not for those inside it.
+        (e.content_margins, e.scroll_targets, e.scroll_position) = (Insets::ZERO, None, None);
+        if vertical {
+            e.refresh = None;
+        }
+    };
+    let kids = cx.with_env(inside, |cx| cx.collect("s", |cx| super::VStack(this.content).build(cx)));
     let bar = cx.env.nav.as_ref().filter(|_| this.axis == Axis::Vertical).map(|n| n.info.clone());
     let folding = cx.env.folding.clone().filter(|_| this.axis == Axis::Vertical);
     let dark = cx.env.scheme == crate::style::ColorScheme::Dark;
     let backdrop = cx.env.backdrop.resolve(cx.env.scheme);
     let dismisses = cx.env.scroll_dismisses;
-    cx.push(ScrollEl { axis: this.axis, state, indicators: this.indicators, bar, folding, dark, backdrop, dismisses, passive: false }, kids);
+    cx.push(ScrollEl { axis: this.axis, state, indicators: this.indicators, bar, folding, dark, backdrop, dismisses, passive: false, extras }, kids);
 });
 
 /// Position and momentum along one axis, in points.
@@ -71,8 +100,8 @@ pub(crate) struct ScrollState {
     grabbed: Cell<Option<f64>>,
     last_step: Cell<f64>,
     last_active: Cell<f64>,
-    max: Cell<f64>,
-    viewport: Cell<f64>,
+    pub max: Cell<f64>,
+    pub viewport: Cell<f64>,
     /// How far the view extends past its frame, under bars.
     insets: Cell<(f64, f64)>,
     /// Scrolling never comes to rest between the top and here, so that a large
@@ -82,21 +111,89 @@ pub(crate) struct ScrollState {
     snapping: Cell<Option<f64>>,
     /// A wheel may still be turning until this time.
     hold: Cell<f64>,
+    /// Where it rests at the top: below 0 while the content is refreshed.
+    rest: Cell<f64>,
+    /// Since when the content is refreshed.
+    refreshing: Cell<Option<f64>>,
+    refresh: RefCell<Option<Tied>>,
+    /// The way to somewhere that code asked for.
+    heading: Cell<Option<Tween>>,
+    seeking: Cell<Option<Seek>>,
+    /// Space around the content along the axis.
+    margins: Cell<(f64, f64)>,
+    /// A finger let go, and where to stop is still to be decided.
+    landing: Cell<bool>,
+    /// What the scroll position binding was last known to be.
+    position: Cell<Option<u64>>,
+    pub painted: Cell<bool>,
 }
+
+/// Where a scroll view may come to rest, for `.scrollTargetBehavior(..)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollTargetBehavior {
+    /// At multiples of its own size.
+    Paging,
+    /// Where one of the views in the `.scrollTargetLayout()` starts.
+    ViewAligned,
+}
+impl ScrollTargetBehavior {
+    pub const PAGING: Self = Self::Paging;
+    pub const VIEW_ALIGNED: Self = Self::ViewAligned;
+}
+
+/// A view that a scroll view is to show.
+#[derive(Clone, Copy)]
+struct Seek {
+    id: u64,
+    anchor: Option<UnitPoint>,
+    animation: Option<Animation>,
+    started: bool,
+}
+/// Numbers hash alike whatever their type is, as a literal in a call is an
+/// `i32` where the items may be `usize`.
+#[derive(Default)]
+struct ValueHasher(std::hash::DefaultHasher);
+macro_rules! by_value {
+    ($($method:ident: $ty:ty),*) => {$(fn $method(&mut self, value: $ty) {
+        self.0.write_i128(value as i128);
+    })*};
+}
+impl Hasher for ValueHasher {
+    fn finish(&self) -> u64 {
+        self.0.finish()
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
+    by_value!(write_u8: u8, write_u16: u16, write_u32: u32, write_u64: u64, write_u128: u128, write_usize: usize);
+    by_value!(write_i8: i8, write_i16: i16, write_i32: i32, write_i64: i64, write_i128: i128, write_isize: isize);
+}
+pub(crate) fn hash_of(value: &impl Hash) -> u64 {
+    let mut h = ValueHasher::default();
+    value.hash(&mut h);
+    h.finish()
+}
+
+/// What `.refreshable { .. }` runs.
+pub(crate) struct Refresh(RefCell<Rc<dyn Fn() -> LocalFuture>>);
+/// How far content is pulled down before it is refreshed, and how far it stays
+/// down meanwhile.
+const PULL: f64 = 190.0;
+const REFRESHING: f64 = 60.0;
 
 /// UIScrollView's normal deceleration rate, per millisecond.
 const DECELERATION: f64 = 0.998;
 const RUBBER_BAND: f64 = 0.55;
 
-fn rubber_band(distance: f64, dimension: f64) -> f64 {
+pub(crate) fn rubber_band(distance: f64, dimension: f64) -> f64 {
     if dimension <= 0.0 { 0.0 } else { (1.0 - 1.0 / (distance * RUBBER_BAND / dimension + 1.0)) * dimension }
 }
 
 impl ScrollState {
-    fn drag(&self, translation: f64) {
+    pub fn drag(&self, translation: f64) {
         let start = self.grabbed.get().unwrap_or_else(|| {
             self.grabbed.set(Some(self.offset.get()));
-            self.snapping.set(None);
+            self.stop();
             self.offset.get()
         });
         let (raw, max, d) = (start - translation, self.max.get(), self.viewport.get());
@@ -111,13 +208,14 @@ impl ScrollState {
         self.last_active.set(now());
         request_repaint();
     }
-    fn release(&self, velocity: f64) {
+    pub fn release(&self, velocity: f64) {
         self.grabbed.set(None);
+        self.landing.set(true);
         self.velocity.set(-velocity);
         self.last_step.set(now());
         request_repaint();
     }
-    fn wheel(&self, delta: f64) {
+    pub fn wheel(&self, delta: f64) {
         self.offset.set((self.offset.get() - delta).clamp(0.0, self.max.get()));
         self.stop();
         self.last_active.set(now());
@@ -148,27 +246,128 @@ impl ScrollState {
     fn stop(&self) {
         self.velocity.set(0.0);
         self.snapping.set(None);
+        self.heading.set(None);
+        self.seeking.set(None);
+    }
+    /// The nearest offset where the content may rest.
+    fn clamped(&self, x: f64) -> f64 {
+        x.clamp(self.rest.get(), self.max.get().max(self.rest.get()))
+    }
+    pub fn scroll_to_top(&self) {
+        self.stop();
+        self.head_for(0.0, Some(Animation::spring(0.5, 1.0)));
+    }
+    fn head_for(&self, offset: f64, animation: Option<Animation>) {
+        let to = self.clamped(offset);
+        self.velocity.set(0.0);
+        match animation {
+            Some(a) => {
+                let mut t = Tween::at(self.offset.get());
+                t.retarget(to, a);
+                self.heading.set(Some(t));
+            }
+            None => self.offset.set(to),
+        }
+        self.last_active.set(now());
+        request_repaint();
+    }
+    fn seek(&self, id: u64, anchor: Option<UnitPoint>, animation: Option<Animation>) {
+        self.stop();
+        self.seeking.set(Some(Seek { id, anchor, animation, started: false }));
+        request_repaint();
+    }
+    /// Scrolls by a little, as when something is dragged along the edge.
+    pub fn nudge(&self, by: f64) {
+        self.offset.set(self.clamped(self.offset.get() + by));
+        request_repaint();
+    }
+    pub fn glide_to(&self, offset: f64) {
+        self.stop();
+        self.head_for(offset, Some(Animation::spring(0.4, 1.0)));
+    }
+    /// Stops where it is, and then goes to the nearest multiple of `step` as if
+    /// a finger had let go. Returns whether it was moving.
+    pub fn halt(&self) -> bool {
+        let moving = self.velocity.get() != 0.0 || self.snapping.get().is_some() || self.heading.get().is_some();
+        self.stop();
+        self.landing.set(moving);
+        moving
+    }
+    /// Has scrolling end at this page or one next to it.
+    pub fn land_on_next(&self, page: f64) {
+        let x = self.offset.get();
+        if self.grabbed.get().is_none() && self.landing.take() && x >= 0.0 && x <= self.max.get() {
+            let end = ((x + self.velocity.get() * 0.5) / page).round().clamp((x / page).floor(), (x / page).ceil());
+            self.snapping.set(Some((end * page).clamp(0.0, self.max.get())));
+            self.last_step.set(now());
+        }
+    }
+    /// Has scrolling end at a multiple of `step`.
+    pub fn land_on_multiples(&self, step: f64) {
+        let x = self.offset.get();
+        if self.grabbed.get().is_none() && self.landing.take() && x >= 0.0 && x <= self.max.get() {
+            let end = x + self.velocity.get() * 0.5;
+            self.snapping.set(Some(((end / step).round() * step).clamp(0.0, self.max.get())));
+            self.last_step.set(now());
+        }
+    }
+    pub fn is_held(&self) -> bool {
+        self.grabbed.get().is_some()
+    }
+    /// How far a large title has been scrolled away.
+    pub fn collapsed(&self) -> f64 {
+        self.offset.get().clamp(0.0, self.snap.get())
+    }
+    /// How far the view extends above its frame.
+    pub fn inset(&self) -> f64 {
+        self.insets.get().0
+    }
+
+    fn start_refresh(self: &Rc<Self>, refresh: &Refresh) {
+        self.refreshing.set(Some(now()));
+        self.rest.set(-REFRESHING);
+        let (work, state) = (refresh.0.borrow().clone(), Rc::downgrade(self));
+        let task = Task::new(async move {
+            work().await;
+            if let Some(s) = state.upgrade() {
+                s.refreshing.set(None);
+                s.rest.set(0.0);
+                s.last_step.set(now());
+                request_repaint();
+            }
+        });
+        self.refresh.replace(Some(Tied(task)));
     }
 
     /// Advances momentum and bounce; returns whether it is still moving.
-    fn step(&self) -> bool {
+    pub fn step(&self) -> bool {
         let t = now();
         let dt = (t - self.last_step.replace(t)).clamp(0.0, 0.1);
         if self.grabbed.get().is_some() {
             return false;
         }
-        let max = self.max.get();
+        if let Some(heading) = self.heading.get() {
+            let (x, moving) = heading.value();
+            self.offset.set(x);
+            self.last_active.set(t);
+            if !moving {
+                self.heading.set(None);
+            }
+            return true;
+        }
+        let rest = self.rest.get();
+        let max = self.max.get().max(rest);
         // Small fixed steps keep the motion independent of the frame rate.
         let steps = (dt * 1000.0).round() as usize;
         let (mut x, mut v, mut snapping) = (self.offset.get(), self.velocity.get(), self.snapping.get());
-        let snap = self.snap.get().min(max);
+        let snap = self.snap.get().min(max).max(0.0);
         let between = |x: f64| x > 0.0 && x < snap;
         let held = t < self.hold.get();
         for _ in 0..steps {
             if snapping.is_none() && between(x) && v.abs() < 150.0 && !held {
                 snapping = Some(if x + v * 0.2 > snap / 2.0 { snap } else { 0.0 });
             }
-            let target = snapping.unwrap_or(x).clamp(0.0, max);
+            let target = snapping.unwrap_or(x).clamp(rest, max);
             if x == target {
                 v *= DECELERATION;
             } else {
@@ -183,7 +382,7 @@ impl ScrollState {
             }
             x = next;
         }
-        let target = snapping.unwrap_or(x).clamp(0.0, max);
+        let target = snapping.unwrap_or(x).clamp(rest, max);
         if x == target && v.abs() < 6.0 {
             v = 0.0;
         } else if x != target && v.abs() < 2.0 && (x - target).abs() < 0.2 {
@@ -237,6 +436,155 @@ pub(crate) struct ScrollEl {
     dismisses: ScrollDismissesKeyboardMode,
     /// Leaves drags to the views around it while everything fits.
     passive: bool,
+    extras: Extras,
+}
+/// What the modifiers of a scroll view ask for.
+#[derive(Default)]
+struct Extras {
+    /// Space around the content.
+    margins: Insets,
+    behavior: Option<ScrollTargetBehavior>,
+    position: Option<Rc<dyn Position>>,
+    refresh: Option<Rc<Refresh>>,
+    spinner: [f32; 4],
+    /// The sheet that a drag may move instead of the content.
+    sheet: Option<Rc<SheetState>>,
+    /// Told that this is what a tap on the current tab scrolls.
+    tab: Option<Rc<super::TabTop>>,
+}
+impl ScrollEl {
+    fn pick(&self, p: Point) -> f64 {
+        if self.axis == Axis::Horizontal { p.x } else { p.y }
+    }
+    /// The extent of a view with this id in the content, along the axis.
+    fn find(&self, n: &Node, id: u64) -> Option<(f64, f64)> {
+        fn find(n: &Node, id: u64, outer: Vec2) -> Option<Rect> {
+            let frame = n.frame + outer;
+            if n.el.identity().is_some_and(|i| i.0 == id) {
+                return Some(frame);
+            }
+            if let Some(r) = n.el.locate(n, id) {
+                return Some(r + frame.origin().to_vec2());
+            }
+            let inner = frame.origin().to_vec2() + n.el.child_transform(n, n.frame.size(), &[]).translation();
+            n.children.iter().find_map(|c| find(c, id, inner))
+        }
+        let r = find(&n.children[0], id, Vec2::ZERO)?;
+        Some((self.pick(r.origin()), self.pick(Point::new(r.x1, r.y1))))
+    }
+    /// The start of the target nearest to `at`, for views that align.
+    fn target(&self, n: &Node, at: f64) -> Option<(f64, Option<Target>)> {
+        /// The stack that is marked as having the targets.
+        fn marked(n: &Node, outer: Vec2) -> Option<(&Node, Vec2)> {
+            let origin = outer + n.frame.origin().to_vec2();
+            if n.el.is_target_layout() {
+                return Some((n, origin));
+            }
+            n.children.iter().find_map(|c| marked(c, origin))
+        }
+        let (mut container, mut origin) = marked(&n.children[0], Vec2::ZERO).unwrap_or((&n.children[0], n.children[0].frame.origin().to_vec2()));
+        while container.el.target_near(container, 0.0).is_none()
+            && let [only] = &container.children[..]
+        {
+            origin += only.frame.origin().to_vec2();
+            container = only;
+        }
+        let base = self.pick(origin.to_point());
+        if let Some((start, target)) = container.el.target_near(container, at - base) {
+            return Some((start + base, target));
+        }
+        let start = |c: &Node| base + self.pick(c.frame.origin());
+        let nearest = container.children.iter().min_by(|a, b| (start(a) - at).abs().total_cmp(&(start(b) - at).abs()))?;
+        Some((start(nearest), target_of(nearest)))
+    }
+    /// Decides where scrolling ends once the finger is gone.
+    fn land(&self, n: &Node) {
+        let s = &self.state;
+        let Some(behavior) = self.extras.behavior else { return };
+        let (x, v, max) = (s.offset.get(), s.velocity.get(), s.max.get());
+        if x <= 0.0 || x >= max {
+            return;
+        }
+        // Where it would come to rest by itself.
+        let end = x + v * 0.5;
+        let stop = match behavior {
+            ScrollTargetBehavior::Paging => {
+                let page = s.viewport.get().max(1.0);
+                // One page at a time, however hard the push.
+                (end / page).round().clamp((x / page).floor(), (x / page).ceil()) * page
+            }
+            ScrollTargetBehavior::ViewAligned => match self.target(n, end + s.margins.get().0) {
+                Some((start, _)) => start - s.margins.get().0,
+                None => return,
+            },
+        };
+        s.snapping.set(Some(stop.clamp(0.0, max)));
+    }
+    /// Goes to the view that code asked for, which may turn out to be elsewhere
+    /// as rows on the way are measured.
+    fn follow_seek(&self, n: &Node) {
+        let s = &self.state;
+        let Some(mut seek) = s.seeking.get() else { return };
+        let Some((start, end)) = self.find(n, seek.id) else { return s.seeking.set(None) };
+        let (view, (before, after), x) = (s.viewport.get(), s.margins.get(), s.offset.get());
+        let to = match seek.anchor {
+            Some(a) => start - before + (end - start - (view - before - after)) * self.pick(Point::new(a.0, a.1)),
+            // Just far enough to be seen.
+            None if start - before < x => start - before,
+            None if end + after > x + view => end + after - view,
+            None => x,
+        };
+        let to = s.clamped(to);
+        match s.heading.get() {
+            _ if !seek.started => s.head_for(to, seek.animation),
+            Some(mut t) => {
+                t.to = to;
+                s.heading.set(Some(t));
+            }
+            None if (to - x).abs() < 0.5 => return s.seeking.set(None),
+            None => s.head_for(to, None),
+        }
+        seek.started = true;
+        s.seeking.set(Some(seek));
+    }
+    /// Follows the binding, and writes to it what is at the top.
+    fn follow_position(&self, n: &Node, store: &Store) {
+        let Some(position) = &self.extras.position else { return };
+        let s = &self.state;
+        let wanted = position.get();
+        if wanted != s.position.get() {
+            s.position.set(wanted);
+            if let Some(id) = wanted {
+                s.seek(id, Some(position.anchor()), s.painted.get().then_some(Animation::DEFAULT));
+            }
+        } else if s.seeking.get().is_none() && s.heading.get().is_none() {
+            let anchor = self.pick(Point::new(position.anchor().0, position.anchor().1));
+            let at = s.offset.get() + s.margins.get().0 + s.viewport.get() * anchor;
+            if let Some((_, Some((id, value)))) = self.target(n, at)
+                && Some(id) != wanted
+            {
+                s.position.set(Some(id));
+                let position = position.clone();
+                store.noticed.borrow_mut().push(Rc::new(move || position.set(&*value)));
+            }
+        }
+    }
+    fn paint_refresh(&self, cx: &mut PaintCx) {
+        let (s, color) = (&self.state, self.extras.spinner);
+        let pull = -s.offset.get();
+        if self.extras.refresh.is_none() || pull <= 0.5 {
+            return;
+        }
+        let c = Point::new(cx.size.width / 2.0, REFRESHING / 2.0 - s.snap.get());
+        match s.refreshing.get() {
+            // Pops when it starts.
+            Some(since) => super::controls::spinner(cx, c, 14.5 * (1.2 - (now() - since).min(0.2)), color),
+            None => {
+                let progress = (pull - 26.0) / (PULL - 26.0);
+                super::controls::blades(cx, c, 14.5, color, |i| (progress * 8.0 - i as f64).clamp(0.0, 1.0));
+            }
+        }
+    }
 }
 impl ScrollEl {
     /// The scrolling part of a text field.
@@ -251,6 +599,7 @@ impl ScrollEl {
             backdrop: [0.0; 4],
             dismisses: ScrollDismissesKeyboardMode::Interactively,
             passive: true,
+            extras: Extras::default(),
         }
     }
     fn along(&self, v: f64) -> Vec2 {
@@ -268,7 +617,9 @@ impl ScrollEl {
 }
 impl Element for ScrollEl {
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
-        let content = n.children[0].measure(self.child_proposal(p), cx);
+        let container = cx.contain(p);
+        let content = n.children[0].measure(self.child_proposal(p.inset(self.extras.margins)), cx) + self.extras.margins.size();
+        cx.container = container;
         match self.axis {
             Axis::Horizontal => Size::new(p.width.unwrap_or(content.width), content.height),
             Axis::Vertical => {
@@ -277,8 +628,10 @@ impl Element for ScrollEl {
         }
     }
     fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
-        let q = self.child_proposal(p);
-        let content = n.children[0].measure(q, cx);
+        let margins = self.extras.margins;
+        let q = self.child_proposal(p.inset(margins));
+        let container = cx.contain(Proposal::exact(size));
+        let content = n.children[0].measure(q, cx) + margins.size();
         let (length, extent, at) = match self.axis {
             Axis::Horizontal => (size.width, content.width, Point::ZERO),
             Axis::Vertical => (size.height, content.height, Point::new((size.width - content.width) / 2.0, 0.0)),
@@ -295,17 +648,28 @@ impl Element for ScrollEl {
         let max = if extent > length { (extent - length).max(s.snap.get()) } else { 0.0 };
         // Otherwise it may be on its way back from past the edge.
         if s.max.replace(max) != max && s.grabbed.get().is_none() && s.velocity.get() == 0.0 {
-            s.offset.set(s.offset.get().clamp(0.0, s.max.get()));
+            s.offset.set(s.clamped(s.offset.get()));
         }
         // Nothing inside touches the screen's edges in a fixed way.
-        cx.with_safe(NOWHERE, |cx| n.children[0].place(at, q, cx));
+        cx.with_safe(NOWHERE, |cx| n.children[0].place(at + Vec2::new(margins.x0, margins.y0), q, cx));
+        cx.container = container;
     }
     fn child_transform(&self, _: &Node, _: Size, _: &[f64]) -> Affine {
         Affine::translate(-self.along(self.state.offset.get()))
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        cx.animating |= self.state.step();
+        if self.state.landing.take() {
+            self.land(n);
+        }
+        self.follow_position(n, cx.store);
+        self.follow_seek(n);
+        self.state.painted.set(true);
+        cx.animating |= self.state.step() | self.state.seeking.get().is_some();
         let offset = self.state.offset.get();
+        // The first one is the outermost.
+        if let Some(tab) = self.extras.tab.as_ref().filter(|t| t.scroll.borrow().upgrade().is_none()) {
+            tab.scroll.replace(Rc::downgrade(&self.state));
+        }
         if let Some(bar) = &self.bar {
             bar.scroll.set(offset);
             bar.backdrop.set(self.backdrop);
@@ -316,6 +680,7 @@ impl Element for ScrollEl {
         let (top, bottom) = self.state.insets.get();
         let clip = Rect::new(0.0, -top, cx.size.width, cx.size.height + bottom);
         cx.push_clip(clip.to_path(0.1));
+        self.paint_refresh(cx);
         cx.with_transform(Affine::translate(-self.along(offset)), |cx| {
             cx.scrollers.push(Scroller { state: self.state.clone(), axis: self.axis, to_window: cx.transform });
             n.paint_children(cx);
@@ -334,6 +699,10 @@ impl Element for ScrollEl {
         let (axis, dismisses) = (self.axis, self.dismisses);
         let pick = move |v: Vec2| if axis == Axis::Horizontal { v.x } else { v.y };
         let (a, b, c, d) = (self.state.clone(), self.state.clone(), self.state.clone(), self.state.clone());
+        let (refresh, sheet) = (self.extras.refresh.clone(), self.extras.sheet.clone());
+        // Whether this drag moves the sheet around the content.
+        let lifts = Rc::new(Cell::new(None));
+        let (sheet_too, lifted) = (sheet.clone(), lifts.clone());
         Some(Gesture {
             drag: Some(Drag {
                 axis: Some(axis),
@@ -349,9 +718,25 @@ impl Element for ScrollEl {
                     if dismiss {
                         set_focus(None);
                     }
-                    a.drag(pick(v.translation));
+                    let by = pick(v.translation);
+                    if lifts.get().is_none() {
+                        lifts.set(Some(a.offset.get() <= 0.0 && sheet.as_ref().is_some_and(|s| s.takes(by))));
+                    }
+                    if let Some(s) = sheet.as_ref().filter(|_| lifts.get() == Some(true)) {
+                        return s.drag(by);
+                    }
+                    a.drag(by);
+                    if let Some(refresh) = &refresh
+                        && a.refreshing.get().is_none()
+                        && a.offset.get() <= -PULL
+                    {
+                        a.start_refresh(refresh);
+                    }
                 }),
-                ended: Rc::new(move |v| b.release(pick(v.velocity))),
+                ended: Rc::new(move |v| match &sheet_too {
+                    Some(s) if lifted.get() == Some(true) => s.release(pick(v.velocity)),
+                    _ => b.release(pick(v.velocity)),
+                }),
             }),
             wheel: Some(Rc::new(move |v| c.wheel(if axis == Axis::Horizontal && v.x == 0.0 { 0.0 } else { pick(v) }))),
             touch_down: Some(Rc::new(move || d.stop())),
@@ -384,6 +769,127 @@ impl ScrollEl {
         let c = if self.dark { 1.0 } else { 0.0 };
         cx.fill(r.to_rounded_rect(1.5).to_path(0.1), super::shapes::solid([c, c, c, alpha]));
     }
+}
+
+/// A view that a scroll view can stop at or go to: a hash of its id, and the id.
+pub(crate) type Target = (u64, Rc<dyn Any>);
+fn target_of(n: &Node) -> Option<Target> {
+    n.el.identity().or_else(|| match &n.children[..] {
+        [only] if n.el.is_modifier() => target_of(only),
+        _ => None,
+    })
+}
+
+/// Marks a view with what `.id(..)` or `ForEach` calls it.
+pub(crate) struct IdentifiedEl(pub Target);
+impl Element for IdentifiedEl {
+    fn identity(&self) -> Option<Target> {
+        Some(self.0.clone())
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+pub(crate) struct TargetLayoutEl;
+impl Element for TargetLayoutEl {
+    fn is_target_layout(&self) -> bool {
+        true
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+/// The binding given to `.scrollPosition(id: ..)`, whatever its type.
+pub(crate) trait Position {
+    fn get(&self) -> Option<u64>;
+    fn set(&self, value: &dyn Any);
+    fn anchor(&self) -> UnitPoint;
+}
+struct Positioned<T: 'static>(Binding<Option<T>>, UnitPoint);
+impl<T: Hash + Clone + 'static> Position for Positioned<T> {
+    fn get(&self) -> Option<u64> {
+        self.0.get().map(|v| hash_of(&v))
+    }
+    fn set(&self, value: &dyn Any) {
+        if let Some(v) = value.downcast_ref::<T>() {
+            self.0.set(Some(v.clone()));
+        }
+    }
+    fn anchor(&self) -> UnitPoint {
+        self.1
+    }
+}
+pub(crate) struct WithPosition<V, T: 'static> {
+    pub content: V,
+    pub binding: Binding<Option<T>>,
+    pub anchor: UnitPoint,
+}
+impl<V: Clone, T> Clone for WithPosition<V, T> {
+    fn clone(&self) -> Self {
+        WithPosition { content: self.content.clone(), binding: self.binding.clone(), anchor: self.anchor }
+    }
+}
+component!([V: View, T: Hash + Clone + 'static] WithPosition<V, T>, |this, cx| {
+    // Runs again when the binding changes, so that a frame is drawn.
+    this.binding.get();
+    let position: Rc<dyn Position> = Rc::new(Positioned(this.binding, this.anchor));
+    cx.with_env(|e| (e.scroll_position, e.scroll_ids) = (Some(position), true), |cx| this.content.build(cx));
+});
+
+/// Scrolls the scroll views in a [`ScrollViewReader`].
+#[derive(Clone, Default)]
+pub struct ScrollViewProxy(Rc<RefCell<Vec<Weak<ScrollState>>>>);
+impl ScrollViewProxy {
+    fn add(&self, state: &Rc<ScrollState>) {
+        let mut all = self.0.borrow_mut();
+        all.retain(|s| s.strong_count() > 0);
+        if !all.iter().any(|s| std::ptr::eq(s.as_ptr(), Rc::as_ptr(state))) {
+            all.push(Rc::downgrade(state));
+        }
+    }
+    /// Scrolls until the view with this `.id(..)`, or the row that a `ForEach`
+    /// makes for this item, is visible: at `anchor` of the scroll view, or with
+    /// `None` just far enough. It animates inside [`with_animation`](crate::state::with_animation).
+    pub fn scroll_to(&self, id: impl Hash, anchor: impl Into<Option<UnitPoint>>) {
+        let (id, anchor) = (hash_of(&id), anchor.into());
+        for s in self.0.borrow().iter().filter_map(Weak::upgrade) {
+            s.seek(id, anchor, crate::state::current_animation());
+        }
+    }
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Gives its content a proxy that scrolls the scroll views inside it.
+#[derive(Clone)]
+pub struct ScrollViewReader {
+    content: Rc<dyn Fn(ScrollViewProxy) -> crate::view::AnyView>,
+}
+#[allow(non_snake_case)]
+pub fn ScrollViewReader<V: View>(content: impl Fn(ScrollViewProxy) -> V + 'static) -> ScrollViewReader {
+    ScrollViewReader { content: Rc::new(move |proxy| crate::view::AnyView::new(content(proxy))) }
+}
+primitive!([] ScrollViewReader, |this, cx| {
+    let proxy = (*cx.local(ScrollViewProxy::default)).clone();
+    let content = (this.content)(proxy.clone());
+    cx.with_env(|e| (e.scroll_reader, e.scroll_ids) = (Some(proxy), true), |cx| content.build(cx));
+});
+
+#[derive(Clone)]
+pub(crate) struct Refreshable<V> {
+    pub content: V,
+    pub action: Rc<dyn Fn() -> LocalFuture>,
+}
+primitive!([V: View] Refreshable<V>, |this, cx| {
+    // One for as long as the view exists, as what is inside depends on it.
+    let refresh = cx.scope("refresh", |cx| (*cx.local(|| Rc::new(Refresh(RefCell::new(this.action.clone()))))).clone());
+    refresh.0.replace(this.action);
+    cx.with_env(|e| e.refresh = Some(refresh), |cx| this.content.build(cx));
+});
+pub(crate) fn target_layout(content: impl View) -> impl View {
+    content.element(TargetLayoutEl)
 }
 
 #[cfg(test)]

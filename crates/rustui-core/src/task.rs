@@ -39,7 +39,7 @@ static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 static WAKER: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 type Enter = Box<dyn Fn(&mut dyn FnMut()) + Send + Sync>;
 static CONTEXT: OnceLock<Enter> = OnceLock::new();
-type LocalFuture = Pin<Box<dyn Future<Output = ()>>>;
+pub(crate) type LocalFuture = Pin<Box<dyn Future<Output = ()>>>;
 
 thread_local! {
     static COMPLETIONS: RefCell<HashMap<u64, Completion>> = RefCell::default();

@@ -21,6 +21,11 @@ use std::rc::Rc;
 /// same values as before. Views are values, and the framework keeps a copy of
 /// each to run it again without its parent.
 pub trait View: Dynamic + Clone + 'static {
+    /// Whether it is a section of a list, or one with modifiers, so that a
+    /// `ForEach` of them is taken apart.
+    #[doc(hidden)]
+    const SECTIONS: bool = false;
+
     /// The content and behaviour of the view.
     fn body(self) -> impl View;
 
@@ -103,9 +108,10 @@ impl View for Never {
 
 /// Implements `View` for a type that builds nodes itself.
 macro_rules! primitive {
-    ([$($generics:tt)*] $ty:ty, $(rows |$that:ident, $to:ident| $rows:block,)? |$this:ident, $cx:ident| $body:block) => {
+    ([$($generics:tt)*] $ty:ty, $(sections $sections:expr,)? $(rows |$that:ident, $to:ident| $rows:block,)? |$this:ident, $cx:ident| $body:block) => {
         impl<$($generics)*> $crate::view::Dynamic for $ty {}
         impl<$($generics)*> $crate::view::View for $ty {
+            $(const SECTIONS: bool = $sections;)?
             fn body(self) -> impl $crate::view::View { $crate::view::Never }
             #[allow(unused_mut)]
             fn build(self, $cx: &mut $crate::element::BuildCx) {
@@ -260,10 +266,26 @@ pub struct ForEach<T, K, F> {
     items: Rc<Vec<T>>,
     key: Rc<K>,
     content: Rc<RefCell<F>>,
+    edits: Edits,
+}
+impl<T, K, F> ForEach<T, K, F> {
+    /// Lets the rows be deleted in a list, by swiping or in edit mode. `action`
+    /// gets the places of the items: `.onDelete { |at| self.items.update(|i| i.remove_at(&at)) }`.
+    pub fn on_delete(mut self, action: impl Fn(IndexSet) + 'static) -> Self {
+        self.edits.delete = Some(Rc::new(action));
+        self
+    }
+    /// Lets the rows of a list be put in another order. `action` gets the places
+    /// of the items and the place to put them before:
+    /// `.onMove { |from, to| self.items.update(|i| i.move_to(&from, to)) }`.
+    pub fn on_move(mut self, action: impl Fn(IndexSet, usize) + 'static) -> Self {
+        self.edits.reorder = Some(Rc::new(action));
+        self
+    }
 }
 impl<T, K, F> Clone for ForEach<T, K, F> {
     fn clone(&self) -> Self {
-        ForEach { items: self.items.clone(), key: self.key.clone(), content: self.content.clone() }
+        ForEach { items: self.items.clone(), key: self.key.clone(), content: self.content.clone(), edits: self.edits.clone() }
     }
 }
 #[allow(non_snake_case)]
@@ -275,7 +297,12 @@ where
     V: View,
     F: FnMut(T) -> V + 'static,
 {
-    ForEach { items: Rc::new(items.into_iter().collect()), key: Rc::new(T::id as fn(&T) -> T::Id), content: Rc::new(RefCell::new(content)) }
+    ForEach {
+        items: Rc::new(items.into_iter().collect()),
+        key: Rc::new(T::id as fn(&T) -> T::Id),
+        content: Rc::new(RefCell::new(content)),
+        edits: Edits::default(),
+    }
 }
 /// [`ForEach`] over items that do not implement [`Identifiable`].
 #[allow(non_snake_case)]
@@ -283,17 +310,17 @@ pub fn ForEachBy<T, I, K, V, F>(items: I, key: impl Fn(&T) -> K + 'static, conte
 where
     I: IntoIterator<Item = T>,
     T: Clone + 'static,
-    K: Hash,
+    K: Hash + 'static,
     V: View,
     F: FnMut(T) -> V + 'static,
 {
-    ForEach { items: Rc::new(items.into_iter().collect()), key: Rc::new(key), content: Rc::new(RefCell::new(content)) }
+    ForEach { items: Rc::new(items.into_iter().collect()), key: Rc::new(key), content: Rc::new(RefCell::new(content)), edits: Edits::default() }
 }
 impl<T, K, F> Dynamic for ForEach<T, K, F> {}
 impl<T, H, K, V, F> View for ForEach<T, K, F>
 where
     T: Clone + 'static,
-    H: Hash,
+    H: Hash + 'static,
     K: Fn(&T) -> H + KeyOutput<T, H> + 'static,
     V: View,
     F: FnMut(T) -> V + ViewOutput<T, V> + 'static,
@@ -304,18 +331,36 @@ where
     fn build(self, cx: &mut BuildCx) {
         for item in self.items.iter() {
             let view = (self.content.borrow_mut())(item.clone());
-            cx.scope((self.key)(item), |cx| view.build(cx));
+            let key = (self.key)(item);
+            let id = cx.id.child(&key);
+            if cx.env.scroll_ids {
+                // Can be scrolled to by the item.
+                let target: crate::views::Target = (crate::views::hash_of(&key), Rc::new(key));
+                let nodes = cx.collect(IdKey(id), |cx| view.build(cx));
+                let mark = |(i, n): (usize, Node)| Node::new(id.child(i), crate::views::IdentifiedEl(target.clone()), vec![n]);
+                cx.out.extend(nodes.into_iter().enumerate().map(mark));
+            } else {
+                cx.scope(key, |cx| view.build(cx));
+            }
         }
     }
     fn rows(self, to: &mut Rows) {
         let count = self.items.len();
-        to.many(self, count);
+        if !to.expands && !(to.in_list && V::SECTIONS) {
+            return to.many(self, count);
+        }
+        for item in self.items.iter() {
+            let view = (self.content.borrow_mut())(item.clone());
+            let key = (self.key)(item);
+            to.scope(&key, |to| to.with_tag(None, |to| view.rows(to)));
+            to.tag_rest(Rc::new(key));
+        }
     }
 }
 impl<T, H, K, V, F> Source for ForEach<T, K, F>
 where
     T: Clone + 'static,
-    H: Hash,
+    H: Hash + 'static,
     K: Fn(&T) -> H + KeyOutput<T, H> + 'static,
     V: View,
     F: FnMut(T) -> V + ViewOutput<T, V> + 'static,
@@ -326,6 +371,68 @@ where
     fn build(&self, index: usize, cx: &mut BuildCx) {
         let view = (self.content.borrow_mut())(self.items[index].clone());
         view.build(cx);
+    }
+    fn key(&self, index: usize) -> Option<crate::views::Target> {
+        let key = (self.key)(&self.items[index]);
+        Some((crate::views::hash_of(&key), Rc::new(key)))
+    }
+    fn edits(&self) -> Option<&Edits> {
+        Some(&self.edits)
+    }
+}
+/// An identity as a key of its own.
+#[derive(Hash)]
+struct IdKey(Id);
+
+/// What can be done to the rows of a `ForEach` in a list.
+#[derive(Clone, Default)]
+#[allow(clippy::type_complexity)]
+pub(crate) struct Edits {
+    pub delete: Option<Rc<dyn Fn(IndexSet)>>,
+    pub reorder: Option<Rc<dyn Fn(IndexSet, usize)>>,
+}
+
+/// Places in a collection, in order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndexSet(pub(crate) Vec<usize>);
+impl IndexSet {
+    pub fn first(&self) -> Option<usize> {
+        self.0.first().copied()
+    }
+    pub fn count(&self) -> usize {
+        self.0.len()
+    }
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        self.0.iter().copied()
+    }
+}
+impl FromIterator<usize> for IndexSet {
+    fn from_iter<I: IntoIterator<Item = usize>>(places: I) -> Self {
+        let mut places: Vec<usize> = places.into_iter().collect();
+        places.sort_unstable();
+        places.dedup();
+        IndexSet(places)
+    }
+}
+/// What `onDelete` and `onMove` need of a list of items, like Swift's
+/// `remove(atOffsets:)` and `move(fromOffsets:toOffset:)`.
+pub trait RemoveAndMove {
+    fn remove_at(&mut self, places: &IndexSet);
+    /// Puts the items before the one that is at `to` now.
+    fn move_to(&mut self, places: &IndexSet, to: usize);
+}
+impl<T> RemoveAndMove for Vec<T> {
+    fn remove_at(&mut self, places: &IndexSet) {
+        for i in places.iter().rev().filter(|i| *i < self.len()).collect::<Vec<_>>() {
+            self.remove(i);
+        }
+    }
+    fn move_to(&mut self, places: &IndexSet, to: usize) {
+        let places: Vec<usize> = places.iter().filter(|i| *i < self.len()).collect();
+        let at = to.min(self.len()) - places.iter().filter(|i| **i < to).count();
+        let mut moved: Vec<T> = places.iter().rev().map(|i| self.remove(*i)).collect();
+        moved.reverse();
+        self.splice(at..at, moved);
     }
 }
 #[doc(hidden)]

@@ -71,14 +71,11 @@ pub(crate) struct Component {
 /// Nodes that a build left out of the tree.
 pub(crate) struct Removed {
     pub nodes: Vec<Node>,
-    pub from: Origin,
-}
-/// Where removed nodes were.
-pub(crate) enum Origin {
-    /// In a space with this placement in the window.
-    At(Affine),
-    /// Among the children of a node that is still there.
-    Node(Id),
+    /// The node they were children of.
+    pub from: Id,
+    /// The placement of that node's space in the window, and whether children
+    /// fade out there. Otherwise it is known after layout.
+    pub at: Option<(Affine, bool)>,
 }
 
 impl BuildCx<'_> {
@@ -107,11 +104,18 @@ impl BuildCx<'_> {
     /// that container, the container runs too, unless `key` shows that the
     /// message is the same as last time.
     pub(crate) fn tell(&mut self, key: Option<u64>, message: impl Fn(&mut Store) + 'static) {
+        self.tell_container(Env::same_containers, key, message);
+    }
+    /// The same for the row of a list that this view is in.
+    pub(crate) fn tell_row(&mut self, message: impl Fn(&mut Store) + 'static) {
+        self.tell_container(Env::same_row, None, message);
+    }
+    fn tell_container(&mut self, same: fn(&Env, &Env) -> bool, key: Option<u64>, message: impl Fn(&mut Store) + 'static) {
         let mut container = self.owner;
         // The outermost component that sees the container is inside it.
         while let Some(c) = self.store.components.get(&container)
             && c.parent != container
-            && c.env.same_containers(&self.env)
+            && same(&c.env, &self.env)
         {
             container = c.parent;
         }
@@ -161,7 +165,7 @@ impl LayoutCx<'_> {
             }
         }
         let rest = store.settle(&mut new, late.old);
-        store.removed.push(Removed { nodes: rest, from: Origin::Node(late.from) });
+        store.removed.push(Removed { nodes: rest, from: late.from, at: None });
         new
     }
 
@@ -174,7 +178,7 @@ impl LayoutCx<'_> {
             && let Some(content) = content()
         {
             let gone = nodes.into_iter().filter(|(id, _)| !content.contains(id));
-            store.removed.extend(gone.map(|(_, nodes)| Removed { nodes, from: Origin::Node(from) }));
+            store.removed.extend(gone.map(|(_, nodes)| Removed { nodes, from, at: None }));
         }
         let Some(c) = store.components.get_mut(&parent) else { return };
         let before = std::mem::replace(&mut c.children, rows.to_vec());
@@ -354,7 +358,7 @@ impl Store {
         // Building one component can mark others: those inside it are reached
         // later in the same pass, the rest in the next one.
         for _ in 0..16 {
-            self.refresh_node(root, Affine::IDENTITY);
+            self.refresh_node(root, Some(Affine::IDENTITY));
             let mut i = 0;
             while i < self.presented.len() {
                 // What presents it goes first, as it may build it anew.
@@ -369,7 +373,7 @@ impl Store {
                 let mut slot = Node::new(self.presented[i].id, Gone, vec![]);
                 slot.owners.clone_from(&self.presented[i].owners);
                 let mut overlay = std::mem::replace(&mut self.presented[i], slot);
-                self.refresh_node(&mut overlay, Affine::IDENTITY);
+                self.refresh_node(&mut overlay, Some(Affine::IDENTITY));
                 if let Some(at) = self.presented.iter().position(|o| o.id == overlay.id) {
                     self.presented[at] = overlay;
                     i = at + 1;
@@ -403,10 +407,12 @@ impl Store {
         }
     }
 
-    /// Updates what is below `n`, whose parent's space is placed at `outer`.
-    /// Returns whether anything changed, so that it needs layout.
-    fn refresh_node(&mut self, n: &mut Node, outer: Affine) -> bool {
-        let space = outer * Affine::translate(n.frame.origin().to_vec2()) * n.el.child_transform(n, n.frame.size(), &[]);
+    /// Updates what is below `n`, whose parent's space is placed at `outer` if it
+    /// has been laid out. Returns whether anything changed, so that it needs layout.
+    fn refresh_node(&mut self, n: &mut Node, outer: Option<Affine>) -> bool {
+        // Nodes that were just built have no frame yet.
+        let space = outer.filter(|_| n.frame != Rect::ZERO);
+        let space = space.map(|o| o * Affine::translate(n.frame.origin().to_vec2()) * n.el.child_transform(n, n.frame.size(), &[]));
         let mut changed = n.el.wants_layout();
         let mut i = 0;
         while i < n.children.len() {
@@ -435,7 +441,7 @@ impl Store {
 
     /// Runs a component whose nodes start at `n.children[at]`. Returns false if
     /// the new ones do not fit there.
-    fn rebuild_children(&mut self, n: &mut Node, at: usize, id: Id, space: Affine) -> bool {
+    fn rebuild_children(&mut self, n: &mut Node, at: usize, id: Id, space: Option<Affine>) -> bool {
         let Some(c) = self.components.get(&id) else {
             self.scope(id).clear();
             return true;
@@ -466,7 +472,7 @@ impl Store {
             n.children.splice(at..at + len, new).collect()
         };
         let old = self.settle(&mut n.children[at..at + count], old);
-        self.removed.push(Removed { nodes: old, from: Origin::At(space) });
+        self.removed.push(Removed { nodes: old, from: n.id, at: space.map(|s| (s, n.el.allows_transition())) });
         for id in outer {
             if let Some(c) = self.components.get_mut(&id)
                 && let Some(i) = c.output.iter().position(|o| o.id == first)

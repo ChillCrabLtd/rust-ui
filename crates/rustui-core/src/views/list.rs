@@ -1,67 +1,349 @@
-//! Lists in the inset grouped style of iOS 27.
+//! Lists and forms in the styles of iOS 27, their sections, and selection. What
+//! rows can do is in `rows.rs`.
 
 use super::lazy::{Arrangement, Role, build_lazy};
-use super::text::TextEl;
+use super::presentation::SheetState;
+use super::scroll::ScrollState;
 use super::*;
 use crate::element::*;
+use crate::env::Rows as Choices;
 use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
+use crate::scene::DrawOp;
+use crate::state::{Binding, State, with_animation};
 use crate::style::*;
-use crate::view::{Dynamic, Never, View, component, primitive};
-use std::cell::Cell;
+use crate::view::{AnyView, Dynamic, Never, View, component, primitive};
+use std::any::{Any, TypeId};
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::hash::Hash;
 use std::rc::Rc;
 
 const INSET: f64 = 20.0;
-const ROW_HEIGHT: f64 = 54.0;
-const CORNER: f64 = 26.0;
+pub(super) const CORNER: f64 = 26.0;
 const HEADER: f64 = 42.0 + 1.0 / 3.0;
+/// The least space above and below a header.
+const HEADER_RIM: f64 = 10.0;
 
-/// Rows in rounded groups on a grey background, scrolling when needed.
+/// How a list looks; set it with `.list_style(..)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListStyle {
+    /// The same as `InsetGrouped`.
+    #[default]
+    Automatic,
+    /// Sections are rounded cards on a grey background.
+    InsetGrouped,
+    /// Sections span the width of the screen.
+    Grouped,
+    /// Rows are on the page itself, and headers stay at the top.
+    Plain,
+    /// For the first column of a split view; on phones like `InsetGrouped`.
+    Sidebar,
+}
+impl ListStyle {
+    pub const AUTOMATIC: Self = Self::Automatic;
+    pub const INSET_GROUPED: Self = Self::InsetGrouped;
+    pub const GROUPED: Self = Self::Grouped;
+    pub const PLAIN: Self = Self::Plain;
+    pub const SIDEBAR: Self = Self::Sidebar;
+}
+
+/// Whether the rows of lists can be deleted, moved and selected.
+///
+/// Every page of a `NavigationStack` has a mode of its own, which [`EditButton`]
+/// switches. Read it with `#[environment] mode: EditMode`, and keep it yourself
+/// with `.edit_mode($mode)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditMode {
+    #[default]
+    Inactive,
+    Active,
+}
+impl EditMode {
+    pub const INACTIVE: Self = Self::Inactive;
+    pub const ACTIVE: Self = Self::Active;
+    pub fn is_editing(self) -> bool {
+        self == Self::Active
+    }
+}
+
+/// Switches the [`EditMode`] of the page it is on.
+#[derive(Clone)]
+pub struct EditButton {}
+#[allow(non_snake_case)]
+pub fn EditButton() -> EditButton {
+    EditButton {}
+}
+component!([] EditButton, |_this, cx| {
+    let Some(mode) = cx.env.edit_mode.clone() else { return };
+    let editing = mode.get().is_editing();
+    let switch = move || with_animation(MOVE, || mode.set(if editing { EditMode::Inactive } else { EditMode::Active }));
+    match (editing, cx.env.in_bar) {
+        (true, true) => Button(Label("Done", "checkmark"), switch).button_style(ButtonStyle::GlassProminent).build(cx),
+        (true, false) => Button("Done", switch).bold().build(cx),
+        (false, _) => Button("Edit", switch).build(cx),
+    }
+});
+
+// Selection
+
+/// What `List(selection: ..)` accepts: a set of the values that rows stand for,
+/// or an optional one. A row stands for what `.tag(..)` says, or else for the id
+/// that `ForEach` gives it.
+pub trait IntoSelection {
+    fn into_selection(self) -> ListSelection;
+}
+#[derive(Clone)]
+#[allow(clippy::type_complexity)]
+pub struct ListSelection {
+    pub(super) holds: Rc<dyn Fn(&dyn Any) -> bool>,
+    pub(super) choose: Rc<dyn Fn(&dyn Any)>,
+    pub(super) many: bool,
+    /// Compares with another one.
+    same: Rc<dyn Fn(&dyn Any) -> bool>,
+    source: Rc<dyn Any>,
+}
+impl PartialEq for ListSelection {
+    fn eq(&self, other: &Self) -> bool {
+        (self.same)(&*other.source)
+    }
+}
+impl ListSelection {
+    fn new<S: Clone + 'static>(
+        binding: Binding<S>,
+        many: bool,
+        holds: impl Fn(&S, &dyn Any) -> bool + 'static,
+        choose: impl Fn(&mut S, &dyn Any) + 'static,
+    ) -> Self {
+        let (read, write, mine) = (binding.clone(), binding.clone(), binding.clone());
+        ListSelection {
+            holds: Rc::new(move |v| holds(&read.get(), v)),
+            choose: Rc::new(move |v| write.update(|s| choose(s, v))),
+            many,
+            same: Rc::new(move |other| other.downcast_ref::<Binding<S>>().is_some_and(|o| mine.same_source(o))),
+            source: Rc::new(binding),
+        }
+    }
+}
+impl<T: Clone + Eq + Hash + 'static> IntoSelection for Binding<HashSet<T>> {
+    fn into_selection(self) -> ListSelection {
+        let holds = |s: &HashSet<T>, v: &dyn Any| v.downcast_ref::<T>().is_some_and(|v| s.contains(v));
+        let choose = |s: &mut HashSet<T>, v: &dyn Any| {
+            if let Some(v) = v.downcast_ref::<T>()
+                && !s.remove(v)
+            {
+                s.insert(v.clone());
+            }
+        };
+        ListSelection::new(self, true, holds, choose)
+    }
+}
+impl<T: Clone + PartialEq + 'static> IntoSelection for Binding<Option<T>> {
+    fn into_selection(self) -> ListSelection {
+        let holds = |s: &Option<T>, v: &dyn Any| s.is_some() && s.as_ref() == v.downcast_ref::<T>();
+        let choose = |s: &mut Option<T>, v: &dyn Any| {
+            if let Some(v) = v.downcast_ref::<T>() {
+                *s = Some(v.clone());
+            }
+        };
+        ListSelection::new(self, false, holds, choose)
+    }
+}
+impl<S: Clone + 'static> IntoSelection for State<S>
+where
+    Binding<S>: IntoSelection,
+{
+    fn into_selection(self) -> ListSelection {
+        self.binding().into_selection()
+    }
+}
+
+// The list
+
+/// Rows in groups, scrolling when needed.
 #[derive(Clone)]
 pub struct List<C> {
     content: C,
+    selection: Option<ListSelection>,
 }
 #[allow(non_snake_case)]
 pub fn List<C: View>(content: C) -> List<C> {
-    List { content }
+    List { content, selection: None }
 }
 /// A [`List`] of settings; the two look the same.
 #[allow(non_snake_case)]
 pub fn Form<C: View>(content: C) -> List<C> {
-    List { content }
+    List { content, selection: None }
+}
+impl<C> List<C> {
+    /// Lets rows be selected: one by tapping it, or several in edit mode.
+    pub fn selection(mut self, selection: impl IntoSelection) -> Self {
+        self.selection = Some(selection.into_selection());
+        self
+    }
 }
 primitive!([C: View] List<C>, |this, cx| {
-    let list = ScrollView(ListContent(this.content)).background(Color::GROUPED_BACKGROUND);
-    cx.with_env(|e| e.backdrop = Color::GROUPED_BACKGROUND, |cx| list.build(cx));
+    let color = if cx.env.list_style == ListStyle::Plain { Color::SYSTEM_BACKGROUND } else { Color::GROUPED_BACKGROUND };
+    let color = if cx.env.list_style == ListStyle::Plain && cx.env.in_sheet { cx.env.backdrop } else { color };
+    let backdrop = Backdrop { color, sheet: cx.env.sheet.clone() };
+    let list = ScrollView(ListContent(this.content, this.selection)).background(backdrop);
+    cx.with_env(|e| e.backdrop = color, |cx| list.build(cx));
 });
 
+/// The colour behind a list, which lets a sheet that is a pane of glass through.
 #[derive(Clone)]
-struct ListContent<C>(C);
+struct Backdrop {
+    color: Color,
+    sheet: Option<Rc<SheetState>>,
+}
+primitive!([] Backdrop, |this, cx| {
+    let color = this.color.resolve(cx.env.scheme);
+    cx.push(BackdropEl { color, sheet: this.sheet }, vec![]);
+});
+struct BackdropEl {
+    color: [f32; 4],
+    sheet: Option<Rc<SheetState>>,
+}
+impl Element for BackdropEl {
+    fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
+        p.or_default()
+    }
+    fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
+        let o = cx.overflow(size, Edge::ALL);
+        n.frame = Rect::new(n.frame.x0 - o.x0, n.frame.y0 - o.y0, n.frame.x1 + o.x1, n.frame.y1 + o.y1);
+    }
+    fn animatable(&self, out: &mut Vec<f64>) {
+        out.extend(self.color.map(f64::from));
+    }
+    fn paint(&self, _: &Node, cx: &mut PaintCx) {
+        let mut color = [0.0; 4];
+        color.iter_mut().zip(&cx.data).for_each(|(c, v)| *c = *v as f32);
+        color[3] *= solidity(&self.sheet) as f32;
+        cx.fill_rect(cx.bounds(), color);
+    }
+    fn is_opaque(&self) -> bool {
+        true
+    }
+}
+pub(super) fn solidity(sheet: &Option<Rc<SheetState>>) -> f64 {
+    sheet.as_ref().map_or(1.0, |s| s.solidity())
+}
+
+#[derive(Clone)]
+struct ListContent<C>(C, Option<ListSelection>);
 component!([C: View] ListContent<C>, |this, cx| {
     // A large title is margin enough above the first group.
     let large = cx.env.nav.as_ref().is_some_and(|n| !n.info.inline.get() && !n.info.title.borrow().is_empty());
-    let style = ListStyle::new(cx.env.scheme, if large { 0.0 } else { 35.0 });
-    build_lazy(cx, Axis::Vertical, Arrangement::List(Rc::new(style)), this.0);
+    let state = (*cx.local(|| Rc::new(ListState::default()))).clone();
+    let look = ListLook::new(cx, if large { 0.0 } else { 35.0 }, this.1, state.clone());
+    // The rows depend on it, so it stays the same one unless something changed.
+    let last = cx.local(|| RefCell::new(None::<Rc<ListLook>>));
+    let same = last.borrow().clone().filter(|l| **l == look);
+    let look = same.unwrap_or_else(|| Rc::new(look));
+    last.replace(Some(look.clone()));
+    let start = cx.out.len();
+    cx.with_env(|e| e.list = Some(look.clone()), |cx| build_lazy(cx, Axis::Vertical, Arrangement::List(look.clone()), this.0));
+    for n in cx.out.drain(start..).collect::<Vec<_>>() {
+        let id = n.id.child("touches");
+        cx.out.push(Node::new(id, TouchesEl(state.clone()), vec![n]));
+    }
 });
+/// Closes a swiped row when anything else is touched.
+struct TouchesEl(Rc<ListState>);
+impl Element for TouchesEl {
+    fn is_modifier(&self) -> bool {
+        true
+    }
+    fn gesture(&self, _: &Node) -> Option<Gesture> {
+        let state = self.0.clone();
+        // Rows are told first, as they are inside.
+        let touch = move || {
+            if !state.touched.take() {
+                state.close_open();
+            }
+        };
+        Some(Gesture { touch_down: Some(Rc::new(touch)), ..Gesture::default() })
+    }
+}
 
 /// How the rows of a list look and where they go.
-pub(crate) struct ListStyle {
+pub(crate) struct ListLook {
+    pub(super) style: ListStyle,
     /// Space above the first group, unless it has a header.
     top: f64,
-    card: [f32; 4],
-    separator: [f32; 4],
+    pub(super) card: [f32; 4],
+    /// The same on a sheet of glass.
+    pub(super) glass_card: [f32; 4],
+    pub(super) separator: [f32; 4],
+    pub(super) swiped: [f32; 4],
+    pub(super) selected: [f32; 4],
+    pub(super) page: [f32; 4],
+    pub(super) selection: Option<ListSelection>,
+    pub(super) sheet: Option<Rc<SheetState>>,
+    nav: Option<Rc<NavInfo>>,
+    pub state: Rc<ListState>,
 }
-impl ListStyle {
-    fn new(scheme: ColorScheme, top: f64) -> Self {
-        ListStyle { top, card: Color::SECONDARY_GROUPED_BACKGROUND.resolve(scheme), separator: Color::SEPARATOR.resolve(scheme) }
+impl PartialEq for ListLook {
+    fn eq(&self, o: &Self) -> bool {
+        fn same<T>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
+            a.as_ref().map(Rc::as_ptr) == b.as_ref().map(Rc::as_ptr)
+        }
+        (self.style, self.top, self.card, self.page) == (o.style, o.top, o.card, o.page)
+            && self.selection == o.selection
+            && same(&self.sheet, &o.sheet)
+            && same(&self.nav, &o.nav)
+            && Rc::ptr_eq(&self.state, &o.state)
     }
-    /// The element around the content of a row.
-    pub fn row(&self) -> impl Element + use<> {
-        RowEl { card: self.card, separator: self.separator, ends: Cell::new((true, true)) }
+}
+impl ListLook {
+    fn new(cx: &BuildCx, top: f64, selection: Option<ListSelection>, state: Rc<ListState>) -> Self {
+        let (scheme, style) = (cx.env.scheme, cx.env.list_style);
+        let plain = style == ListStyle::Plain;
+        let gray = |light, dark| Color::light_dark(Color::hex(light), Color::hex(dark)).resolve(scheme);
+        ListLook {
+            style,
+            top,
+            card: if plain { Color::CLEAR } else { Color::SECONDARY_GROUPED_BACKGROUND }.resolve(scheme),
+            glass_card: if plain { Color::CLEAR } else { Color::SECONDARY_FILL }.resolve(scheme),
+            separator: Color::SEPARATOR.resolve(scheme),
+            swiped: gray(0xE5E5EA, 0x2C2C2E),
+            selected: gray(0xD1D1D6, 0x3A3A3C),
+            page: cx.env.backdrop.resolve(scheme),
+            selection,
+            sheet: cx.env.sheet.clone(),
+            nav: cx.env.nav.as_ref().map(|n| n.info.clone()),
+            state,
+        }
+    }
+    pub fn pins_headers(&self) -> bool {
+        self.style == ListStyle::Plain
+    }
+    /// Whether groups are cards with rounded corners.
+    pub(super) fn inset(&self) -> bool {
+        !matches!(self.style, ListStyle::Plain | ListStyle::Grouped)
+    }
+    fn margin(&self, width: f64) -> f64 {
+        if self.inset() { super::navigation::page_margin(width) } else { 0.0 }
+    }
+    /// Space between the edge of a row and its text.
+    pub(super) fn padding(&self, width: f64) -> f64 {
+        if self.inset() { INSET } else { super::navigation::page_margin(width) }
+    }
+    /// Space below the last row.
+    pub fn bottom(&self) -> f64 {
+        if self.pins_headers() { 0.0 } else { 20.0 }
     }
     /// Space above a group that comes after another one, or first.
     pub fn gap(&self, after_another: bool, after_footer: bool, has_header: bool) -> f64 {
         match (after_another, has_header) {
+            (_, false) if self.pins_headers() => 0.0,
+            (_, true) if self.pins_headers() => {
+                if after_another || self.top > 0.0 {
+                    22.0
+                } else {
+                    0.0
+                }
+            }
             (false, true) => 0.0,
             (false, false) => self.top,
             (true, true) if after_footer => 0.0,
@@ -70,81 +352,178 @@ impl ListStyle {
         }
     }
     /// Places one node of a row that starts at `y`, and returns its height.
-    pub fn place(&self, n: &mut Node, role: Role, ends: (bool, bool), y: f64, width: f64, cx: &mut LayoutCx) -> f64 {
+    /// `index` is the number of the row in the list.
+    #[allow(clippy::too_many_arguments)]
+    pub fn place(&self, n: &mut Node, role: Role, ends: (bool, bool), index: Option<usize>, y: f64, width: f64, cx: &mut LayoutCx) -> f64 {
         if n.el.section().is_some() {
             let p = Proposal::new(width, None);
             n.place(Point::new(0.0, y), p, cx);
             return n.frame.height();
         }
-        let margin = super::navigation::page_margin(width);
+        let margin = self.margin(width);
+        let left = margin + self.padding(width);
         let inner = Proposal::new((width - 2.0 * margin).max(0.0), None);
-        let text = Proposal::new((width - 2.0 * (margin + INSET)).max(0.0), None);
+        let text = Proposal::new((width - 2.0 * left).max(0.0), None);
         match role {
             Role::Row => {
-                n.el.set_row_ends(ends);
+                let hides_line_above = n.el.set_row_ends(ends);
                 n.place(Point::new(margin, y), inner, cx);
-                n.frame.height()
+                let height = n.frame.height();
+                if let Some(index) = index {
+                    self.state.places.borrow_mut().insert(index, Spot { y, height, ends, hides_line_above });
+                }
+                height
             }
             Role::Header => {
                 let height = n.measure(text, cx).height;
-                n.place(Point::new(margin + INSET, y + (HEADER - height) / 2.0), text, cx);
-                HEADER
+                let room = HEADER.max(height + 2.0 * HEADER_RIM);
+                n.place(Point::new(left, y + (room - height) / 2.0), text, cx);
+                if let Some(h) = n.el.header() {
+                    h.at.set((y, room));
+                }
+                room
             }
             Role::Footer => {
-                n.place(Point::new(margin + INSET, y + 9.0), text, cx);
+                n.place(Point::new(left, y + 9.0), text, cx);
                 n.frame.height() + 15.0
             }
         }
     }
+
+    /// Paints the rows, with the header of the current section and a row that
+    /// is being moved in front.
+    pub fn paint_rows(&self, n: &Node, scroll: Option<&Rc<ScrollState>>, cx: &mut PaintCx) {
+        let state = &self.state;
+        if let Some(scroll) = scroll {
+            state.scroll.replace(Some(scroll.clone()));
+            if scroll.is_held() {
+                state.close_open();
+            }
+            state.follow_finger(scroll, cx);
+        }
+        let area = cx.transform.inverse().transform_rect_bbox(cx.clip);
+        let lifted = state.lifted.get();
+        let pinned = if self.pins_headers() { self.pin(n, scroll, area.y0) } else { None };
+        for (i, c) in n.children.iter().enumerate() {
+            if Some(c.id) != lifted && pinned.is_none_or(|p| p.0 != i) {
+                c.paint(cx);
+            }
+        }
+        if let Some((i, bottom)) = pinned {
+            // Rows blur under it as they do under the navigation bar.
+            let rect = Rect::new(area.x0, area.y0, area.x1, bottom);
+            cx.scene.ops.push(DrawOp::ScrollEdge { rect, color: self.page, transform: cx.transform });
+            if let Some(nav) = &self.nav {
+                nav.edge_done.set(true);
+            }
+            let header = &n.children[i];
+            let shift = header.el.header().map_or(0.0, |h| h.shift.get());
+            cx.with_transform(Affine::translate((0.0, shift)), |cx| header.paint(cx));
+        }
+        if let Some(c) = n.children.iter().find(|c| Some(c.id) == lifted) {
+            c.paint(cx);
+        }
+    }
+    /// Moves the header of the section at the top into sight. Returns which
+    /// child that is and where it ends.
+    fn pin(&self, n: &Node, scroll: Option<&Rc<ScrollState>>, top: f64) -> Option<(usize, f64)> {
+        let top = top + scroll.map_or(0.0, |s| s.inset() - s.collapsed());
+        let headers = || n.children.iter().enumerate().filter_map(|(i, c)| c.el.header().map(|h| (i, h)));
+        headers().for_each(|(_, h)| h.shift.set(0.0));
+        let (i, header) = headers().filter(|(_, h)| h.at.get().0 < top - 0.01).max_by(|a, b| a.1.at.get().0.total_cmp(&b.1.at.get().0))?;
+        let (y, height) = header.at.get();
+        // The next one pushes it out.
+        let next = headers().map(|(_, h)| h.at.get().0).filter(|y| *y >= top - 0.01).fold(f64::INFINITY, f64::min);
+        let y_now = top.min(next - height);
+        header.shift.set(y_now - y);
+        Some((i, y_now + height))
+    }
 }
+
+/// Where the header of a section is, and how far it has been moved to stay in sight.
+#[derive(Default)]
+pub struct HeaderState {
+    /// Its start and its height.
+    at: Cell<(f64, f64)>,
+    shift: Cell<f64>,
+}
+pub(super) struct HeaderEl(pub HeaderState);
+impl Element for HeaderEl {
+    fn header(&self) -> Option<&HeaderState> {
+        Some(&self.0)
+    }
+    /// For touches. The list itself paints the header where it is now, as what
+    /// is far from its own place is not painted at all.
+    fn child_transform(&self, _: &Node, _: Size, _: &[f64]) -> Affine {
+        Affine::translate((0.0, self.0.shift.get()))
+    }
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        n.paint_children(cx);
+    }
+}
+
+// Sections
 
 /// A group of rows with an optional header and footer.
 #[derive(Clone)]
 pub struct Section<C> {
-    header: Option<LocalizedStringResource>,
-    footer: Option<LocalizedStringResource>,
+    header: Option<AnyView>,
+    footer: Option<AnyView>,
     content: C,
 }
-/// Pass `()` for a section without a header.
+/// `header` is text or any view; pass `()` for none.
 #[allow(non_snake_case)]
 pub fn Section<C: View>(header: impl IntoHeader, content: C) -> Section<C> {
     Section { header: header.into_header(), footer: None, content }
 }
 pub trait IntoHeader {
-    fn into_header(self) -> Option<LocalizedStringResource>;
+    fn into_header(self) -> Option<AnyView>;
 }
-impl IntoHeader for () {
-    fn into_header(self) -> Option<LocalizedStringResource> {
-        None
+impl<V: View> IntoHeader for V {
+    fn into_header(self) -> Option<AnyView> {
+        (TypeId::of::<V>() != TypeId::of::<()>()).then(|| AnyView::new(self))
     }
 }
 macro_rules! text_headers {
     ($($ty:ty),*) => {$(impl IntoHeader for $ty {
-        fn into_header(self) -> Option<LocalizedStringResource> {
-            Some(self.into())
+        fn into_header(self) -> Option<AnyView> {
+            Some(AnyView::new(Text(self)))
         }
     })*};
 }
 text_headers!(&str, String, LocalizedStringResource);
 impl<C> Section<C> {
-    pub fn footer(mut self, text: impl Into<LocalizedStringResource>) -> Self {
-        self.footer = Some(text.into());
+    pub fn footer(mut self, footer: impl IntoHeader) -> Self {
+        self.footer = footer.into_header();
         self
     }
 }
 impl<C> Dynamic for Section<C> {}
 impl<C: View> View for Section<C> {
+    const SECTIONS: bool = true;
     fn body(self) -> impl View {
         Never
     }
     fn build(self, cx: &mut BuildCx) {
-        let style = ListStyle::new(cx.env.scheme, 0.0);
-        let el = SectionEl { has_header: self.header.is_some(), has_footer: self.footer.is_some(), style };
-        let mut children = cx.collect("header", |cx| self.header.map(Header).build(cx));
-        let rows = cx.collect("rows", |cx| self.content.build(cx));
-        // A row's identity follows its content, so rows animate as they move.
-        children.extend(rows.into_iter().map(|r| Node::new(r.id.child("row"), el.style.row(), vec![r])));
-        children.append(&mut cx.collect("footer", |cx| self.footer.map(footer).build(cx)));
+        if let Choices::Menu(_) = cx.env.rows {
+            return self.build_in_menu(cx);
+        }
+        let Some(look) = cx.env.list.clone() else {
+            // Outside a list it only groups.
+            cx.scope("header", |cx| self.header.map(|h| Heading(h, false)).build(cx));
+            cx.scope("rows", |cx| self.content.build(cx));
+            return cx.scope("footer", |cx| self.footer.map(|f| Heading(f, true)).build(cx));
+        };
+        // It is part of a view that is one row, so all of it is built.
+        let parts = |cx: &mut BuildCx, key: &str, view: Option<Heading>| cx.with_env(|e| e.in_list = false, |cx| cx.collect(key, |cx| view.build(cx)));
+        let mut children = parts(cx, "header", self.header.map(|h| Heading(h, false)));
+        let headers = children.len();
+        let mut rows = Rows::new(cx, false);
+        self.content.rows(&mut rows);
+        children.extend(cx.collect("rows", |cx| rows.build_all(&look, cx)));
+        let mut footer = parts(cx, "footer", self.footer.map(|f| Heading(f, true)));
+        let el = SectionEl { headers, footers: footer.len(), look };
+        children.append(&mut footer);
         cx.push(el, children);
     }
     fn rows(self, to: &mut Rows) {
@@ -153,38 +532,65 @@ impl<C: View> View for Section<C> {
         }
         to.start_group();
         if let Some(h) = self.header {
-            to.scope("header", |to| to.with_role(Role::Header, |to| to.one(Header(h))));
+            let header = |to: &mut Rows| to.with_env(|e| e.in_list = false, |to| to.one(Heading(h, false)));
+            to.scope("header", |to| to.with_role(Role::Header, header));
         }
         to.scope("rows", |to| self.content.rows(to));
         if let Some(f) = self.footer {
-            to.scope("footer", |to| to.with_role(Role::Footer, |to| to.one(footer(f))));
+            if to.has_plain_footers() {
+                to.scope("footer", |to| to.one(f));
+            } else {
+                let footer = |to: &mut Rows| to.with_env(|e| e.in_list = false, |to| to.one(Heading(f, true)));
+                to.scope("footer", |to| to.with_role(Role::Footer, footer));
+            }
         }
         to.start_group();
     }
 }
-
-/// The title above a section.
-#[derive(Clone)]
-struct Header(LocalizedStringResource);
-primitive!([] Header, |this, cx| {
-    let text = this.0.resolve(&cx.env.locale);
-    cx.push(TextEl::plain(text, Font::HEADLINE, Color::SECONDARY.resolve(cx.env.scheme)), vec![]);
-});
-fn footer(text: LocalizedStringResource) -> impl View {
-    Text(text).font(Font::FOOTNOTE).foreground_style(Color::SECONDARY)
+impl<C: View> Section<C> {
+    fn build_in_menu(self, cx: &mut BuildCx) {
+        let title = self.header.map(super::popups::menu_heading);
+        cx.scope("header", |cx| title.build(cx));
+        cx.scope("rows", |cx| self.content.build(cx));
+        cx.scope("end", |cx| super::popups::MenuGap().build(cx));
+    }
 }
+
+/// The title above a section, or the text below one.
+#[derive(Clone)]
+struct Heading(AnyView, bool);
+primitive!([] Heading, |this, cx| {
+    let font = if this.1 { Font::FOOTNOTE } else { Font::HEADLINE };
+    let start = cx.out.len();
+    cx.with_env(|e| (e.font, e.foreground) = (font, Some(Color::SECONDARY)), |cx| {
+        // Buttons in it are not as heavy as the title.
+        if this.1 { this.0.build(cx) } else { HeaderButtons(this.0).build(cx) }
+    });
+    // Several views share one line of the list.
+    if cx.out.len() > start + 1 {
+        let kids = cx.out.split_off(start);
+        cx.scope("heading", |cx| cx.push(super::stacks::column(), kids));
+    }
+});
+#[derive(Clone)]
+struct HeaderButtons(AnyView);
+primitive!([] HeaderButtons, |this, cx| {
+    let tint = cx.env.tint;
+    let style = ButtonStyle::custom(move |c| c.label.font(Font::BODY).foreground_style(tint).opacity(if c.is_pressed { 0.3 } else { 1.0 }));
+    cx.with_env(|e| e.button_style = style, |cx| this.0.build(cx));
+});
 
 /// A section that is one row of a list, because it is inside another view.
 struct SectionEl {
-    has_header: bool,
-    has_footer: bool,
-    style: ListStyle,
+    headers: usize,
+    footers: usize,
+    look: Rc<ListLook>,
 }
 impl SectionEl {
     fn role(&self, n: &Node, index: usize) -> Role {
         match index {
-            0 if self.has_header => Role::Header,
-            i if self.has_footer && i + 1 == n.children.len() => Role::Footer,
+            i if i < self.headers => Role::Header,
+            i if i + self.footers >= n.children.len() => Role::Footer,
             _ => Role::Row,
         }
     }
@@ -192,11 +598,11 @@ impl SectionEl {
 impl Element for SectionEl {
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let width = p.width.unwrap_or(320.0);
-        let margin = super::navigation::page_margin(width);
+        let margin = self.look.margin(width);
         let row = Proposal::new((width - 2.0 * margin).max(0.0), None);
-        let text = Proposal::new((width - 2.0 * (margin + INSET)).max(0.0), None);
+        let text = Proposal::new((width - 2.0 * (margin + self.look.padding(width))).max(0.0), None);
         let heights = n.children.iter().enumerate().map(|(i, c)| match self.role(n, i) {
-            Role::Header => HEADER,
+            Role::Header => HEADER.max(c.measure(text, cx).height + 2.0 * HEADER_RIM),
             Role::Footer => c.measure(text, cx).height + 15.0,
             Role::Row => c.measure(row, cx).height,
         });
@@ -207,57 +613,60 @@ impl Element for SectionEl {
         let mut y = 0.0;
         for (i, c) in n.children.iter_mut().enumerate() {
             let is_row = |i: Option<usize>| i.is_some_and(|i| roles.get(i) == Some(&Role::Row));
-            y += self.style.place(c, roles[i], (!is_row(i.checked_sub(1)), !is_row(Some(i + 1))), y, size.width, cx);
+            y += self.look.place(c, roles[i], (!is_row(i.checked_sub(1)), !is_row(Some(i + 1))), None, y, size.width, cx);
         }
     }
     fn section(&self) -> Option<(bool, bool)> {
-        Some((self.has_header, self.has_footer))
+        Some((self.headers > 0, self.footers > 0))
     }
 }
 
-/// A row on its part of the group's card.
-struct RowEl {
-    card: [f32; 4],
-    separator: [f32; 4],
-    /// Whether it is the first and the last of its group.
-    ends: Cell<(bool, bool)>,
+/// Space around the content of a row, as SwiftUI orders it.
+#[allow(non_snake_case)]
+pub fn EdgeInsets(top: impl Into<f64>, leading: impl Into<f64>, bottom: impl Into<f64>, trailing: impl Into<f64>) -> Insets {
+    Insets::new(leading.into(), top.into(), trailing.into(), bottom.into())
 }
-impl RowEl {
-    fn proposal(p: Proposal) -> Proposal {
-        Proposal::new(p.width.map(|w| (w - 2.0 * INSET).max(0.0)), None)
-    }
+
+/// What `.badge(..)` shows: a number, of which 0 is not shown, or text.
+pub trait IntoBadge {
+    fn into_badge(self) -> Option<LocalizedStringResource>;
 }
-impl Element for RowEl {
-    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
-        let s = n.children[0].measure(Self::proposal(p), cx);
-        Size::new(p.width.unwrap_or(s.width + 2.0 * INSET), (s.height + 30.0).max(ROW_HEIGHT))
-    }
-    fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
-        let q = Self::proposal(p);
-        let s = n.children[0].measure(q, cx);
-        n.children[0].place(Point::new(INSET, (size.height - s.height) / 2.0), q, cx);
-    }
-    fn animatable(&self, out: &mut Vec<f64>) {
-        out.extend(self.card.map(f64::from));
-    }
-    fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        let (first, last) = self.ends.get();
-        let (t, b) = (if first { CORNER } else { 0.0 }, if last { CORNER } else { 0.0 });
-        let color = [cx.data[0] as f32, cx.data[1] as f32, cx.data[2] as f32, cx.data[3] as f32];
-        cx.fill(super::shapes::smooth_rect(cx.bounds(), [t, t, b, b]), super::shapes::solid(color));
-        n.paint_children(cx);
-        if !last {
-            let h = cx.size.height;
-            cx.fill_rect(Rect::new(INSET, h - 1.0, cx.size.width - INSET, h), self.separator);
+macro_rules! badges {
+    ($($ty:ty),*) => {$(impl IntoBadge for $ty {
+        fn into_badge(self) -> Option<LocalizedStringResource> {
+            (self != 0).then(|| self.into())
         }
-    }
-    fn set_row_ends(&self, ends: (bool, bool)) {
-        self.ends.set(ends);
-    }
-    fn is_opaque(&self) -> bool {
-        true
-    }
-    fn forwards_hits(&self) -> bool {
-        true
+    })*};
+}
+badges!(i32, u32, usize, i64, u64);
+impl IntoBadge for &str {
+    fn into_badge(self) -> Option<LocalizedStringResource> {
+        Some(self.into())
     }
 }
+impl IntoBadge for String {
+    fn into_badge(self) -> Option<LocalizedStringResource> {
+        Some(self.into())
+    }
+}
+impl IntoBadge for LocalizedStringResource {
+    fn into_badge(self) -> Option<LocalizedStringResource> {
+        Some(self)
+    }
+}
+impl<T: IntoBadge> IntoBadge for Option<T> {
+    fn into_badge(self) -> Option<LocalizedStringResource> {
+        self.and_then(T::into_badge)
+    }
+}
+#[derive(Clone)]
+pub(crate) struct Badged<V>(pub V, pub Option<LocalizedStringResource>);
+primitive!([V: View] Badged<V>, |this, cx| {
+    if cx.env.row.is_some() {
+        let text = this.1.map(|t| Text(t).foreground_style(Color::SECONDARY));
+        return HStack((this.0, Spacer(), text)).build(cx);
+    }
+    this.0.build(cx);
+    let text = this.1.map(|t| t.resolve(&cx.env.locale));
+    cx.scope("badge", |cx| cx.tell_tab_badge(text));
+});

@@ -20,15 +20,21 @@ pub struct Glass {
     clear: bool,
     tint: Option<Color>,
     interactive: bool,
+    /// The tint is the default accent colour, which turns grey behind a sheet.
+    accent: bool,
 }
 impl Glass {
     /// Blurs what is behind it enough for text on top to stay legible.
-    pub const REGULAR: Self = Glass { clear: false, tint: None, interactive: false };
+    pub const REGULAR: Self = Glass { clear: false, tint: None, interactive: false, accent: false };
     /// Nearly transparent, for use over photos and video.
     pub const CLEAR: Self = Glass { clear: true, ..Self::REGULAR };
 
     pub fn tint(mut self, color: Color) -> Self {
         self.tint = Some(color);
+        self
+    }
+    pub(crate) fn accent(mut self) -> Self {
+        self.accent = true;
         self
     }
     /// Makes the glass swell and glow under a finger.
@@ -225,10 +231,12 @@ pub struct GlassModified<V> {
 primitive!([V: View] GlassModified<V>, |this, cx| {
     let touch = this.glass.interactive.then(|| (*cx.local(|| Rc::new(Touch::default()))).clone());
     let look = Look::new(this.glass, cx.env.scheme);
-    this.content.element(GlassEl { look, outline: this.outline, touch }).build(cx);
+    let grey = this.glass.accent.then(|| super::controls::INACTIVE_GLASS.resolve(cx.env.scheme));
+    this.content.element(GlassEl { look, grey, outline: this.outline, touch }).build(cx);
 });
 struct GlassEl {
     look: Look,
+    grey: Option<[f32; 4]>,
     outline: GlassOutline,
     touch: Option<Rc<Touch>>,
 }
@@ -242,6 +250,9 @@ impl Element for GlassEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let mut look = self.look;
         look.tint.iter_mut().zip(&cx.data).for_each(|(c, v)| *c = *v as f32);
+        if let Some(grey) = self.grey {
+            look.tint.iter_mut().zip(grey).for_each(|(c, g)| *c += (g - *c) * cx.behind as f32);
+        }
         let bounds = cx.bounds();
         let radius = cx.data.get(4).copied().unwrap_or(f64::MAX).min(bounds.width().min(bounds.height()) / 2.0);
         let Some(touch) = &self.touch else {
@@ -512,10 +523,12 @@ impl Slide {
 pub(crate) struct Choice {
     pub count: usize,
     pub choose: Rc<dyn Fn(usize)>,
+    /// What a tap does, when that is more than choosing.
+    pub tap: Option<Rc<dyn Fn(usize)>>,
 }
 impl Choice {
     pub fn binding(count: usize, selection: Binding<usize>) -> Self {
-        Choice { count, choose: Rc::new(move |i| selection.set(i)) }
+        Choice { count, choose: Rc::new(move |i| selection.set(i)), tap: None }
     }
     /// Tapping or dragging across `count` cells. `position` turns a place into
     /// a fractional index. With `flies`, the marker comes to a finger that
@@ -523,7 +536,7 @@ impl Choice {
     pub fn gesture(&self, slide: &Rc<Slide>, flies: bool, position: impl Fn(f64) -> f64 + 'static) -> Gesture {
         let last = self.count.saturating_sub(1) as f64;
         let position = Rc::new(move |x: f64| position(x).clamp(0.0, last));
-        let (tapped, dragged) = (self.choose.clone(), self.choose.clone());
+        let (tapped, dragged) = (self.tap.clone().unwrap_or(self.choose.clone()), self.choose.clone());
         let (a, b, moved, ended) = (position.clone(), position, slide.clone(), slide.clone());
         let (a2, a3, pressed) = (a.clone(), a.clone(), slide.clone());
         Gesture {

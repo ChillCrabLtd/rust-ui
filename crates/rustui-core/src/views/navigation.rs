@@ -7,9 +7,10 @@ use crate::element::*;
 use crate::env::Dismiss;
 use crate::geometry::*;
 use crate::scene::DrawOp;
-use crate::state::{Scope, request_repaint};
+use crate::state::{Binding, Scope, request_repaint};
 use crate::style::*;
 use crate::view::{AnyView, IntoLabel, View, component, primitive};
+use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -48,6 +49,9 @@ pub(crate) struct NavInfo {
     pub scroll: Cell<f64>,
     /// What the page scrolls over.
     pub backdrop: Cell<[f32; 4]>,
+    /// The content blurs what is under the bar itself, together with a header
+    /// that rests below it.
+    pub edge_done: Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -56,32 +60,217 @@ pub(crate) struct NavContext {
     controller: Rc<Controller>,
 }
 
-struct Page {
-    key: u64,
-    build: Rc<dyn Fn() -> AnyView>,
+/// A value in a navigation path, whatever its type.
+#[derive(Clone)]
+pub struct PathValue {
+    value: Rc<dyn Any>,
+    same: fn(&dyn Any, &dyn Any) -> bool,
+    name: &'static str,
+}
+impl PathValue {
+    fn new<T: PartialEq + 'static>(value: T) -> Self {
+        let same = |a: &dyn Any, b: &dyn Any| a.downcast_ref::<T>().is_some_and(|a| Some(a) == b.downcast_ref::<T>());
+        PathValue { value: Rc::new(value), same, name: std::any::type_name::<T>() }
+    }
+}
+impl PartialEq for PathValue {
+    fn eq(&self, other: &Self) -> bool {
+        (self.same)(&*self.value, &*other.value)
+    }
 }
 
-struct Controller {
+/// The pages on a [`NavigationStack`] as values, which can be of any types.
+/// When they all have the same type, a `Vec` of it does as well.
+#[derive(Clone, Default, PartialEq)]
+pub struct NavigationPath {
+    values: Vec<PathValue>,
+}
+impl NavigationPath {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn append(&mut self, value: impl PartialEq + 'static) {
+        self.values.push(PathValue::new(value));
+    }
+    /// Goes back by one page, if there is one.
+    pub fn remove_last(&mut self) {
+        self.values.pop();
+    }
+    pub fn clear(&mut self) {
+        self.values.clear();
+    }
+    pub fn count(&self) -> usize {
+        self.values.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+}
+/// What `NavigationStack(path: ..)` accepts.
+pub trait NavigationData: Clone + 'static {
+    #[doc(hidden)]
+    fn values(&self) -> Vec<PathValue>;
+    #[doc(hidden)]
+    fn cut(&mut self, count: usize);
+    /// Returns false for a value of a type that does not fit.
+    #[doc(hidden)]
+    fn push_value(&mut self, value: PathValue) -> bool;
+}
+impl NavigationData for NavigationPath {
+    fn values(&self) -> Vec<PathValue> {
+        self.values.clone()
+    }
+    fn cut(&mut self, count: usize) {
+        self.values.truncate(count);
+    }
+    fn push_value(&mut self, value: PathValue) -> bool {
+        self.values.push(value);
+        true
+    }
+}
+impl<T: Clone + PartialEq + 'static> NavigationData for Vec<T> {
+    fn values(&self) -> Vec<PathValue> {
+        self.iter().cloned().map(PathValue::new).collect()
+    }
+    fn cut(&mut self, count: usize) {
+        self.truncate(count);
+    }
+    fn push_value(&mut self, value: PathValue) -> bool {
+        let value = value.value.downcast_ref::<T>().cloned();
+        let fits = value.is_some();
+        self.extend(value);
+        fits
+    }
+}
+/// A binding to a path of any type.
+#[derive(Clone)]
+struct PathBinding {
+    values: Rc<dyn Fn() -> Vec<PathValue>>,
+    cut: Rc<dyn Fn(usize)>,
+    push: Rc<dyn Fn(PathValue) -> bool>,
+}
+impl PathBinding {
+    fn new<P: NavigationData>(path: Binding<P>) -> Self {
+        let (a, b) = (path.clone(), path.clone());
+        PathBinding {
+            values: Rc::new(move || a.get().values()),
+            cut: Rc::new(move |n| b.update(|p| p.cut(n))),
+            push: Rc::new(move |v| path.update(|p| p.push_value(v))),
+        }
+    }
+}
+
+/// Where a page came from.
+#[derive(Clone)]
+enum Origin {
+    /// A link with a view of its own.
+    View(Rc<dyn Fn() -> AnyView>),
+    /// A value in the path.
+    Value(PathValue),
+    /// `.navigationDestination(isPresented: ..)`, by its identity.
+    Bound(Id, Rc<dyn Fn() -> AnyView>, Rc<dyn Fn()>),
+}
+#[derive(Clone)]
+struct Page {
+    key: u64,
+    origin: Origin,
+}
+type Destination = Rc<dyn Fn(&dyn Any) -> Option<AnyView>>;
+
+pub(crate) struct Controller {
     owner: Scope,
     pages: RefCell<Vec<Page>>,
     next_key: Cell<u64>,
     /// How far the top page has come in, from 0 to 1.
     progress: Cell<Tween>,
+    /// The last page is on its way out, and only still drawn.
     popping: Cell<bool>,
+    path: RefCell<Option<PathBinding>>,
+    /// What `.navigationDestination(for: ..)` makes of a value, by its type.
+    destinations: RefCell<Vec<(TypeId, Destination)>>,
 }
 impl Controller {
-    fn push(&self, build: Rc<dyn Fn() -> AnyView>) {
+    fn new(owner: Scope) -> Self {
+        Controller {
+            owner,
+            pages: RefCell::default(),
+            next_key: Cell::new(1),
+            progress: Cell::new(Tween::at(1.0)),
+            popping: Cell::new(false),
+            path: RefCell::default(),
+            destinations: RefCell::default(),
+        }
+    }
+    fn page(&self, origin: Origin) -> Page {
+        Page { key: self.next_key.replace(self.next_key.get() + 1), origin }
+    }
+    fn push(&self, origin: Origin) {
         self.finish_pop();
-        let key = self.next_key.replace(self.next_key.get() + 1);
-        self.pages.borrow_mut().push(Page { key, build });
+        let page = self.page(origin);
+        self.pages.borrow_mut().push(page);
+        self.come_in();
+        self.owner.refresh();
+    }
+    fn come_in(&self) {
         let mut t = Tween::at(0.0);
         t.retarget(1.0, PUSH);
         self.progress.set(t);
-        self.owner.refresh();
+    }
+    /// Shows the page for a value: through the path, if there is one.
+    fn push_value(&self, value: PathValue) {
+        let path = self.path.borrow().clone();
+        match path {
+            Some(path) => {
+                let name = value.name;
+                if !(path.push)(value) {
+                    eprintln!("rustui: a NavigationLink has a value of type {name}, which the path of its NavigationStack cannot hold");
+                }
+            }
+            None => self.push(Origin::Value(value)),
+        }
+    }
+    /// Pages that are there to stay.
+    fn count(&self) -> usize {
+        self.pages.borrow().len() - usize::from(self.popping.get())
+    }
+    pub fn is_empty(&self) -> bool {
+        self.count() == 0
     }
     fn pop(&self) {
-        if !self.pages.borrow().is_empty() && !self.popping.replace(true) {
-            self.animate_to(0.0);
+        self.pop_to(self.count().saturating_sub(1));
+    }
+    /// Goes back to `count` pages above the first, in one movement.
+    pub fn pop_to(&self, count: usize) {
+        if self.count() <= count {
+            return;
+        }
+        // One that is on its way out already goes at once.
+        let hurried = self.popping.replace(true);
+        let gone: Vec<Page> = {
+            let mut pages = self.pages.borrow_mut();
+            if hurried {
+                pages.pop();
+                self.progress.set(Tween::at(1.0));
+            }
+            let gone = pages[count..].to_vec();
+            let last = pages.len() - 1;
+            pages.drain(count..last);
+            gone
+        };
+        self.animate_to(0.0);
+        if hurried || gone.len() > 1 {
+            self.owner.refresh();
+        }
+        // The app is told at once, as it may want to go somewhere else.
+        let values = self.pages.borrow()[..count].iter().filter(|p| matches!(p.origin, Origin::Value(_))).count();
+        let path = self.path.borrow().clone();
+        if let Some(path) = path.filter(|p| (p.values)().len() > values) {
+            (path.cut)(values);
+        }
+        for page in gone {
+            if let Origin::Bound(_, _, close) = page.origin {
+                close();
+            }
         }
     }
     fn animate_to(&self, target: f64) {
@@ -97,35 +286,126 @@ impl Controller {
             self.owner.refresh();
         }
     }
+    /// Has the pages match the path after code changed it.
+    fn follow(&self, path: Option<PathBinding>, first: bool) {
+        *self.path.borrow_mut() = path;
+        let Some(values) = self.path.borrow().as_ref().map(|p| (p.values)()) else { return };
+        let count = self.count();
+        let shown: Vec<(usize, PathValue)> = {
+            let pages = self.pages.borrow();
+            let value = |(i, p): (usize, &Page)| if let Origin::Value(v) = &p.origin { Some((i, v.clone())) } else { None };
+            pages[..count].iter().enumerate().filter_map(value).collect()
+        };
+        let same = shown.iter().zip(&values).take_while(|(a, b)| a.1 == **b).count();
+        if same == shown.len() && same == values.len() {
+            return;
+        }
+        let keep = shown.get(same).map_or(count, |s| s.0);
+        let new: Vec<Page> = values[same..].iter().cloned().map(|v| self.page(Origin::Value(v))).collect();
+        if new.is_empty() {
+            return self.pop_to(keep);
+        }
+        self.finish_pop();
+        let mut pages = self.pages.borrow_mut();
+        // The page that is covered stays below the new one until it has come in.
+        pages.truncate(keep);
+        pages.extend(new);
+        if !first {
+            self.come_in();
+        }
+    }
+    fn view(&self, origin: &Origin) -> AnyView {
+        match origin {
+            Origin::View(build) | Origin::Bound(_, build, _) => build(),
+            Origin::Value(v) => {
+                let make = self.destinations.borrow().iter().rev().find(|d| d.0 == (*v.value).type_id()).map(|d| d.1.clone());
+                make.and_then(|make| make(&*v.value)).unwrap_or_else(|| {
+                    eprintln!("rustui: no .navigationDestination(for:) for {}", v.name);
+                    AnyView::new(Image::system("exclamationmark.triangle").font(Font::LARGE_TITLE).foreground_style(Color::YELLOW))
+                })
+            }
+        }
+    }
 }
 
-/// Shows a page and the pages pushed on top of it by [`NavigationLink`]s.
+/// Shows a page and the pages pushed on top of it by [`NavigationLink`]s or by
+/// writing to a path.
 #[derive(Clone)]
 pub struct NavigationStack<C> {
     root: C,
+    path: Option<PathBinding>,
 }
 #[allow(non_snake_case)]
 pub fn NavigationStack<C: View>(root: C) -> NavigationStack<C> {
-    NavigationStack { root }
+    NavigationStack { root, path: None }
+}
+impl<C> NavigationStack<C> {
+    /// Connects the pages to a [`NavigationPath`] or a `Vec` of values, which
+    /// `.navigationDestination(for: ..)` turns into views.
+    pub fn path<P: NavigationData>(mut self, path: impl Into<Binding<P>>) -> Self {
+        self.path = Some(PathBinding::new(path.into()));
+        self
+    }
 }
 component!([C: View] NavigationStack<C>, |this, cx| {
     let owner = cx.store.scope(cx.id);
-    let controller = cx.local(|| Rc::new(Controller {
-        owner,
-        pages: RefCell::default(),
-        next_key: Cell::new(1),
-        progress: Cell::new(Tween::at(1.0)),
-        popping: Cell::new(false),
-    }));
-    let controller: Rc<Controller> = (*controller).clone();
-    let pushed: Vec<(u64, Rc<dyn Fn() -> AnyView>)> = controller.pages.borrow().iter().map(|p| (p.key, p.build.clone())).collect();
-    let mut pages = Vec::with_capacity(pushed.len() + 1);
+    let first = cx.first_appearance();
+    let controller: Rc<Controller> = (*cx.local(|| Rc::new(Controller::new(owner)))).clone();
+    controller.follow(this.path, first);
+    controller.destinations.borrow_mut().clear();
+    let mut pages = Vec::new();
     cx.scope(("page", 0u64), |cx| pages.push(page(cx, &controller, this.root, false)));
-    for (key, build) in pushed {
-        cx.scope(("page", key), |cx| pages.push(page(cx, &controller, build(), true)));
+    // Pages can say what to show for the values after them.
+    let pushed = controller.pages.borrow().clone();
+    for p in pushed {
+        let content = controller.view(&p.origin);
+        cx.scope(("page", p.key), |cx| pages.push(page(cx, &controller, content, true)));
     }
-    cx.push(StackEl { controller }, pages);
+    let tab = cx.env.tab_top.clone();
+    cx.push(StackEl { controller, tab }, pages);
 });
+
+/// Registers what to show for values of a type.
+pub(crate) fn destination<T: Clone + 'static, V: View>(cx: &mut BuildCx, make: Rc<dyn Fn(T) -> V>) {
+    let Some(controller) = cx.env.nav.as_ref().map(|n| n.controller.clone()) else { return };
+    let make: Destination = Rc::new(move |v| v.downcast_ref::<T>().map(|v| AnyView::new(make(v.clone()))));
+    cx.tell(None, move |_| {
+        let mut all = controller.destinations.borrow_mut();
+        all.retain(|d| d.0 != TypeId::of::<T>());
+        all.push((TypeId::of::<T>(), make.clone()));
+    });
+}
+/// Shows a page while a binding is true.
+pub(crate) fn bound_destination(cx: &mut BuildCx, shown: Binding<bool>, content: Rc<dyn Fn() -> AnyView>) {
+    let Some(controller) = cx.env.nav.as_ref().map(|n| n.controller.clone()) else { return };
+    let id = cx.id;
+    let at = {
+        let mut pages = controller.pages.borrow_mut();
+        let count = pages.len() - usize::from(controller.popping.get());
+        let at = pages[..count].iter().position(|p| matches!(p.origin, Origin::Bound(i, ..) if i == id));
+        if let Some(Page { origin: Origin::Bound(_, build, _), .. }) = at.map(|i| &mut pages[i]) {
+            *build = content.clone();
+        }
+        at
+    };
+    match (shown.get(), at) {
+        // After this update, as the pages are being built.
+        (true, None) => cx.store.callbacks.push(Rc::new(move || {
+            let shown = shown.clone();
+            controller.push(Origin::Bound(
+                id,
+                content.clone(),
+                Rc::new(move || {
+                    if shown.get() {
+                        shown.set(false)
+                    }
+                }),
+            ));
+        })),
+        (false, Some(i)) => cx.store.callbacks.push(Rc::new(move || controller.pop_to(i))),
+        _ => {}
+    }
+}
 
 /// Builds a page and its bar. `back` is true for pages that were pushed.
 fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back: bool) -> Node {
@@ -138,8 +418,14 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
     let context = NavContext { info: info.clone(), controller: controller.clone() };
     let popper = controller.clone();
     let inside = context.clone();
+    // Every page has rows to edit or not, unless the app decides itself.
+    let editing = cx.scope("editing", |cx| cx.state(EditMode::Inactive)).binding();
+    let editing = cx.env.edit_mode.clone().filter(|_| cx.env.edit_given).unwrap_or(editing);
     let dismiss = if back { (*cx.local(|| Dismiss(Some(Rc::new(move || popper.pop()))))).clone() } else { cx.env.dismiss.clone() };
-    let mut children = cx.with_env(|e| (e.nav, e.dismiss) = (Some(inside), dismiss), |cx| cx.collect("content", |cx| super::VStack(content).build(cx)));
+    let mut children = cx.with_env(
+        |e| (e.nav, e.dismiss, e.edit_mode) = (Some(inside), dismiss, Some(editing.clone())),
+        |cx| cx.collect("content", |cx| super::VStack(content).build(cx)),
+    );
     let title = info.title.borrow().clone();
     let searching = cx.scope("searching", |cx| cx.state(false));
     let search = info.search.take();
@@ -160,7 +446,7 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
     let items = info.toolbar.take();
     let scheme = cx.env.scheme;
     let items = cx.with_env(
-        |e| (e.nav, e.in_bar, e.stack, e.font) = (Some(context), true, Some(Axis::Horizontal), Font::BODY),
+        |e| (e.nav, e.in_bar, e.stack, e.font, e.edit_mode) = (Some(context), true, Some(Axis::Horizontal), Font::BODY, Some(editing)),
         |cx| cx.collect("toolbar", |cx| items.build(cx)),
     );
     let (mut leading, mut trailing, mut bottom, mut principal) = (vec![], vec![], vec![], vec![]);
@@ -195,6 +481,7 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
         in_tabs: cx.env.in_tabs,
         lead: if cx.env.in_sheet { SHEET_LEAD } else { 0.0 },
         background: backdrop,
+        sheet: cx.env.sheet.clone(),
         bleed: Cell::new(Insets::ZERO),
     };
     cx.id = cx.id.child("el");
@@ -214,6 +501,8 @@ struct PageEl {
     lead: f64,
     bleed: Cell<Insets>,
     background: [f32; 4],
+    /// The sheet the page is in, which may be a pane of glass.
+    sheet: Option<Rc<super::presentation::SheetState>>,
 }
 impl Element for PageEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
@@ -259,7 +548,10 @@ impl Element for PageEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let [content, inline, large, back, toolbar, leading, bottom] = &n.children[..] else { return };
         let o = self.bleed.get();
-        cx.fill_rect(Rect::new(-o.x0, -o.y0, cx.size.width + o.x1, cx.size.height + o.y1), self.background);
+        let [r, g, b, a] = self.background;
+        let a = a * self.sheet.as_ref().map_or(1.0, |s| s.solidity()) as f32;
+        cx.fill_rect(Rect::new(-o.x0, -o.y0, cx.size.width + o.x1, cx.size.height + o.y1), [r, g, b, a]);
+        self.info.edge_done.set(false);
         content.paint(cx);
         let scroll = self.info.scroll.get();
         let room = if self.large { LARGE } else { 0.0 };
@@ -279,7 +571,7 @@ impl Element for PageEl {
         }
         // Content under the bar blurs, once there is some.
         let covered = if self.hidden { 0.0 } else { ((scroll - room) / 8.0).clamp(0.0, 1.0) };
-        if covered > 0.0 {
+        if covered > 0.0 && !self.info.edge_done.get() {
             let rect = Rect::new(-o.x0, -o.y0, cx.size.width + o.x1, self.lead + BAR);
             cx.push_opacity(covered);
             cx.scene.ops.push(DrawOp::ScrollEdge { rect, color: self.info.backdrop.get(), transform: cx.transform });
@@ -303,6 +595,8 @@ impl Element for PageEl {
 
 struct StackEl {
     controller: Rc<Controller>,
+    /// Told that this is what a tap on the current tab goes back in.
+    tab: Option<Rc<super::TabTop>>,
 }
 impl Element for StackEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
@@ -313,6 +607,9 @@ impl Element for StackEl {
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let Some((top, below)) = n.children.split_last() else { return };
+        if let Some(tab) = &self.tab {
+            tab.pages.replace(Rc::downgrade(&self.controller));
+        }
         let (p, moving) = if below.is_empty() { (1.0, false) } else { self.controller.progress.get().value() };
         cx.animating |= moving;
         if p < 1.0
@@ -361,8 +658,7 @@ impl Element for StackEl {
     }
     fn back(&self) -> Option<Rc<dyn Fn()>> {
         let c = self.controller.clone();
-        let pushed = !c.pages.borrow().is_empty();
-        pushed.then(|| Rc::new(move || c.pop()) as Rc<dyn Fn()>)
+        (!c.is_empty()).then(|| Rc::new(move || c.pop()) as Rc<dyn Fn()>)
     }
     fn allows_transition(&self) -> bool {
         false
@@ -373,24 +669,37 @@ impl Element for StackEl {
 #[derive(Clone)]
 pub struct NavigationLink<L> {
     label: L,
-    destination: Rc<dyn Fn() -> AnyView>,
+    to: Origin,
 }
 #[allow(non_snake_case)]
 pub fn NavigationLink<V: View>(label: impl IntoLabel, destination: impl Fn() -> V + 'static) -> NavigationLink<impl View> {
-    NavigationLink { label: label.into_label(), destination: Rc::new(move || AnyView::new(destination())) }
+    NavigationLink { label: label.into_label(), to: Origin::View(Rc::new(move || AnyView::new(destination()))) }
+}
+impl NavigationLink<()> {
+    /// Leads to what `.navigationDestination(for: ..)` makes of `value`. In
+    /// `ui!`: `NavigationLink("Title", value: ..)`.
+    pub fn value(label: impl IntoLabel, value: impl PartialEq + 'static) -> NavigationLink<impl View> {
+        NavigationLink { label: label.into_label(), to: Origin::Value(PathValue::new(value)) }
+    }
 }
 primitive!([L: View] NavigationLink<L>, |this, cx| {
     let controller = cx.env.nav.as_ref().map(|n| n.controller.clone());
-    let destination = this.destination;
+    let to = this.to;
     let push = move || {
         if let Some(c) = &controller {
-            c.push(destination.clone());
+            match &to {
+                Origin::Value(v) => c.push_value(v.clone()),
+                to => c.push(to.clone()),
+            }
         }
     };
     if cx.env.in_list {
-        let chevron = Image::system("chevron.right").font(Font::system(13).weight(FontWeight::SEMIBOLD)).foreground_style(Color::TERTIARY);
-        Button(HStack((this.label, Spacer(), chevron)), push).button_style(ButtonStyle::Plain).build(cx);
+        Button(HStack((this.label, Spacer(), chevron())), push).button_style(ButtonStyle::Plain).build(cx);
     } else {
         Button(this.label, push).build(cx);
     }
 });
+/// Says that a row leads somewhere.
+pub(crate) fn chevron() -> impl View {
+    Image::system("chevron.right").font(Font::system(13).weight(FontWeight::SEMIBOLD)).foreground_style(Color::TERTIARY)
+}

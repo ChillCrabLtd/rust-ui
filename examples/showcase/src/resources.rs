@@ -31,7 +31,7 @@ impl View for ResourcesScreen {
                     }
                 }
                 Section("Language") {
-                    Picker(selection: $language, options: [(None, "Automatic"), (Some("en"), "English"), (Some("vi"), "Tiếng Việt")])
+                    Picker(selection: $language, options: [(None, "Automatic"), (Some("en"), "English"), (Some("vi"), "Tiếng Việt")]).pickerStyle(.segmented)
                 }
                 Section("Text and numbers") {
                     TextField("Your name", text: $name)

@@ -6,7 +6,7 @@
 //! a rebuild (state, scroll offsets, running animations) is stored by id.
 
 use crate::animation::{Animation, Transition};
-use crate::component::{Component, Message, Origin, Removed};
+use crate::component::{Component, Message, Removed};
 use crate::editing::Editor;
 use crate::env::Env;
 use crate::geometry::*;
@@ -178,21 +178,33 @@ impl Store {
         focus().filter(|f| f.host == self.host).and_then(|f| self.fields.get(&f.id))
     }
 
+    /// Whether a node is in the tree, as of the last update.
+    pub fn shows(&self, id: Id) -> bool {
+        self.targets.contains_key(&id)
+    }
+
     /// Compares the tree with the last one, and starts animations for what
     /// moved, changed, appeared or disappeared.
     pub fn diff(&mut self, tree: &Node, animation: Option<Animation>) {
         let mut diff = Diff { previous: std::mem::take(&mut self.targets), ..Diff::default() };
         for r in std::mem::take(&mut self.removed) {
-            match r.from {
-                Origin::At(space) => diff.gone.push((space, r.nodes)),
-                Origin::Node(id) => diff.gone_from.entry(id).or_default().extend(r.nodes),
+            match r.at {
+                Some((space, fades)) => diff.gone.push((space, fades, r.nodes)),
+                None => diff.gone_from.entry(r.from).or_default().extend(r.nodes),
             }
         }
         self.diff_node(tree, Affine::IDENTITY, animation, &mut diff, true);
         if animation.is_some() || !diff.transactions.is_empty() {
-            for (space, nodes) in diff.gone {
-                nodes.into_iter().for_each(|n| self.collect_ghosts(n, space, animation, &diff.transactions));
+            let before = self.ghosts.len();
+            for (space, fades, nodes) in diff.gone {
+                for n in nodes {
+                    if fades || self.targets.contains_key(&n.id) {
+                        self.collect_ghosts(n, space, animation, &diff.transactions);
+                    }
+                }
             }
+            // In the same order, whichever way they were found.
+            self.ghosts[before..].sort_by_key(|g| g.node.id.0);
         }
         let live = &self.targets;
         self.presentations.retain(|id, _| live.contains_key(id));
@@ -229,8 +241,8 @@ impl Store {
         let space = outer * Affine::translate(n.frame.origin().to_vec2()) * n.el.child_transform(n, n.frame.size(), &data);
         let twin = self.targets.insert(n.id, Target { frame: n.frame, data });
         debug_assert!(twin.is_none(), "two nodes have the same identity");
-        if let Some(nodes) = diff.gone_from.remove(&n.id).filter(|_| n.el.allows_transition()) {
-            diff.gone.push((space, nodes));
+        if let Some(nodes) = diff.gone_from.remove(&n.id) {
+            diff.gone.push((space, n.el.allows_transition(), nodes));
         }
         for c in &n.children {
             self.diff_node(c, space, animation, diff, existed);
@@ -239,16 +251,18 @@ impl Store {
 
     fn collect_ghosts(&mut self, old: Node, parent: Affine, animation: Option<Animation>, transactions: &IdMap<Animation>) {
         let animation = transactions.get(&old.id).copied().or(animation);
-        if !old.el.allows_transition() {
-            return;
-        }
+        let fades = old.el.allows_transition();
         if self.targets.contains_key(&old.id) {
             let transform = parent * Affine::translate(old.frame.origin().to_vec2());
             let inner = transform * old.el.child_transform(&old, old.frame.size(), &[]);
+            // What is gone from a container with effects of its own is its
+            // affair, but not what is gone from the views that stay in it.
             for c in old.children {
-                self.collect_ghosts(c, inner, animation, transactions);
+                if fades || self.targets.contains_key(&c.id) {
+                    self.collect_ghosts(c, inner, animation, transactions);
+                }
             }
-        } else if let Some(animation) = animation {
+        } else if let Some(animation) = animation.filter(|_| fades) {
             let transition = old.transition().unwrap_or(Transition::OPACITY);
             self.ghosts.push(Ghost { node: old, transform: parent, start: now(), animation, transition });
         }
@@ -274,9 +288,10 @@ struct Diff {
     previous: IdMap<Target>,
     /// Animations that only apply below a node.
     transactions: IdMap<Animation>,
-    /// Nodes that are gone, with the placement of the space they were in.
-    gone: Vec<(Affine, Vec<Node>)>,
-    /// Nodes that went during layout, by the parent they had.
+    /// Nodes that are gone, with the placement of the space they were in, and
+    /// whether they fade out there.
+    gone: Vec<(Affine, bool, Vec<Node>)>,
+    /// The same by the parent they had, until that is reached.
     gone_from: IdMap<Vec<Node>>,
 }
 
@@ -287,7 +302,8 @@ pub struct Node {
     pub(crate) children: Vec<Node>,
     /// Relative to the parent.
     pub(crate) frame: Rect,
-    sizes: RefCell<Vec<(Proposal, Size)>>,
+    /// Answers to proposals, and the size of the container if they depend on it.
+    sizes: RefCell<Vec<(Proposal, Option<Size>, Size)>>,
     /// What it was placed for, where, and the frame it got, which some elements
     /// change.
     placed: Option<(Placed, Point, Rect)>,
@@ -309,6 +325,8 @@ struct Placed {
     safe: Rect,
     full: Rect,
     keyboard: f64,
+    /// If something in it depends on that.
+    container: Option<Size>,
 }
 /// The safe area of content that scrolls: it touches the screen's edges
 /// nowhere in a fixed way, so its layout does not depend on where it is.
@@ -341,16 +359,21 @@ impl Node {
     }
 
     pub fn measure(&self, p: Proposal, cx: &mut LayoutCx) -> Size {
-        if let Some((_, s)) = self.sizes.borrow().iter().find(|(q, _)| *q == p) {
+        let known = |s: &&(Proposal, Option<Size>, Size)| s.0 == p && s.1.is_none_or(|c| c == cx.container);
+        if let Some((_, container, s)) = self.sizes.borrow().iter().find(known) {
+            cx.container_matters |= container.is_some();
             return *s;
         }
+        let outer = std::mem::replace(&mut cx.container_matters, false);
         let size = self.el.measure(self, p, cx);
+        let container = cx.container_matters.then_some(cx.container);
+        cx.container_matters |= outer;
         debug_assert!(!size.width.is_nan() && !size.height.is_nan(), "layout produced NaN");
         let mut sizes = self.sizes.borrow_mut();
         if sizes.len() == SIZES {
             sizes.remove(0);
         }
-        sizes.push((p, size));
+        sizes.push((p, container, size));
         size
     }
 
@@ -359,10 +382,14 @@ impl Node {
         let outer = cx.origin;
         let inner = outer + at.to_vec2();
         let origin = if cx.safe == NOWHERE { Point::ZERO } else { inner };
-        let input = Placed { proposal: p, origin, safe: cx.safe, full: cx.full, keyboard: cx.keyboard };
+        let mut input = Placed { proposal: p, origin, safe: cx.safe, full: cx.full, keyboard: cx.keyboard, container: None };
+        if let Some((last, ..)) = &self.placed {
+            input.container = last.container.map(|_| cx.container);
+        }
         if let Some((last, last_at, frame)) = &mut self.placed
             && *last == input
         {
+            cx.container_matters |= last.container.is_some();
             // Exactly the same unless it moved, or it would seem to have changed.
             if *last_at != at {
                 (*frame, *last_at) = (*frame + (at - *last_at), at);
@@ -373,7 +400,11 @@ impl Node {
         let size = self.measure(p, cx);
         self.frame = Rect::from_origin_size(at, size);
         cx.origin = inner;
+        let mattered = std::mem::replace(&mut cx.container_matters, false);
         self.el.clone().place(self, size, p, cx);
+        // Placing asks children that were measured before, which know.
+        input.container = cx.container_matters.then_some(cx.container);
+        cx.container_matters |= mattered;
         cx.origin = outer;
         self.placed = Some((input, at, self.frame));
     }
@@ -387,6 +418,17 @@ impl Node {
 
     pub(crate) fn first_baseline(&self, size: Size, cx: &mut LayoutCx) -> f64 {
         self.el.first_baseline(self, size, cx)
+    }
+
+    pub(crate) fn last_baseline(&self, size: Size, cx: &mut LayoutCx) -> f64 {
+        self.el.last_baseline(self, size, cx)
+    }
+    /// Where the view says its guide for an alignment is.
+    pub(crate) fn guide(&self, horizontal: Option<HorizontalAlignment>, vertical: Option<VerticalAlignment>, size: Size) -> Option<f64> {
+        self.el.guide(horizontal, vertical, size).or_else(|| match &self.children[..] {
+            [only] if self.el.is_modifier() => only.guide(horizontal, vertical, size),
+            _ => None,
+        })
     }
 
     pub(crate) fn bar_slot(&self) -> Option<crate::views::Slot> {
@@ -453,7 +495,7 @@ impl Node {
         // Front to back.
         let child = (0..count)
             .map(|i| if self.el.first_child_in_front() { i } else { count - 1 - i })
-            .filter(|i| self.el.child_visible(self, *i))
+            .filter(|i| self.el.child_visible(self, *i) && self.el.child_takes_hits(self, *i))
             .any(|i| self.children[i].hit(inner_point, to_window * inner, out));
         if !child && inside && self.el.forwards_hits() {
             // A tap beside the content of a list row still activates the row.
@@ -484,7 +526,7 @@ impl Node {
             out.push(Hit { id: self.id, gesture, to_local: to_window.inverse() });
             return true;
         }
-        self.children.iter().any(|c| c.first_gesture(to_window, out))
+        self.children.iter().enumerate().any(|(i, c)| self.el.child_takes_hits(self, i) && c.first_gesture(to_window, out))
     }
 
     #[cfg(test)]
@@ -569,6 +611,10 @@ pub(crate) trait Element: 'static {
     fn child_visible(&self, n: &Node, index: usize) -> bool {
         true
     }
+    /// Whether touches reach a child that is visible.
+    fn child_takes_hits(&self, n: &Node, index: usize) -> bool {
+        true
+    }
     fn first_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
         match n.children.first() {
             Some(c) => {
@@ -578,6 +624,24 @@ pub(crate) trait Element: 'static {
             None => size.height,
         }
     }
+    fn last_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
+        match n.children.last() {
+            Some(c) => {
+                let s = c.measure(Proposal::exact(size), cx);
+                c.last_baseline(s, cx)
+            }
+            None => size.height,
+        }
+    }
+    fn guide(&self, horizontal: Option<HorizontalAlignment>, vertical: Option<VerticalAlignment>, size: Size) -> Option<f64> {
+        None
+    }
+    /// Whether it is a row of a [`Grid`](crate::views::Grid), and how its cells
+    /// are aligned if it says so itself.
+    fn grid_row(&self) -> Option<Option<f64>> {
+        None
+    }
+    fn put_cells(&self, cells: Vec<(Point, Proposal)>) {}
     /// Appends the attributes that animate when they change.
     fn animatable(&self, out: &mut Vec<f64>) {}
     fn gesture(&self, n: &Node) -> Option<Gesture> {
@@ -620,9 +684,50 @@ pub(crate) trait Element: 'static {
         None
     }
     /// Tells a row of a list whether it is the first and the last of its group.
-    fn set_row_ends(&self, ends: (bool, bool)) {}
+    /// Returns whether it hides the line above it.
+    fn set_row_ends(&self, ends: (bool, bool)) -> bool {
+        false
+    }
     fn is_spacer(&self) -> bool {
         false
+    }
+    /// The header of a section that stays in sight while its rows scroll.
+    fn header(&self) -> Option<&crate::views::HeaderState> {
+        None
+    }
+    /// How far a swipe action reaches beyond its frame, for the row to set.
+    fn stretch(&self) -> Option<&Cell<f64>> {
+        None
+    }
+    fn is_swipe_label(&self) -> bool {
+        false
+    }
+    /// Whether it draws text, whose start the lines of a list line up with.
+    fn is_text(&self) -> bool {
+        false
+    }
+    /// How far this has taken over from what is behind it, from 0 to 1.
+    fn presence(&self) -> f64 {
+        0.0
+    }
+    /// What `.id(..)` or `ForEach` calls the view.
+    fn identity(&self) -> Option<crate::views::Target> {
+        None
+    }
+    /// Where the view with this id is, for containers that do not build all.
+    fn locate(&self, n: &Node, id: u64) -> Option<Rect> {
+        None
+    }
+    /// A line between groups of a menu, which is not shown at its ends.
+    fn is_menu_gap(&self) -> bool {
+        false
+    }
+    fn is_target_layout(&self) -> bool {
+        false
+    }
+    /// The start of the child nearest to `at`, for the same containers.
+    fn target_near(&self, n: &Node, at: f64) -> Option<(f64, Option<crate::views::Target>)> {
+        None
     }
     /// Whether a group of list rows has a header and a footer.
     fn section(&self) -> Option<(bool, bool)> {
@@ -805,6 +910,10 @@ pub struct LayoutCx<'a> {
     pub(crate) full: Rect,
     /// How far the on-screen keyboard has raised the bottom of `safe`.
     pub(crate) keyboard: f64,
+    /// The size of the window or the scroll view around the node.
+    pub(crate) container: Size,
+    /// Something that was measured or placed depends on it.
+    pub(crate) container_matters: bool,
 }
 
 impl LayoutCx<'_> {
@@ -819,6 +928,15 @@ impl LayoutCx<'_> {
             grow(Edge::TRAILING, near(f.x1, self.safe.x1), self.full.x1 - self.safe.x1),
             grow(Edge::BOTTOM, near(f.y1, self.safe.y1), self.full.y1 - self.safe.y1),
         )
+    }
+
+    /// Makes a scroll view of this size the container of what is in it, and
+    /// returns the last one.
+    pub(crate) fn contain(&mut self, offer: Proposal) -> Size {
+        let outer = self.container;
+        let finite = |v: Option<f64>, or: f64| v.filter(|v| v.is_finite()).unwrap_or(or);
+        self.container = Size::new(finite(offer.width, outer.width), finite(offer.height, outer.height));
+        outer
     }
 
     pub(crate) fn with_safe<R>(&mut self, safe: Rect, f: impl FnOnce(&mut Self) -> R) -> R {
@@ -853,6 +971,8 @@ pub struct PaintCx<'a> {
     pub(crate) incomplete: bool,
     /// Earliest time something changes by itself, for blinking and the like.
     pub(crate) wake: Option<f64>,
+    /// How far something in front has taken over, from 0 to 1.
+    pub(crate) behind: f64,
 }
 
 impl<'a> PaintCx<'a> {
@@ -872,6 +992,7 @@ impl<'a> PaintCx<'a> {
             animating: false,
             incomplete: false,
             wake: None,
+            behind: 0.0,
         }
     }
     pub(crate) fn wake_at(&mut self, t: f64) {
@@ -943,6 +1064,7 @@ impl<'a> PaintCx<'a> {
     /// Paints removed views that are still transitioning out.
     pub(crate) fn paint_ghosts(&mut self) {
         let store = self.store;
+        let noticed = store.noticed.borrow().len();
         for g in &store.ghosts {
             let (t, done) = g.animation.progress(Duration::from_secs_f64((now() - g.start).max(0.0)));
             if done {
@@ -955,6 +1077,8 @@ impl<'a> PaintCx<'a> {
                 (0..layers).for_each(|_| cx.pop());
             });
         }
+        // Their state is gone, and what happens to them is nobody's concern.
+        store.noticed.borrow_mut().truncate(noticed);
     }
 }
 impl Store {

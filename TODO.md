@@ -94,7 +94,7 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 - [~] **3.7** `LazyVStack`, `LazyHStack`, `LazyVGrid`, `LazyHGrid` nhận nội dung thường, hàng dài ngắn tùy ý, và dùng chung phần lõi với `List`. Còn lại: `pinnedViews`
 - [~] **3.8** Nhớ kết quả layout của cây con không đổi. Có sẵn nhờ 3.1: phần giữ lại không phải đo và xếp lại
 - [ ] **3.9** `@AppStorage` và lưu dữ liệu đơn giản qua `UserDefaults`/`SharedPreferences`
-- [~] **3.10** Thêm `openURL`, `dynamicTypeSize`, `scenePhase` vào environment. Đã có `EnvironmentKey` với giá trị mặc định: đọc bằng `#[environment(Density)]`, thay bằng `.environment(Density, 0.8)`. Đã có `Locale`: đọc bằng `#[environment]`, thay bằng `.environment(Locale("vi"))`
+- [~] **3.10** Thêm `dynamicTypeSize`, `scenePhase` vào environment. Đã có `OpenUrlAction` và `EditMode`. Đã có `EnvironmentKey` với giá trị mặc định: đọc bằng `#[environment(Density)]`, thay bằng `.environment(Density, 0.8)`. Đã có `Locale`: đọc bằng `#[environment]`, thay bằng `.environment(Locale("vi"))`
 - [~] **3.11** `PreferenceKey` với `.preference` và `.onPreferenceChange`; `.onGeometryChange`, báo cả khi cuộn
 - [~] **3.12** Bộ benchmark. Đã có `cargo run --release -p rustui --example bench`, chạy vài giây, không cần GPU: danh sách dài, nhiều chữ, nhiều animation, kèm số lần chạy `body`. Còn lại: chạy trong CI và báo khi chậm đi (cần 9.1)
 - [~] **3.13** Giá trị đổi liên tục (vị trí cuộn, kéo) gắn thẳng vào độ mờ, vị trí, tỉ lệ, góc xoay mà không chạy lại `body`: `.visualEffect { |effect, geometry| .. }` như SwiftUI. Không cần kiểu riêng như `Live<T>`
@@ -109,48 +109,48 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 - [ ] **4.4** Cỡ chữ theo cài đặt hệ thống (Dynamic Type); layout không vỡ ở cỡ lớn nhất
 - [ ] **4.5** Giảm chuyển động, tăng tương phản, chữ đậm, giảm trong suốt (kính phải đục hơn)
 - [ ] **4.6** Layout phải sang trái cho tiếng Ả Rập và Do Thái, gồm cả vuốt quay lại và icon có hướng
-- [~] **4.7** Bản dịch: mỗi ngôn ngữ một file `resources/strings/<ngôn ngữ>.toml`, có chuỗi theo khóa, giá trị theo tên, số nhiều theo CLDR, đổi ngôn ngữ khi đang chạy. Chữ có sẵn duy nhất hiện nay là "OK" của alert (nút quay lại chỉ có icon) và đã được dịch. Đã thử đọc ngôn ngữ của app trên iOS simulator, chưa thử trên Android. Còn phải dịch thêm nhãn trợ năng khi làm 4.2. Chưa có: dịch tên app và lời xin quyền
-- [ ] **4.8** Định dạng ngày, số, tiền tệ theo vùng. Số trong chuỗi dịch hiện viết theo cách của Rust, không có dấu ngăn hàng nghìn
+- [~] **4.7** Bản dịch: mỗi ngôn ngữ một file `resources/strings/<ngôn ngữ>.toml`, có chuỗi theo khóa, giá trị theo tên, số nhiều theo CLDR, đổi ngôn ngữ khi đang chạy. Chữ của chính framework ("OK", "Sửa", "Xong", "Xóa", "Hôm nay"…) nằm trong `built_in.rs`, 32 bản dịch lấy từ iOS 27. Đã thử đọc ngôn ngữ của app trên iOS simulator, chưa thử trên Android. Còn phải dịch thêm nhãn trợ năng khi làm 4.2. Chưa có: dịch tên app và lời xin quyền
+- [~] **4.8** Định dạng ngày, số, tiền tệ theo vùng. Đã có `date.formatted_date(&locale)` và `formatted_time` theo ngôn ngữ (ICU4X); chưa theo cài đặt 12/24 giờ của máy, và vùng khác với ngôn ngữ thì chưa giống iOS (ví dụ tiếng Anh ở Việt Nam). Số trong chuỗi dịch hiện viết theo cách của Rust, không có dấu ngăn hàng nghìn
 - [ ] **4.9** Kiểm tra tự động: thiếu nhãn, tương phản thấp, vùng chạm nhỏ hơn 44 pt
 
 ## 5. Đủ bộ thành phần giao diện
 
 ### Điều hướng và trình bày
 
-- [ ] **5.1** `NavigationPath` và `.navigationDestination(for:)`: mở trang từ code, quay về gốc, deep link
-- [~] **5.2** `.fullScreenCover`, `.popover`, `.confirmationDialog`. Đã có `.popover` và `.confirmationDialog`
-- [ ] **5.3** `.sheet(item:)`; nhiều mức cao và kéo giữa các mức. Hiện mỗi sheet chỉ có một mức
-- [~] **5.4** `Menu` và `.contextMenu` có xem trước. Đã có cả hai, view được giữ nổi lên phía trên. Còn menu lồng nhau, `Picker` trong menu, xem trước tùy chỉnh và kéo ngón tay để chọn
+- [~] **5.1** `NavigationStack(path: $path)` với `NavigationPath` hoặc `Vec`, `NavigationLink(value:)`, `.navigationDestination(for:)`, `(isPresented:)` và `(item:)`: mở nhiều trang từ code, quay về gốc, mở app ngay ở trang sâu. Còn lại: lưu và khôi phục đường dẫn (1.8). Chưa chạy trên Android
+- [~] **5.2** `.fullScreenCover`, `.popover`, `.confirmationDialog`: có đủ, cover nhận cả `item:` và `onDismiss:`. Chưa chạy trên Android
+- [~] **5.3** `.sheet(item:)`, `onDismiss:`; nhiều mức cao (`.medium`, `.large`, `.height`, `.fraction`), kéo giữa các mức bằng thanh kéo hoặc bằng chính nội dung cuộn, `selection:`, `.presentationDragIndicator`, `.interactiveDismissDisabled`. Chưa chạy trên Android
+- [~] **5.4** `Menu` và `.contextMenu` có xem trước. Đã có menu lồng nhau, `Picker`, `Toggle`, `Section` và `ControlGroup` trong menu. Còn lại: xem trước tùy chỉnh, kéo ngón tay để chọn, menu dài hơn màn hình
 - [~] **5.5** Toolbar theo vị trí (trái, phải, giữa, đáy, trên bàn phím), `ToolbarSpacer`. Đã có tất cả trừ vị trí trên bàn phím
 - [~] **5.6** `.searchable` với gợi ý. Đã có ô tìm kiếm ở đáy, nổi lên trên bàn phím; chưa có gợi ý và phạm vi tìm
-- [ ] **5.7** Tab: huy hiệu số, kiểu vuốt trang (`.page`), ẩn tab bar, chạm lại để về đầu trang
+- [~] **5.7** Tab: huy hiệu (`.badge`), kiểu vuốt trang (`.tabViewStyle(.page)`), chạm lại tab đang xem để về trang đầu rồi lên đầu trang. Còn lại: ẩn tab bar. Chưa chạy trên Android
 - [ ] **5.8** `NavigationSplitView` cho iPad và máy gập
 - [ ] **5.9** Toast và banner trong app
 
 ### Danh sách và cuộn
 
-- [ ] **5.10** `.refreshable`: kéo để làm mới
-- [ ] **5.11** `.swipeActions`, `.onDelete`, `.onMove`, chế độ sửa, chọn nhiều hàng
-- [ ] **5.12** Kiểu danh sách: `plain`, `grouped`, `sidebar`; đầu mục dính khi cuộn; `.listRowBackground`, `.listRowSeparator`, `.listRowInsets`
-- [ ] **5.13** `ScrollViewReader`, `.scrollPosition`, cuộn tới vị trí bằng code
-- [ ] **5.14** Cuộn theo trang và bám theo mục (`.scrollTargetBehavior`); cuộn cả hai chiều
+- [~] **5.10** `.refreshable { .. }`: kéo để làm mới, cho mọi `ScrollView` dọc và `List`. Chưa chạy trên Android
+- [~] **5.11** `.swipeActions` hai bên, vuốt hết để chạy nút đầu, `.onDelete`, `.onMove` (tay nắm trong chế độ sửa, hoặc giữ hàng), `EditButton`, `.deleteDisabled`, `.moveDisabled`, chọn một hoặc nhiều hàng. Còn lại: dời nhiều hàng một lúc, dời giữa hai `ForEach`. Chưa chạy trên Android
+- [~] **5.12** Kiểu danh sách `insetGrouped`, `grouped`, `plain`, `sidebar` (trên điện thoại giống `insetGrouped`, đúng như iOS); đầu mục của `plain` dính khi cuộn; `.listRowBackground`, `.listRowSeparator`, `.listRowInsets`, `.badge`. Còn lại: `sidebar` trên iPad (5.8), `Section(isExpanded:)`. Chưa chạy trên Android
+- [~] **5.13** `ScrollViewReader` và `.scrollPosition(id:)`, tới được cả hàng chưa tạo. Còn lại: kiểu `ScrollPosition` (cuộn tới mép hoặc tới một điểm). Chưa chạy trên Android
+- [~] **5.14** `.scrollTargetBehavior(.paging)` và `(.viewAligned)`, `.scrollTargetLayout`, `.contentMargins`. Còn lại: cuộn cả hai chiều, `ScrollTargetBehavior` tự viết. Chưa chạy trên Android
 - [ ] **5.15** `DisclosureGroup`, `OutlineGroup`
-- [ ] **5.16** Header và footer của `Section` nhận view bất kỳ, hiện chỉ nhận chuỗi
+- [~] **5.16** Header và footer của `Section` nhận chuỗi hoặc view bất kỳ. Chưa chạy trên Android
 
 ### Điều khiển
 
-- [ ] **5.17** `DatePicker`: lịch, bánh xe, thu gọn
-- [ ] **5.18** `Picker` kiểu menu, bánh xe và mở trang
-- [ ] **5.19** `ColorPicker`, `Gauge`, `ControlGroup`, `LabeledContent`, `GroupBox`, `ContentUnavailableView`
-- [ ] **5.20** `Link`, `ShareLink`
-- [ ] **5.21** `Stepper` và `Slider` cho mọi kiểu số, nhãn hai đầu, báo khi bắt đầu và kết thúc kéo
-- [ ] **5.22** Kiểu tùy chỉnh cho mọi điều khiển (`ToggleStyle`, `LabelStyle`…). Hiện chỉ `Button` có
+- [~] **5.17** `DatePicker`: thu gọn, lịch, bánh xe; giới hạn ngày; thứ tự, tên tháng, tên thứ và ngày đầu tuần theo ngôn ngữ (ICU4X). `Date` là ngày giờ trên lịch, không có múi giờ. Còn lại: lịch không phải Gregory, và cài đặt 24 giờ của máy (4.8). Chưa chạy trên Android
+- [~] **5.18** `Picker` với `.tag(..)`: kiểu menu (nay là mặc định, như SwiftUI), phân đoạn, trong danh sách, bánh xe, mở trang. Chưa chạy trên Android
+- [~] **5.19** `ColorPicker`, `Gauge`, `ControlGroup`, `LabeledContent`, `GroupBox`, `ContentUnavailableView`. Bảng của `ColorPicker` có lưới và thanh trượt; chưa có phổ màu, ô nhập mã và ống hút. Chưa chạy trên Android
+- [~] **5.20** `Link` và `openURL` (iOS, macOS), `ShareLink` cho chữ và địa chỉ (iOS). Còn lại: Android, chia sẻ ảnh và file (7.4)
+- [~] **5.21** `Stepper` và `Slider` cho mọi kiểu số, `step:`, nhãn hai đầu, `onEditingChanged:`; `Stepper(onIncrement:onDecrement:)`. Chưa chạy trên Android
+- [~] **5.22** Kiểu tùy chỉnh: `ButtonStyle`, `ToggleStyle`, `LabelStyle`, `ProgressViewStyle`, `GaugeStyle`, viết bằng `::custom(|c| ..)`. Còn lại: `GroupBoxStyle`, `LabeledContentStyle`, `DatePickerStyle`, `MenuStyle`. Chưa chạy trên Android
 - [~] **5.23** `.buttonStyle(.borderless)`, `.buttonBorderShape`, nút lặp khi giữ. Đã có `.controlSize` cho nút
 
 ### Layout và ảnh
 
-- [ ] **5.24** Giao thức `Layout` công khai để tự viết cách xếp; `Grid`/`GridRow`, `ViewThatFits`, `AnyLayout`
-- [ ] **5.25** Căn chỉnh tùy chỉnh (`alignmentGuide`), `lastTextBaseline`, `containerRelativeFrame`, `safeAreaInset`
+- [~] **5.24** Giao thức `Layout` với `LayoutValueKey`; `Grid`/`GridRow` và các modifier của ô; `ViewThatFits`; `AnyLayout` đổi cách xếp mà giữ nguyên view. Còn lại: `Layout` có cache. Chưa chạy trên Android
+- [~] **5.25** `.alignmentGuide`, căn chỉnh tùy chỉnh, `lastTextBaseline`, `.containerRelativeFrame`, `.safeAreaInset`. Còn lại: `alignmentGuide` của view nằm trong stack con chưa tới được stack bên ngoài. Chưa chạy trên Android
 - [ ] **5.26** `AsyncImage`: tải nền, cache bộ nhớ và ổ đĩa, ảnh chờ, xử lý lỗi
 - [ ] **5.27** Giải mã ảnh ngoài luồng chính và thu nhỏ theo kích thước hiển thị
 - [ ] **5.28** WebP, GIF động, SVG, HEIC
@@ -180,16 +180,16 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 - [~] **6.19** `glassEffectID`: kính biến hình từ nút này sang nút, menu hoặc sheet khác. Đã có: menu và popover chảy ra từ nút, kính mới trong `GlassEffectContainer` tách ra từ miếng gần nhất. Còn ghép cặp theo id và sheet
 - [x] **6.20** Tab bar thu nhỏ khi cuộn, tab tìm kiếm tách riêng, phụ kiện phía trên tab bar
 - [ ] **6.21** Nút trên thanh điều hướng đứng yên và biến hình khi chuyển trang. Hiện chúng trượt theo trang
-- [ ] **6.22** Màu nhấn chuyển sang xám khi có sheet hoặc alert ở trên
+- [~] **6.22** Màu nhấn chuyển sang xám khi có sheet, alert, hộp xác nhận hoặc popover ở trên. Đo lại thì chỉ phần tô màu đổi, còn chữ giữ nguyên; màu do app đặt bằng `.tint` chỉ đổi ở `Slider`; menu không làm xám. Chưa chạy trên Android
 - [ ] **6.23** `scrollEdgeEffectStyle`: mép mềm hoặc cứng, và mép dưới
 - [ ] **6.24** Góc bo liên tục đúng công thức của Apple cho kính. Hiện là xấp xỉ. Rune: hàm `sd_continuous`
 
 ## 7. Kết nối với hệ điều hành
 
 - [ ] **7.1** Mẫu plugin: cách gọi API iOS và Android từ Rust, gói thành crate riêng, tự khai báo quyền và Info.plist/manifest
-- [ ] **7.2** Mở link, deep link, universal link và app link
+- [~] **7.2** Mở link, deep link, universal link và app link. Đã mở được link ra ngoài trên iOS và macOS (`Link`, `OpenUrlAction`); chưa có Android và chiều ngược lại
 - [ ] **7.3** Xin quyền theo một API chung
-- [ ] **7.4** Chọn ảnh, máy ảnh, chọn file, bảng chia sẻ
+- [~] **7.4** Chọn ảnh, máy ảnh, chọn file, bảng chia sẻ. Đã có bảng chia sẻ của iOS cho chữ và địa chỉ
 - [ ] **7.5** Thông báo cục bộ và push (APNs, FCM)
 - [ ] **7.6** Lưu trữ an toàn (Keychain, Keystore), Face ID và vân tay
 - [ ] **7.7** Thư mục dữ liệu và cache của app, SQLite, trạng thái mạng, vị trí, cảm biến

@@ -9,7 +9,7 @@ use std::ffi::{CStr, c_char};
 struct Pasteboard;
 
 /// An NSString.
-fn string(text: &str) -> Option<Retained<AnyObject>> {
+pub fn string(text: &str) -> Option<Retained<AnyObject>> {
     // SAFETY: the bytes are UTF-8 (encoding 4) and are copied.
     unsafe {
         let new: *mut AnyObject = msg_send![class!(NSString), alloc];

@@ -5,6 +5,8 @@ mod android;
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(any(target_os = "ios", target_os = "macos"))]
+mod links;
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 mod pasteboard;
 mod surface;
 
@@ -57,7 +59,10 @@ fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: im
         rustui_core::editing::use_system_menu();
     }
     #[cfg(any(target_os = "ios", target_os = "macos"))]
-    pasteboard::connect();
+    {
+        pasteboard::connect();
+        links::connect();
+    }
     let events = builder.build().expect("the event loop starts once, on the main thread");
     let proxy = events.create_proxy();
     task::set_waker(move || {

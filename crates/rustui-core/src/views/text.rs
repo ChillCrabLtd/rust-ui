@@ -99,16 +99,6 @@ pub(crate) struct TextEl {
     align: TextAlignment,
 }
 impl TextEl {
-    /// A single run of text in one colour, for controls that draw their own.
-    pub fn plain(text: String, font: Font, color: [f32; 4]) -> Self {
-        TextEl {
-            spans: vec![ShapedSpan { text, font }],
-            styles: vec![SpanStyle { color, underline: false, strikethrough: false }],
-            line_limit: 1,
-            min_lines: 1,
-            align: TextAlignment::Leading,
-        }
-    }
     fn layout(&self, p: Proposal, text: &mut TextSystem) -> Rc<TextLayout> {
         // Text would rather lose lines to an ellipsis than overflow its height.
         let fitting = p.height.filter(|h| h.is_finite()).map_or(usize::MAX, |h| TextSystem::lines_fitting(&self.spans, h));
@@ -130,6 +120,13 @@ impl Element for TextEl {
     }
     fn first_baseline(&self, _: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
         self.layout(Proposal::exact(size), cx.text).first_baseline
+    }
+    fn last_baseline(&self, _: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
+        let layout = self.layout(Proposal::exact(size), cx.text);
+        layout.runs.last().map_or(size.height, |r| r.baseline.1)
+    }
+    fn is_text(&self) -> bool {
+        true
     }
     fn animatable(&self, out: &mut Vec<f64>) {
         out.extend(self.styles.iter().flat_map(|s| s.color).map(f64::from));
