@@ -1,14 +1,16 @@
 //! Pickers in all their styles, and the wheel that some of them turn.
 
+use super::controls::LabeledRow;
 use super::glass::{Choice, Slide, labels, marker};
 use super::lazy::RowView;
 use super::scroll::ScrollState;
 use super::shapes::solid;
 use super::*;
+use crate::accessibility::{AccessCx, AccessibilityAdjustmentDirection, AccessibilityTraits, ContainerKind, combine};
 use crate::element::*;
 use crate::env::{Dismiss, Rows as Choices};
 use crate::geometry::*;
-use crate::resource::LocalizedStringResource;
+use crate::resource::{LocalizedStringResource, spoken};
 use crate::state::Binding;
 use crate::style::*;
 use crate::text::ShapedSpan;
@@ -87,13 +89,18 @@ impl Options {
             views,
             |v| v.0,
             move |(i, view)| {
-                let check = (selected == Some(i)).then(|| Image::system("checkmark").font_weight(FontWeight::SEMIBOLD).foreground_style(tint));
+                let (check, chosen) = if selected == Some(i) {
+                    let check = Image::system("checkmark").font_weight(FontWeight::SEMIBOLD).foreground_style(tint);
+                    (Some(check.accessibility_hidden(true)), AccessibilityTraits::IS_SELECTED)
+                } else {
+                    (None, AccessibilityTraits::default())
+                };
                 let (choose, then) = (choose.clone(), then.clone());
                 let pick = move || {
                     choose(i);
                     then();
                 };
-                Button(HStack((view, Spacer(), check)), pick).button_style(ButtonStyle::Plain)
+                Button(HStack((view, Spacer(), check)), pick).button_style(ButtonStyle::Plain).accessibility_add_traits(chosen)
             },
         )
     }
@@ -132,8 +139,8 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
     };
     let options = Options { views, selected, choose: Rc::new(choose) };
     let tint = cx.env.tint;
-    let titled = !cx.env.labels_hidden && !this.title.resolve(&cx.env.locale).is_empty();
-    let title = titled.then(|| Text(this.title.clone()));
+    let name = this.title.resolve(&cx.env.locale);
+    let title = (!name.is_empty()).then(|| Text(this.title.clone()));
     let in_menu = matches!(cx.env.rows, Choices::Menu(_));
     let style = match cx.env.picker_style {
         PickerStyle::Automatic if in_menu => PickerStyle::Inline,
@@ -149,19 +156,17 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
         PickerStyle::Automatic | PickerStyle::Menu => {
             let in_list = cx.env.in_list;
             let color = if in_list { Color::SECONDARY } else { tint };
-            let arrows = Image::system("chevron.up.chevron.down").font(Font::system(13).weight(FontWeight::MEDIUM));
+            let arrows = Image::system("chevron.up.chevron.down").font(Font::FOOTNOTE.weight(FontWeight::MEDIUM));
             // The menu starts a little above the text.
             let label = HStack((options.current(), arrows)).spacing(4.0).foreground_style(color).line_limit(1).padding((Edge::VERTICAL, 8.0));
             let menu = Menu(label, options.menu_rows()).tint(color).button_style(ButtonStyle::Automatic);
-            if in_list {
-                HStack((title, Spacer(), menu.padding((Edge::VERTICAL, -8.0)))).build(cx);
-            } else {
-                menu.build(cx);
-            }
+            // Outside of lists the title is only spoken.
+            let hidden = cx.env.labels_hidden || !in_list || title.is_none();
+            cx.with_env(|e| e.labels_hidden = hidden, |cx| LabeledRow { overhang: 8.0, ..LabeledRow::new(title, menu) }.build(cx));
         }
         PickerStyle::NavigationLink => {
             let value = options.current().map(|v| v.foreground_style(Color::SECONDARY));
-            let label = HStack((title, Spacer(), value));
+            let label = LabeledRow::new(title.filter(|_| !cx.env.labels_hidden), value);
             let (name, rows) = (this.title, OptionsPage { views: options.views, selected: options.selected, choose: options.choose });
             NavigationLink(label, move || rows.clone().navigation_title(name.clone()).navigation_bar_title_display_mode(TitleDisplayMode::Inline)).build(cx);
         }
@@ -177,16 +182,16 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
             let count = options.views.len() as i64;
             let choose = options.choose;
             state.show(options.selected.unwrap_or(0) as i64, 0, count);
-            let color = Color::PRIMARY.resolve(cx.env.scheme);
+            let color = Color::PRIMARY.resolve(cx.env.look());
             let look = WheelLook { color, width: None, alignment: Alignment::CENTER };
-            let el = WheelEl { state, content: WheelContent::Views, choose: Rc::new(move |i| choose(i as usize)), look };
+            let el = WheelEl { state, name, disabled: cx.env.disabled, content: WheelContent::Views, choose: Rc::new(move |i| choose(i as usize)), look };
             let wheel = Node::new(cx.id.child("wheel el"), el, kids);
             let band = BandEl(band_color(cx));
             cx.push(band, vec![wheel]);
         }
         PickerStyle::Segmented => {
             let count = options.views.len();
-            let titles = cx.with_env(|e| (e.font, e.in_list) = (Font::FOOTNOTE, false), |cx| {
+            let titles = cx.with_env(|e| (e.font, e.in_list) = (Font::FOOTNOTE.fixed(), false), |cx| {
                 cx.collect("segments", |cx| {
                     for (i, v) in options.views.iter().enumerate() {
                         let weight = if options.selected == Some(i) { FontWeight::MEDIUM } else { FontWeight::REGULAR };
@@ -198,11 +203,12 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
             if let Some(i) = options.selected {
                 slide.rest_at(i as f64);
             }
-            let scheme = cx.env.scheme;
+            let scheme = cx.env.look();
             let pill = Color::light_dark(Color::WHITE, Color::hex(0x69696F)).resolve(scheme);
             let track = Color::TERTIARY_FILL.resolve(scheme);
             let choice = Choice { count, choose: options.choose, tap: None };
-            cx.push(SegmentsEl { selected: options.selected.is_some(), choice, slide, pill, track }, titles);
+            let (still, disabled) = (scheme.reduce_motion, cx.env.disabled);
+            cx.push(SegmentsEl { name, still, disabled, selected: options.selected, choice, slide, pill, track }, titles);
         }
     }
 });
@@ -222,7 +228,10 @@ component!([] OptionsPage, |this, cx| {
 });
 
 struct SegmentsEl {
-    selected: bool,
+    name: String,
+    still: bool,
+    disabled: bool,
+    selected: Option<usize>,
     choice: Choice,
     slide: Rc<Slide>,
     pill: [f32; 4],
@@ -250,18 +259,31 @@ impl Element for SegmentsEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let w = self.cell(cx.size.width);
         cx.fill(cx.bounds().to_rounded_rect(16.0).to_path(0.05), solid(self.track));
-        if !self.selected {
+        if self.selected.is_none() {
             return n.paint_children(cx);
         }
         let (at, lift) = self.slide.step(cx);
-        let give = self.slide.give(cx, w, 28.0);
+        let give = self.slide.give(cx, w, 28.0, self.still);
+        let at = if n.rtl { self.choice.count as f64 - 1.0 - at } else { at };
         let pill = Rect::new(w * at + 2.0, 2.0, w * (at + 1.0) - 2.0, 30.0);
         marker(cx, pill, lift, self.pill);
         labels(cx, pill, (Vec2::new(11.8, 8.2) + give) * lift, lift, 0.0, &n.children, &n.children);
     }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let w = self.cell(cx.size.width);
+        let last = self.choice.count.saturating_sub(1);
+        let place = move |i: usize| if n.rtl { last.saturating_sub(i) as f64 } else { i as f64 };
+        let cell = move |i: usize| Rect::new(w * place(i), 0.0, w * (place(i) + 1.0), 32.0);
+        let state = if self.disabled { AccessibilityTraits::IS_DISABLED } else { AccessibilityTraits::default() };
+        for mut group in cx.collect(|cx| cx.container(n, ContainerKind::Group, |cx| self.choice.access(n, 0, self.selected, state, cell, cx))) {
+            group.label.clone_from(&self.name);
+            cx.push(group);
+        }
+    }
     fn gesture(&self, n: &Node) -> Option<Gesture> {
         let w = self.cell(n.frame.width());
-        Some(self.choice.gesture(&self.slide, false, move |x| x / w - 0.5))
+        let (rtl, total) = (n.rtl, n.frame.width());
+        Some(self.choice.gesture(&self.slide, false, move |x| if rtl { total - x } else { x } / w - 0.5))
     }
 }
 
@@ -281,7 +303,7 @@ const BAND: f64 = 34.0;
 /// A band across the middle of one or several wheels.
 pub(crate) struct BandEl(pub [f32; 4]);
 pub(crate) fn band_color(cx: &BuildCx) -> [f32; 4] {
-    Color::light_dark(Color::BLACK.opacity(0.05), Color::WHITE.opacity(0.1)).resolve(cx.env.scheme)
+    Color::light_dark(Color::BLACK.opacity(0.05), Color::WHITE.opacity(0.1)).resolve(cx.env.look())
 }
 impl Element for BandEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
@@ -327,6 +349,8 @@ pub(crate) type WheelText = Rc<dyn Fn(i64) -> String>;
 /// Rows of text on a wheel, for numbers from a range.
 #[derive(Clone)]
 pub(crate) struct Wheel {
+    /// What it is for, to be spoken.
+    pub name: &'static str,
     pub index: i64,
     pub range: std::ops::Range<i64>,
     pub text: WheelText,
@@ -337,8 +361,9 @@ pub(crate) struct Wheel {
 component!([] Wheel, |this, cx| {
     let state = (*cx.local(|| Rc::new(WheelState::default()))).clone();
     state.show(this.index, this.range.start, this.range.end - this.range.start);
-    let look = WheelLook { color: Color::PRIMARY.resolve(cx.env.scheme), width: Some(this.width), alignment: this.alignment };
-    cx.push(WheelEl { state, content: WheelContent::Text(this.text), choose: this.choose, look }, vec![]);
+    let look = WheelLook { color: Color::PRIMARY.resolve(cx.env.look()), width: Some(this.width), alignment: this.alignment };
+    let name = spoken(this.name, &cx.env.locale, &[]);
+    cx.push(WheelEl { state, name, disabled: cx.env.disabled, content: WheelContent::Text(this.text), choose: this.choose, look }, vec![]);
 });
 
 enum WheelContent {
@@ -352,6 +377,8 @@ struct WheelLook {
 }
 struct WheelEl {
     state: Rc<WheelState>,
+    name: String,
+    disabled: bool,
     content: WheelContent,
     choose: Rc<dyn Fn(i64)>,
     look: WheelLook,
@@ -370,7 +397,8 @@ impl WheelEl {
             WheelContent::Text(text) => {
                 let font = Font::system(if magnified { WHEEL_FONT * MAGNIFIED } else { WHEEL_FONT }).monospaced_digit();
                 let layout = cx.text.layout(&[ShapedSpan { text: text(self.state.first.get() + row), font }], None, 1, TextAlignment::Leading);
-                let x = (cx.size.width - 12.0 - layout.size.width) * self.look.alignment.0 + 6.0 - cx.size.width / 2.0;
+                let side = if n.rtl { 1.0 - self.look.alignment.0 } else { self.look.alignment.0 };
+                let x = (cx.size.width - 12.0 - layout.size.width) * side + 6.0 - cx.size.width / 2.0;
                 let mut color = self.look.color;
                 color[3] *= alpha as f32;
                 for run in &layout.runs {
@@ -381,7 +409,35 @@ impl WheelEl {
         }
     }
 }
+impl WheelEl {
+    /// The row in the middle, once it rests.
+    fn row(&self) -> i64 {
+        let scroll = &self.state.scroll;
+        self.state.selected.get().map_or((scroll.offset.get() / TURN).round() as i64, |s| s - self.state.first.get())
+    }
+}
 impl Element for WheelEl {
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let (row, count, first) = (self.row(), self.state.count.get(), self.state.first.get());
+        let mut e = cx.element(n);
+        e.label.clone_from(&self.name);
+        e.value = match &self.content {
+            WheelContent::Text(text) => text(first + row),
+            WheelContent::Views => combine(cx.element(n), cx.collect(|cx| n.access_some((row as usize)..(row as usize + 1).min(n.children.len()), cx))).label,
+        };
+        if self.disabled {
+            e.traits.insert(AccessibilityTraits::IS_DISABLED);
+        } else {
+            let choose = self.choose.clone();
+            e.adjust = Some(Rc::new(move |direction| {
+                let to = if direction == AccessibilityAdjustmentDirection::Increment { row + 1 } else { row - 1 };
+                if (0..count).contains(&to) {
+                    choose(first + to);
+                }
+            }));
+        }
+        cx.push(e);
+    }
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         let width = self.look.width.or(p.width.filter(|w| w.is_finite())).unwrap_or(320.0);
         Size::new(width, p.height.filter(|h| h.is_finite()).map_or(WHEEL, |h| h.clamp(0.0, WHEEL)))

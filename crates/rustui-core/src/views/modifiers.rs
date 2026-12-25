@@ -1,7 +1,8 @@
 //! Modifiers: methods available on every view. As in SwiftUI, order matters.
 
-use super::shapes::Paint;
+use super::shapes::{Paint, on_screen};
 use super::*;
+use crate::accessibility::AccessCx;
 use crate::animation::{Animation, Transition};
 use crate::editing::{FocusLink, KeyboardType, SubmitLabel, TextContentType, TextInputAutocapitalization};
 use crate::element::*;
@@ -130,7 +131,7 @@ impl Frame {
             return child;
         }
         let (lo, hi) = (min.unwrap_or(child), max.unwrap_or(child));
-        p.unwrap_or(child).min(hi.max(lo)).max(lo.min(hi))
+        p.unwrap_or(child).min(hi.max(lo)).max(lo.min(hi)).max(min.unwrap_or(0.0))
     }
     fn child_proposal(&self, p: Proposal) -> Proposal {
         Proposal {
@@ -317,6 +318,11 @@ impl Element for Opacity {
     fn ignores_hits(&self) -> bool {
         self.0 <= 0.0
     }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        if self.0 > 0.0 {
+            n.access_children(cx);
+        }
+    }
     fn is_modifier(&self) -> bool {
         true
     }
@@ -338,15 +344,19 @@ impl Element for Transform {
     fn animatable(&self, out: &mut Vec<f64>) {
         out.extend([self.offset.x, self.offset.y, self.scale.x, self.scale.y, self.degrees]);
     }
-    fn child_transform(&self, _: &Node, size: Size, data: &[f64]) -> Affine {
+    fn child_transform(&self, n: &Node, size: Size, data: &[f64]) -> Affine {
         let own = [self.offset.x, self.offset.y, self.scale.x, self.scale.y, self.degrees];
         let d = if data.len() == 5 { data } else { &own };
-        let c = self.anchor.point(size).to_vec2();
+        let mut c = self.anchor.point(size).to_vec2();
+        let side = if n.rtl { -1.0 } else { 1.0 };
+        if n.rtl {
+            c.x = size.width - c.x;
+        }
         // A zero scale would not be invertible for hit testing.
         let nonzero = |v: f64| if v.abs() < 1e-4 { 1e-4 } else { v };
-        Affine::translate((d[0], d[1]))
+        Affine::translate((d[0] * side, d[1]))
             * Affine::translate(c)
-            * Affine::rotate(d[4].to_radians())
+            * Affine::rotate(d[4].to_radians() * side)
             * Affine::scale_non_uniform(nonzero(d[2]), nonzero(d[3]))
             * Affine::translate(-c)
     }
@@ -374,7 +384,7 @@ impl<S: Shape> Element for Clip<S> {
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let shape = if cx.data.is_empty() { self.0.clone() } else { self.0.with_animatable_data(&cx.data) };
-        cx.push_clip(shape.path(cx.bounds()));
+        cx.push_clip(on_screen(&shape, cx.bounds(), n.rtl));
         n.paint_children(cx);
         cx.pop();
     }
@@ -483,6 +493,26 @@ pub(crate) struct GestureEl(pub Gesture);
 impl Element for GestureEl {
     fn gesture(&self, _: &Node) -> Option<Gesture> {
         Some(self.0.clone())
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+struct DragEl {
+    changed: Rc<dyn Fn(DragValue)>,
+    ended: Rc<dyn Fn(DragValue)>,
+}
+impl Element for DragEl {
+    fn gesture(&self, n: &Node) -> Option<Gesture> {
+        // From the leading edge, like the offset it is often used for.
+        let (rtl, width) = (n.rtl, n.frame.width());
+        let turned = move |f: &Rc<dyn Fn(DragValue)>| -> Rc<dyn Fn(DragValue)> {
+            let f = f.clone();
+            if rtl { Rc::new(move |v| f(v.mirrored(width))) } else { f }
+        };
+        let drag = Drag { axis: None, min_distance: 10.0, leading_edge: None, changed: turned(&self.changed), ended: turned(&self.ended) };
+        Some(Gesture { drag: Some(drag), ..Gesture::default() })
     }
     fn is_modifier(&self) -> bool {
         true
@@ -663,6 +693,24 @@ impl BuildCx<'_> {
     }
 }
 
+/// What opens over the screen, which starts from the side that this view does.
+pub(super) fn directed(cx: &BuildCx, nodes: Vec<Node>) -> Vec<Node> {
+    let rtl = cx.env.direction.is_rtl();
+    nodes.into_iter().map(|n| Node::new(n.id.child("direction"), DirectionEl { rtl }, vec![n])).collect()
+}
+/// Lays out its content with the leading edge on either side.
+struct DirectionEl {
+    rtl: bool,
+}
+impl Element for DirectionEl {
+    fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
+        cx.with_direction(size, self.rtl, |cx| n.children[0].place(Point::ZERO, p, cx));
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
 /// Supplies a value to the views below.
 struct Given<V, T> {
     content: V,
@@ -675,6 +723,10 @@ impl<V: Clone, T> Clone for Given<V, T> {
 }
 primitive!([V: View, T: PartialEq + 'static] Given<V, T>, |this, cx| {
     let key = TypeId::of::<T>();
+    if let Some(direction) = (&*this.value as &dyn std::any::Any).downcast_ref::<LayoutDirection>() {
+        let element = DirectionEl { rtl: direction.is_rtl() };
+        return cx.with_env(|e| e.direction = *direction, |cx| this.content.element(element).build(cx));
+    }
     if Env::is_builtin(key) {
         return cx.with_env(|e| e.insert(this.value, key), |cx| this.content.build(cx));
     }
@@ -858,6 +910,9 @@ pub trait ViewExt: View {
         tab_view_style(style: TabViewStyle) |e| e.tab_view_style = style;
         /// Leaves out the labels of controls that are next to them.
         labels_hidden() |e| e.labels_hidden = true;
+        /// Sets the text size, or a range such as `..=.xxxLarge` that the
+        /// user's text size is kept in.
+        dynamic_type_size(sizes: impl IntoDynamicTypeSizes) |e| e.settings.dynamic_type_size = sizes.nearest(e.settings.dynamic_type_size);
         /// Overrides the appearance for this view and what it contains.
         color_scheme(scheme: ColorScheme) |e| e.scheme = scheme;
     }
@@ -952,8 +1007,7 @@ pub trait ViewExt: View {
     }
     /// Follows a finger once it has moved 10 points.
     fn on_drag_gesture(self, changed: impl Fn(DragValue) + 'static, ended: impl Fn(DragValue) + 'static) -> impl View {
-        let drag = Drag { axis: None, min_distance: 10.0, leading_edge: None, changed: Rc::new(changed), ended: Rc::new(ended) };
-        self.element(GestureEl(Gesture { drag: Some(drag), ..Gesture::default() }))
+        self.element(DragEl { changed: Rc::new(changed), ended: Rc::new(ended) })
     }
     fn allows_hit_testing(self, enabled: bool) -> impl View {
         self.element(HitTesting(enabled))
@@ -1321,7 +1375,7 @@ struct ShadowModified<V> {
     shadow: Shadow,
 }
 primitive!([V: View] ShadowModified<V>, |this, cx| {
-    let color = this.shadow.color.resolve(cx.env.scheme);
+    let color = this.shadow.color.resolve(cx.env.look());
     this.content.element(ShadowEl { shadow: this.shadow, color }).build(cx);
 });
 #[derive(Clone)]
@@ -1331,6 +1385,6 @@ struct BorderModified<V> {
     width: f64,
 }
 primitive!([V: View] BorderModified<V>, |this, cx| {
-    let paint = Paint::new(&this.fill, cx.env.scheme);
+    let paint = Paint::new(&this.fill, cx.env.look());
     this.content.element(Border { paint, width: this.width }).build(cx);
 });

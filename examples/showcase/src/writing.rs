@@ -80,7 +80,7 @@ impl View for WritingScreen {
                     }
                 }
                 Section("Long text") {
-                    TextEditor(text: $notes).frame(height: 150)
+                    TextEditor(text: $notes).accessibilityLabel("Notes").frame(height: 150)
                 }
                 Section("Keyboards") {
                     TextField("One-time code", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode)

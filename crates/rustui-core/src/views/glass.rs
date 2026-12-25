@@ -3,6 +3,7 @@
 use super::modifiers::ElementExt;
 use super::shapes::solid;
 use super::*;
+use crate::accessibility::{AccessCx, AccessibilityTraits, combine};
 use crate::animation::Animation;
 use crate::element::*;
 use crate::geometry::*;
@@ -59,6 +60,9 @@ impl GlassOutline {
     }
 }
 impl Shape for GlassOutline {
+    fn mirrors(&self) -> bool {
+        false
+    }
     fn path(&self, rect: Rect) -> BezPath {
         match *self {
             Self::Capsule => Capsule().path(rect),
@@ -95,20 +99,39 @@ pub(crate) struct Look {
     /// Marks the selected item of a bar.
     pub mark: Option<(Rect, f32)>,
     pub tint: [f32; 4],
+    /// Lets nothing through.
+    pub opaque: bool,
+    /// Has a line around it, so that it stands out.
+    pub outlined: bool,
+    /// Does not stretch or lean.
+    pub still: bool,
 }
 impl Look {
-    pub fn new(glass: Glass, scheme: ColorScheme) -> Self {
-        let tone = match (glass.clear, scheme) {
+    pub fn new(glass: Glass, appearance: impl Into<Appearance>) -> Self {
+        let look = appearance.into();
+        let tone = match (glass.clear && !look.reduce_transparency, look.scheme) {
             (true, _) => GlassTone::Clear,
             (_, ColorScheme::Light) => GlassTone::Light,
             (_, ColorScheme::Dark) => GlassTone::Dark,
         };
-        let tint = glass.tint.map_or([0.0; 4], |t| t.resolve(scheme));
-        Look { tone, clarity: if glass.clear { 1.0 } else { 0.32 }, refraction: 1.0, shadow: true, light: 0.0, mark: None, tint }
+        let tint = glass.tint.map_or([0.0; 4], |t| t.resolve(look));
+        let (opaque, outlined) = (look.reduce_transparency, look.contrast == ColorSchemeContrast::Increased || look.reduce_transparency);
+        Look {
+            opaque,
+            outlined,
+            still: look.reduce_motion,
+            tone,
+            clarity: if glass.clear { 1.0 } else { 0.32 },
+            refraction: 1.0,
+            shadow: true,
+            light: 0.0,
+            mark: None,
+            tint,
+        }
     }
     /// Sheets and alerts, which show no detail of what is behind them.
-    pub fn frosted(scheme: ColorScheme) -> Self {
-        Look { clarity: 0.0, ..Self::new(Glass::REGULAR, scheme) }
+    pub fn frosted(appearance: impl Into<Appearance>) -> Self {
+        Look { clarity: 0.0, ..Self::new(Glass::REGULAR, appearance) }
     }
 }
 
@@ -137,11 +160,45 @@ impl PaintCx<'_> {
         }
     }
 
+    /// What stands for glass when the user wants nothing transparent.
+    fn push_pane(&mut self, look: Look, shapes: &[GlassShape], shadow: f64) {
+        let dark = matches!(look.tone, GlassTone::Dark);
+        let color = if dark { [0.078, 0.078, 0.082, 1.0] } else { [1.0; 4] };
+        for s in shapes {
+            let path = s.rect.to_rounded_rect(s.radius).to_path(0.05);
+            if look.shadow {
+                let color = [0.0, 0.0, 0.0, shadow as f32];
+                self.scene.ops.push(DrawOp::Shadow { rect: s.rect + Vec2::new(0.0, 4.0), radius: s.radius, blur: 20.0, color, transform: s.transform });
+            }
+            for c in [color, s.tint].into_iter().filter(|c| c[3] > 0.0) {
+                self.scene.ops.push(DrawOp::Fill { path: path.clone(), brush: solid(c), transform: s.transform });
+            }
+        }
+        if let (Some((r, alpha)), Some(s)) = (look.mark.filter(|m| m.1 > 0.0), shapes.first()) {
+            let v = if dark { 0.0 } else { 0.93 };
+            let path = r.to_rounded_rect(r.height() / 2.0).to_path(0.05);
+            self.scene.ops.push(DrawOp::Fill { path, brush: solid([v, v, v, alpha]), transform: s.transform });
+        }
+    }
+    /// A line around pieces of glass, inside their edge.
+    fn outline_glass(&mut self, look: Look, shapes: &[GlassShape]) {
+        let color = if matches!(look.tone, GlassTone::Dark) { [1.0, 1.0, 1.0, 0.22] } else { [0.0, 0.0, 0.0, 0.3] };
+        for s in shapes {
+            let path = s.rect.inset(-0.25).to_rounded_rect((s.radius - 0.25).max(0.0)).to_path(0.05);
+            self.scene.ops.push(DrawOp::Stroke { path, width: 0.5, brush: solid(color), transform: s.transform });
+        }
+    }
+
     pub(crate) fn push_glass(&mut self, look: Look, shapes: Vec<GlassShape>, blend: f64) {
         let height = shapes.iter().map(|s| s.rect.width().min(s.rect.height())).fold(0.0, f64::max);
         // Larger panes float higher.
         let mix = |t: f64, a: f64, b: f64| a + (b - a) * t.clamp(0.0, 1.0);
         let shadow = if height < 120.0 { mix((height - 62.0) / 58.0, 0.012, 0.055) } else { mix((height - 120.0) / 80.0, 0.055, 0.08) };
+        if look.opaque {
+            self.push_pane(look, &shapes, shadow);
+            return self.outline_glass(look, &shapes);
+        }
+        let outlined = look.outlined.then(|| shapes.clone());
         let layer = GlassLayer {
             shapes,
             blend,
@@ -154,6 +211,9 @@ impl PaintCx<'_> {
             opacity: 1.0,
         };
         self.scene.ops.push(DrawOp::Glass(Rc::new(layer)));
+        if let Some(shapes) = outlined {
+            self.outline_glass(look, &shapes);
+        }
     }
 }
 
@@ -230,8 +290,8 @@ pub struct GlassModified<V> {
 }
 primitive!([V: View] GlassModified<V>, |this, cx| {
     let touch = this.glass.interactive.then(|| (*cx.local(|| Rc::new(Touch::default()))).clone());
-    let look = Look::new(this.glass, cx.env.scheme);
-    let grey = this.glass.accent.then(|| super::controls::INACTIVE_GLASS.resolve(cx.env.scheme));
+    let look = Look::new(this.glass, cx.env.look());
+    let grey = this.glass.accent.then(|| super::controls::INACTIVE_GLASS.resolve(cx.env.look()));
     this.content.element(GlassEl { look, grey, outline: this.outline, touch }).build(cx);
 });
 struct GlassEl {
@@ -260,7 +320,8 @@ impl Element for GlassEl {
             return n.paint_children(cx);
         };
         let lift = touch.step(cx);
-        cx.with_transform(touch.transform(bounds.size(), lift), |cx| {
+        let give = if look.still { Affine::IDENTITY } else { touch.transform(bounds.size(), lift) };
+        cx.with_transform(give, |cx| {
             cx.glass(look, bounds, radius, Some((lift, touch.at.get())));
             n.paint_children(cx);
         });
@@ -479,7 +540,10 @@ impl Slide {
     }
     /// How much a lens of `height`, whose positions are `step` points apart,
     /// grows sideways and upwards because it moves.
-    pub fn give(&self, cx: &mut PaintCx, step: f64, height: f64) -> Vec2 {
+    pub fn give(&self, cx: &mut PaintCx, step: f64, height: f64, still: bool) -> Vec2 {
+        if still {
+            return Vec2::ZERO;
+        }
         let mut w = self.wobble.get();
         w.step(self.position() * step, now());
         if w.stretch.abs() < 0.004 && w.change.abs() < 0.05 {
@@ -501,6 +565,10 @@ impl Slide {
             }
             request_repaint();
         }
+    }
+    /// Where it is going to rest.
+    pub fn target(&self) -> f64 {
+        self.at.get().map_or(0.0, |t| t.to)
     }
     pub fn position(&self) -> f64 {
         self.at.get().map_or(0.0, |t| t.value().0)
@@ -529,6 +597,24 @@ pub(crate) struct Choice {
 impl Choice {
     pub fn binding(count: usize, selection: Binding<usize>) -> Self {
         Choice { count, choose: Rc::new(move |i| selection.set(i)), tap: None }
+    }
+    /// One element for each choice, with a label from the children of `n` that
+    /// start at `first`.
+    pub fn access(&self, n: &Node, first: usize, selected: Option<usize>, traits: AccessibilityTraits, cell: impl Fn(usize) -> Rect, cx: &mut AccessCx) {
+        for i in 0..self.count {
+            let Some(label) = n.children.get(first + i) else { return };
+            let parts = cx.collect(|cx| n.access_some([first + i], cx));
+            let mut e = combine(cx.element_at(label.id, cell(i)), parts);
+            e.traits = traits | AccessibilityTraits::IS_BUTTON;
+            if selected == Some(i) {
+                e.traits.insert(AccessibilityTraits::IS_SELECTED);
+            }
+            if !traits.contains(AccessibilityTraits::IS_DISABLED) {
+                let choose = self.tap.clone().unwrap_or(self.choose.clone());
+                e.activate = Some(Rc::new(move || choose(i)));
+            }
+            cx.push(e);
+        }
     }
     /// Tapping or dragging across `count` cells. `position` turns a place into
     /// a fractional index. With `flies`, the marker comes to a finger that

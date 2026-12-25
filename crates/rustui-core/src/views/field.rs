@@ -4,6 +4,7 @@ use super::glass::lens;
 use super::scroll::{ScrollEl, ScrollState};
 use super::shapes::{smooth_rect, solid};
 use super::*;
+use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::animation::Animation;
 use crate::editing::{EditCommand, Editor, HeldEnd, InputTraits, Placement, Setup, has_system_menu};
 use crate::element::*;
@@ -89,11 +90,12 @@ component!([] TextField, |this, cx| {
     let (env, id) = (cx.env.clone(), cx.id);
     let font = env.resolved_font();
     let scope = cx.store.scope(id);
+    let align = env.text_alignment.on_screen(env.direction);
     let setup = Setup {
         scope,
         value: this.text,
         font,
-        align: env.text_alignment,
+        align,
         traits: InputTraits { secure: this.secure, multiline: this.kind != Kind::Line, ..env.input },
         submit: env.submit.clone(),
         links: env.focus_links.clone(),
@@ -124,10 +126,10 @@ component!([] TextField, |this, cx| {
         text: editor.text(),
         focused,
         placeholder: ShapedSpan { text: this.placeholder.resolve(&env.locale), font },
-        color: color.resolve(env.scheme),
-        faint: Color::TERTIARY.resolve(env.scheme),
+        color: color.resolve(env.look()),
+        faint: Color::TERTIARY.resolve(env.look()),
         colors,
-        align: env.text_alignment,
+        align,
         wraps: this.kind != Kind::Line,
     };
     let text = Node::new(id.child("text"), text, vec![]);
@@ -144,13 +146,14 @@ component!([] TextField, |this, cx| {
     };
     let el = FieldEl {
         editor: editor.clone(),
+        label: this.placeholder.resolve(&env.locale),
         kind: this.kind,
         inset,
         line: font.line_height,
         lines: (env.min_lines, env.line_limit),
         disabled: env.disabled,
         on_focus: this.on_focus,
-        border: bordered.then(|| (Color::SEPARATOR.resolve(env.scheme), Color::SYSTEM_BACKGROUND.resolve(env.scheme))),
+        border: bordered.then(|| (Color::SEPARATOR.resolve(env.look()), Color::SYSTEM_BACKGROUND.resolve(env.look()))),
     };
     cx.push(el, vec![inside]);
     if focused {
@@ -170,7 +173,7 @@ struct Colors {
 }
 impl Colors {
     fn new(env: &crate::env::Env) -> Self {
-        let c = env.tint.resolve(env.scheme);
+        let c = env.tint.resolve(env.look());
         let tinted = Colors { caret: c, handle: c, selection: [c[0], c[1], c[2], c[3] * 0.2], underline: c };
         // Lists and forms have blues of their own.
         if !env.in_list || env.tint != Color::BLUE {
@@ -187,6 +190,7 @@ impl Colors {
 /// The frame of a field, which takes its touches.
 struct FieldEl {
     editor: Rc<Editor>,
+    label: String,
     kind: Kind,
     inset: (f64, f64),
     /// Height of a line.
@@ -233,6 +237,22 @@ impl Element for FieldEl {
         }
         self.editor.frame.set(cx.transform);
         n.paint_children(cx);
+    }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let mut e = cx.element(n);
+        e.label.clone_from(&self.label);
+        e.value = self.editor.shown(&self.editor.text());
+        e.field = Some(self.editor.clone());
+        if self.disabled {
+            e.traits.insert(AccessibilityTraits::IS_DISABLED);
+        } else {
+            let (editor, on_focus) = (self.editor.clone(), self.on_focus.clone());
+            e.activate = Some(Rc::new(move || {
+                editor.focus();
+                on_focus.iter().for_each(|f| f());
+            }));
+        }
+        cx.push(e);
     }
     fn gesture(&self, _: &Node) -> Option<Gesture> {
         if self.disabled {
@@ -430,7 +450,7 @@ fn tools(cx: &mut BuildCx, editor: Rc<Editor>, colors: Colors) -> Node {
         let outer = std::mem::replace(&mut cx.env, Rc::new(env));
         let items = cx.collect("edit menu", |cx| items.build(cx));
         cx.env = outer;
-        let menu = MenuEl { editor: editor.clone(), look: Look::new(Glass::REGULAR, cx.env.scheme), at: Cell::default(), top: Cell::default() };
+        let menu = MenuEl { editor: editor.clone(), look: Look::new(Glass::REGULAR, cx.env.look()), at: Cell::default(), top: Cell::default() };
         children.push(Node::new(id.child("menu"), menu, items));
     }
     Node::new(id, ToolsEl { editor, colors }, children)
@@ -468,6 +488,9 @@ struct HandleEl {
     which: Option<HeldEnd>,
 }
 impl Element for HandleEl {
+    fn mirrors(&self) -> bool {
+        false
+    }
     fn measure(&self, _: &Node, _: Proposal, _: &mut LayoutCx) -> Size {
         Size::ZERO
     }
@@ -577,6 +600,9 @@ impl ToolsEl {
     }
 }
 impl Element for ToolsEl {
+    fn mirrors(&self) -> bool {
+        false
+    }
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         p.or_default()
     }
@@ -599,6 +625,9 @@ struct MenuEl {
     top: Cell<f64>,
 }
 impl Element for MenuEl {
+    fn mirrors(&self) -> bool {
+        false
+    }
     fn measure(&self, _: &Node, _: Proposal, _: &mut LayoutCx) -> Size {
         Size::ZERO
     }

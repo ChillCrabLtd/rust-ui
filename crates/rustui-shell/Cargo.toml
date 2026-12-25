@@ -15,7 +15,7 @@ objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "objc2"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSDictionary", "NSObjCRuntime", "NSRange", "NSString", "NSUndoManager"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
-    "std", "objc2-core-foundation", "NSText", "UIEditMenuInteraction", "UIInteraction", "UIResponder", "UITextInput", "UITextInputTraits", "UIView",
+    "std", "objc2-core-foundation", "NSText", "UIAccessibility", "UIAccessibilityConstants", "UIAccessibilityContainer", "UIAccessibilityCustomAction", "UIAccessibilityElement", "UIAccessibilityIdentification", "UIContentSizeCategory", "UIEvent", "UIGeometry", "UIEditMenuInteraction", "UIInteraction", "UIResponder", "UITextInput", "UITextInputTraits", "UIView",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

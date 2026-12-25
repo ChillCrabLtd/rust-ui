@@ -172,7 +172,7 @@ impl View for OwnState {
         let runs = count(&self.runs);
         ui! {
             Card(self.title, runs) {
-                Slider(value: $width, in: 20.0..=250.0)
+                Slider(value: $width, in: 20.0..=250.0).accessibilityLabel("Width")
                 Capsule().fill(.orange).frame(width: self.width.get(), height: 12)
             }
         }
@@ -319,7 +319,7 @@ impl View for TreeScreen {
         ui! {
             Form {
                 Section("Down: an environment key", footer: "The second bar has no value of its own, and uses the default.") {
-                    Slider(value: $density, in: 0.3..=2.0)
+                    Slider(value: $density, in: 0.3..=2.0).accessibilityLabel("Density")
                     VStack(alignment: .leading) {
                         DensityBar().environment(Density, self.density.get())
                         DensityBar()

@@ -1,0 +1,507 @@
+//! What is on screen, in words: the tree that VoiceOver reads, that UI tests
+//! search, and that the audit checks.
+//!
+//! Nothing here runs until something asks [`Host::accessibility`]. Elements
+//! then describe themselves the way they paint themselves, from the front
+//! screen only, and with everything where it is once animations have ended.
+
+use crate::editing::Editor;
+use crate::element::*;
+use crate::geometry::*;
+use crate::host::Host;
+use crate::resource::LocalizedStringResource;
+use crate::state;
+use crate::style::{Axis, DynamicTypeSize};
+use crate::views::Scroller;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+pub use crate::element::Id;
+
+/// What an element is and does, for [`accessibility_add_traits`].
+///
+/// [`accessibility_add_traits`]: crate::views::AccessibilityExt::accessibility_add_traits
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct AccessibilityTraits(u32);
+macro_rules! traits {
+    ($($(#[$doc:meta])* $name:ident = $bit:literal),* $(,)?) => {
+        impl AccessibilityTraits { $($(#[$doc])* pub const $name: Self = Self(1 << $bit);)* }
+        impl std::fmt::Debug for AccessibilityTraits {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let names = [$((stringify!($name), Self::$name)),*];
+                let own: Vec<&str> = names.iter().filter(|n| self.contains(n.1)).map(|n| n.0).collect();
+                write!(f, "[{}]", own.join(" "))
+            }
+        }
+    };
+}
+traits! {
+    IS_BUTTON = 0, IS_HEADER = 1, IS_SELECTED = 2, IS_LINK = 3, IS_SEARCH_FIELD = 4, IS_IMAGE = 5, PLAYS_SOUND = 6, IS_KEYBOARD_KEY = 7,
+    IS_STATIC_TEXT = 8, IS_SUMMARY_ELEMENT = 9, UPDATES_FREQUENTLY = 10, STARTS_MEDIA_SESSION = 11, ALLOWS_DIRECT_INTERACTION = 12,
+    CAUSES_PAGE_TURN = 13, IS_MODAL = 14, IS_TOGGLE = 15, IS_TAB_BAR = 16,
+    /// Cannot be used now, as with `.disabled(true)`.
+    IS_DISABLED = 17,
+}
+impl AccessibilityTraits {
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+    pub fn insert(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+    pub fn remove(&mut self, other: Self) {
+        self.0 &= !other.0;
+    }
+}
+impl std::ops::BitOr for AccessibilityTraits {
+    type Output = Self;
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+impl<const N: usize> From<[AccessibilityTraits; N]> for AccessibilityTraits {
+    fn from(all: [AccessibilityTraits; N]) -> Self {
+        all.into_iter().fold(Self::default(), |a, b| a | b)
+    }
+}
+
+/// Which way an adjustable element is changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessibilityAdjustmentDirection {
+    Increment,
+    Decrement,
+}
+
+/// What a container is to someone who cannot see it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContainerKind {
+    /// Views that belong together.
+    #[default]
+    Group,
+    /// Something that scrolls.
+    Scroll,
+    /// A screen, sheet or menu that hides what is behind it.
+    Modal,
+}
+
+/// Something VoiceOver can stop at, or a container of such elements.
+#[derive(Clone)]
+pub struct AccessibilityNode {
+    /// The same for as long as the view exists.
+    pub id: Id,
+    /// `None` for an element, which has no children.
+    pub container: Option<ContainerKind>,
+    /// In the window, wherever it is scrolled to.
+    pub frame: Rect,
+    /// Where to touch it, when that is not in the middle.
+    pub point: Option<Point>,
+    pub label: String,
+    pub value: String,
+    pub hint: String,
+    pub identifier: String,
+    pub traits: AccessibilityTraits,
+    pub children: Vec<AccessibilityNode>,
+    /// The text field that this is.
+    pub field: Option<Rc<Editor>>,
+    pub(crate) activate: Option<Rc<dyn Fn()>>,
+    pub(crate) adjust: Option<Rc<dyn Fn(AccessibilityAdjustmentDirection)>>,
+    pub(crate) escape: Option<Rc<dyn Fn()>>,
+    pub(crate) magic_tap: Option<Rc<dyn Fn()>>,
+    pub(crate) actions: Vec<(String, Rc<dyn Fn()>)>,
+    /// Told when VoiceOver comes and goes, and whether it is wanted here.
+    pub(crate) focus: Vec<crate::editing::FocusLink>,
+    /// The scroll views around it, outermost first, or the one that it is.
+    pub(crate) scrollers: Vec<Scroller>,
+    pub(crate) priority: f64,
+}
+impl AccessibilityNode {
+    fn new(id: Id, frame: Rect) -> Self {
+        AccessibilityNode {
+            id,
+            container: None,
+            frame,
+            point: None,
+            label: String::new(),
+            value: String::new(),
+            hint: String::new(),
+            identifier: String::new(),
+            traits: AccessibilityTraits::default(),
+            children: Vec::new(),
+            field: None,
+            activate: None,
+            adjust: None,
+            escape: None,
+            magic_tap: None,
+            actions: Vec::new(),
+            focus: Vec::new(),
+            scrollers: Vec::new(),
+            priority: 0.0,
+        }
+    }
+    pub fn is_element(&self) -> bool {
+        self.container.is_none()
+    }
+    pub fn is_adjustable(&self) -> bool {
+        self.adjust.is_some()
+    }
+    /// Whether activating it does something without a touch.
+    pub fn is_activatable(&self) -> bool {
+        self.activate.is_some()
+    }
+    /// The part that is not scrolled out of sight.
+    pub fn visible_frame(&self) -> Rect {
+        self.scrollers.iter().fold(self.frame, |r, s| r.intersect(s.window()))
+    }
+    /// The names of its custom actions.
+    pub fn actions(&self) -> impl Iterator<Item = &str> {
+        self.actions.iter().map(|a| &a.0[..])
+    }
+    /// This and everything in it, in reading order.
+    pub fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a AccessibilityNode)) {
+        f(self);
+        self.children.iter().for_each(|c| c.walk(f));
+    }
+    /// Calls `f` for every element in it, or for itself.
+    pub(crate) fn each(&mut self, f: &mut dyn FnMut(&mut AccessibilityNode)) {
+        if self.is_element() { f(self) } else { self.children.iter_mut().for_each(|c| c.each(f)) }
+    }
+    /// What differs when VoiceOver has to look at the screen again.
+    fn same_place(&self, other: &Self) -> bool {
+        (self.id, &self.label, self.traits, self.container) == (other.id, &other.label, other.traits, other.container)
+            && (self.frame.origin().distance(other.frame.origin()) < 0.5 && (self.frame.size() - other.frame.size()).to_vec2().hypot() < 0.5)
+            && self.children.len() == other.children.len()
+            && self.children.iter().zip(&other.children).all(|(a, b)| a.same_place(b))
+    }
+}
+
+/// Everything on screen as of one frame.
+#[derive(Clone)]
+pub struct AccessibilityTree {
+    pub nodes: Vec<AccessibilityNode>,
+    /// Which screen this is. It changes with the tab, the page and what is
+    /// presented, and not with what happens on them.
+    pub screen: Id,
+}
+impl AccessibilityTree {
+    pub fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a AccessibilityNode)) {
+        self.nodes.iter().for_each(|n| n.walk(f));
+    }
+    /// The elements in reading order, without the containers.
+    pub fn elements(&self) -> Vec<&AccessibilityNode> {
+        let mut out = Vec::new();
+        self.walk(&mut |n| out.extend(n.is_element().then_some(n)));
+        out
+    }
+    pub fn node(&self, id: Id) -> Option<&AccessibilityNode> {
+        self.find(|n| n.id == id)
+    }
+    /// The element with this identifier or, if there is none, this label.
+    pub fn element(&self, name: &str) -> Option<&AccessibilityNode> {
+        self.find(|n| n.identifier == name).or_else(|| self.find(|n| n.is_element() && n.label == name))
+    }
+    fn find(&self, matches: impl Fn(&AccessibilityNode) -> bool) -> Option<&AccessibilityNode> {
+        let mut found = None;
+        self.walk(&mut |n| {
+            if found.is_none() && matches(n) {
+                found = Some(n);
+            }
+        });
+        found
+    }
+    /// The container of a node, `None` at the top.
+    pub fn parent(&self, id: Id) -> Option<Id> {
+        self.find(|n| n.children.iter().any(|c| c.id == id)).map(|n| n.id)
+    }
+    /// Whether a screen reader can go on with what it knows from `other`.
+    pub fn same_layout(&self, other: &Self) -> bool {
+        self.nodes.len() == other.nodes.len() && self.nodes.iter().zip(&other.nodes).all(|(a, b)| a.same_place(b))
+    }
+    /// The element that an app wants VoiceOver to go to, and has not reached.
+    pub fn wanted_focus(&self, focused: Option<Id>) -> Option<Id> {
+        self.find(|n| Some(n.id) != focused && n.focus.iter().any(|l| (l.is_on)())).map(|n| n.id)
+    }
+}
+/// One line for each node, indented like the tree.
+impl std::fmt::Debug for AccessibilityTree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn line(n: &AccessibilityNode, depth: usize, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{:depth$}", "", depth = depth * 2)?;
+            match n.container {
+                Some(kind) => write!(f, "{kind:?} {:?}", n.label)?,
+                None => write!(f, "{:?} {:?}", n.label, n.traits)?,
+            }
+            for (name, text) in [("value", &n.value), ("hint", &n.hint), ("id", &n.identifier)] {
+                if !text.is_empty() {
+                    write!(f, " {name}={text:?}")?;
+                }
+            }
+            for a in n.actions() {
+                write!(f, " action={a:?}")?;
+            }
+            let r = n.frame;
+            writeln!(f, " ({:.0},{:.0} {:.0}x{:.0})", r.x0, r.y0, r.width(), r.height())?;
+            n.children.iter().try_for_each(|c| line(c, depth + 1, f))
+        }
+        self.nodes.iter().try_for_each(|n| line(n, 0, f))
+    }
+}
+
+/// What the user has chosen in the system's settings, for [`Host`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AccessibilitySettings {
+    pub dynamic_type_size: DynamicTypeSize,
+    pub reduce_motion: bool,
+    pub reduce_transparency: bool,
+    pub increase_contrast: bool,
+    pub bold_text: bool,
+    /// Whether VoiceOver, or something else that goes from element to element,
+    /// is running.
+    pub voice_over: bool,
+}
+
+/// Something a screen reader asks an element to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessibilityAction {
+    Activate,
+    Adjust(AccessibilityAdjustmentDirection),
+    /// The two-finger scrub, which goes back or closes something.
+    Escape,
+    /// The two-finger double tap, for the most important thing there is to do.
+    MagicTap,
+    /// One of [`AccessibilityNode::actions`].
+    Custom(usize),
+    /// Scrolls by a page, `true` for forward, along either axis if none is given.
+    ScrollPage(Option<Axis>, bool),
+    /// Scrolls until the element is on screen.
+    ScrollToVisible,
+    /// VoiceOver has come to the element, or left it.
+    Focus(bool),
+}
+
+/// Something to tell VoiceOver about.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AccessibilityNotification {
+    #[doc(hidden)]
+    Says(LocalizedStringResource),
+    /// Part of the screen is different now.
+    LayoutChanged,
+    /// A new screen has appeared.
+    ScreenChanged,
+}
+thread_local! {
+    static POSTED: RefCell<Vec<AccessibilityNotification>> = const { RefCell::new(Vec::new()) };
+}
+impl AccessibilityNotification {
+    pub const LAYOUT_CHANGED: Self = Self::LayoutChanged;
+    pub const SCREEN_CHANGED: Self = Self::ScreenChanged;
+    /// Has VoiceOver say something that is not on screen:
+    /// `AccessibilityNotification::Announcement("Saved").post()`.
+    #[allow(non_snake_case)]
+    pub fn Announcement(text: impl Into<LocalizedStringResource>) -> Self {
+        Self::Says(text.into())
+    }
+    pub fn post(self) {
+        POSTED.with_borrow_mut(|p| p.push(self));
+        state::request_repaint();
+    }
+}
+
+/// How the views in an element become one, for `.accessibilityElement(children:)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AccessibilityChildBehavior {
+    /// The element says nothing about them.
+    #[default]
+    Ignore,
+    /// They stay elements of their own, in a container.
+    Contain,
+    /// Their labels and actions are joined.
+    Combine,
+}
+impl AccessibilityChildBehavior {
+    pub const IGNORE: Self = Self::Ignore;
+    pub const CONTAIN: Self = Self::Contain;
+    pub const COMBINE: Self = Self::Combine;
+}
+
+/// Gathers what elements say about themselves.
+pub(crate) struct AccessCx {
+    transform: Affine,
+    /// The size of the node being asked.
+    pub size: Size,
+    out: Vec<AccessibilityNode>,
+    scrollers: Vec<Scroller>,
+    screen: Id,
+}
+impl AccessCx {
+    /// An element that takes the place of `n`, still without a label.
+    pub fn element(&self, n: &Node) -> AccessibilityNode {
+        self.element_at(n.id, Rect::from_origin_size(Point::ZERO, self.size))
+    }
+    /// An element in a part of the node being asked.
+    pub fn element_at(&self, id: Id, area: Rect) -> AccessibilityNode {
+        let mut e = AccessibilityNode::new(id, self.transform.transform_rect_bbox(area));
+        e.scrollers.clone_from(&self.scrollers);
+        e
+    }
+    pub fn push(&mut self, node: AccessibilityNode) {
+        self.out.push(node);
+    }
+    /// Gathers the elements that `f` finds into a list of their own.
+    pub fn collect(&mut self, f: impl FnOnce(&mut Self)) -> Vec<AccessibilityNode> {
+        let outer = std::mem::take(&mut self.out);
+        f(self);
+        std::mem::replace(&mut self.out, outer)
+    }
+    /// Puts what `f` finds into a container.
+    pub fn container(&mut self, n: &Node, kind: ContainerKind, f: impl FnOnce(&mut Self)) {
+        let mut group = self.element(n);
+        group.container = Some(kind);
+        group.children = sorted(self.collect(f));
+        self.out.push(group);
+    }
+    pub fn with_transform(&mut self, t: Affine, f: impl FnOnce(&mut Self)) {
+        let outer = self.transform;
+        self.transform *= t;
+        f(self);
+        self.transform = outer;
+    }
+    /// Remembers how to scroll to what `f` finds.
+    pub fn with_scroller(&mut self, make: impl FnOnce(Affine) -> Scroller, f: impl FnOnce(&mut Self)) {
+        self.scrollers.push(make(self.transform));
+        f(self);
+        self.scrollers.pop();
+    }
+    /// Says that this is another screen than one with another `key`.
+    pub fn screen(&mut self, key: impl std::hash::Hash) {
+        self.screen = self.screen.child(key);
+    }
+}
+/// Those with a higher priority come first; the rest stay as they are.
+fn sorted(mut nodes: Vec<AccessibilityNode>) -> Vec<AccessibilityNode> {
+    nodes.sort_by(|a, b| b.priority.total_cmp(&a.priority));
+    nodes
+}
+
+/// Makes one element out of several, the way SwiftUI does for buttons and
+/// `.accessibilityElement(children: .combine)`.
+pub(crate) fn combine(mut into: AccessibilityNode, parts: Vec<AccessibilityNode>) -> AccessibilityNode {
+    let mut all = Vec::new();
+    for mut p in sorted(parts) {
+        p.each(&mut |e| all.push(e.clone()));
+    }
+    // Pictures say nothing beside words.
+    let pictures = all.iter().filter(|e| e.traits.contains(AccessibilityTraits::IS_IMAGE)).count();
+    if pictures < all.len() {
+        all.retain(|e| !e.traits.contains(AccessibilityTraits::IS_IMAGE));
+    }
+    let several = all.len() > 1;
+    let mut buttons = 0;
+    for e in all {
+        if e.activate.is_some() {
+            into.actions.extend(e.activate.clone().filter(|_| several).map(|f| (e.label.clone(), f)));
+            buttons += 1;
+        }
+        if buttons <= 1 || e.activate.is_none() {
+            for (text, part) in [(&mut into.label, &e.label), (&mut into.value, &e.value), (&mut into.hint, &e.hint)] {
+                if !text.is_empty() && !part.is_empty() {
+                    text.push_str(", ");
+                }
+                text.push_str(part);
+            }
+            into.point = into.point.or(e.activate.as_ref().map(|_| e.point.unwrap_or(e.frame.center())));
+        }
+        if into.identifier.is_empty() {
+            into.identifier = e.identifier;
+        }
+        into.traits.insert(e.traits);
+        into.actions.extend(e.actions);
+        into.focus.extend(e.focus);
+        into.activate = into.activate.or(e.activate);
+        into.adjust = into.adjust.or(e.adjust);
+        into.escape = into.escape.or(e.escape);
+        into.magic_tap = into.magic_tap.or(e.magic_tap);
+        into.field = into.field.or(e.field);
+    }
+    if into.traits.contains(AccessibilityTraits::IS_BUTTON) {
+        into.traits.remove(AccessibilityTraits::IS_STATIC_TEXT | AccessibilityTraits::IS_IMAGE);
+    }
+    into
+}
+
+impl Node {
+    pub(crate) fn access(&self, cx: &mut AccessCx) {
+        let outer = std::mem::replace(&mut cx.size, self.frame.size());
+        cx.with_transform(Affine::translate(self.frame.origin().to_vec2()), |cx| self.el.access(self, cx));
+        cx.size = outer;
+    }
+    pub(crate) fn access_children(&self, cx: &mut AccessCx) {
+        let children = (0..self.children.len()).filter(|i| self.el.child_visible(self, *i));
+        self.access_some(children, cx);
+    }
+    pub(crate) fn access_some(&self, children: impl IntoIterator<Item = usize>, cx: &mut AccessCx) {
+        let mut data = Vec::new();
+        self.el.animatable(&mut data);
+        let inner = self.el.child_transform(self, self.frame.size(), &data);
+        cx.with_transform(inner, |cx| children.into_iter().for_each(|i| self.children[i].access(cx)));
+    }
+}
+
+impl Host {
+    /// What is on screen as of the last frame. Asked for again before the next
+    /// one, it is the same tree.
+    pub fn accessibility(&mut self) -> Rc<AccessibilityTree> {
+        if let Some(tree) = &self.accessibility {
+            return tree.clone();
+        }
+        let mut cx = AccessCx { transform: Affine::IDENTITY, size: self.window, out: Vec::new(), scrollers: Vec::new(), screen: Id::ROOT };
+        if let Some(root) = &self.tree {
+            root.access(&mut cx);
+        }
+        let tree = Rc::new(AccessibilityTree { nodes: sorted(cx.out), screen: cx.screen });
+        self.accessibility = Some(tree.clone());
+        tree
+    }
+
+    /// Does what a screen reader asks for. Returns `None` if there is nothing
+    /// to do, and otherwise what to say about it, which may be nothing. Values
+    /// that change because of it are up to date afterwards.
+    pub fn perform(&mut self, id: Id, action: AccessibilityAction, time: f64) -> Option<String> {
+        set_now(time);
+        let tree = self.accessibility();
+        let n = tree.node(id)?;
+        let mut say = String::new();
+        let run = |f: &Option<Rc<dyn Fn()>>| f.as_ref().map(|f| f());
+        match action {
+            AccessibilityAction::Activate => run(&n.activate)?,
+            AccessibilityAction::Adjust(direction) => n.adjust.as_ref().map(|f| f(direction))?,
+            AccessibilityAction::Escape if n.escape.is_none() => self.go_back(time).then_some(())?,
+            AccessibilityAction::Escape => run(&n.escape)?,
+            AccessibilityAction::MagicTap => run(&n.magic_tap)?,
+            AccessibilityAction::Custom(i) => n.actions.get(i).map(|a| (a.1)())?,
+            AccessibilityAction::ScrollPage(axis, forward) => {
+                let (page, pages) = n.scrollers.iter().rev().find_map(|s| s.turn_page(axis, forward))?;
+                say = crate::resource::spoken("Page {0} of {1}", &self.locale, &[&page.to_string(), &pages.to_string()]);
+            }
+            AccessibilityAction::ScrollToVisible => {
+                // From the inside out, as with the caret of a text field.
+                n.scrollers.iter().rev().for_each(|s| s.show(n.frame));
+            }
+            AccessibilityAction::Focus(on) => n.focus.iter().filter(|l| (l.is_on)() != on).for_each(|l| (l.set)(on)),
+        }
+        // VoiceOver reads the new value right away.
+        self.settle();
+        state::request_repaint();
+        self.accessibility = None;
+        Some(say)
+    }
+
+    /// Takes what the app wants VoiceOver to be told, with announcements in the
+    /// language of the app.
+    pub fn take_accessibility_notifications(&mut self) -> Vec<(AccessibilityNotification, String)> {
+        let text = |n: &AccessibilityNotification| match n {
+            AccessibilityNotification::Says(text) => text.resolve(&self.locale),
+            _ => String::new(),
+        };
+        POSTED.take().into_iter().map(|n| (text(&n), n)).map(|(text, n)| (n, text)).collect()
+    }
+}

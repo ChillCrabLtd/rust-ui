@@ -1,8 +1,10 @@
 //! Translated strings and pictures that come with the app. `resources!` turns
 //! files into the constants of this module's types.
 
-use crate::built_in::BUILT_IN;
+use crate::built_in::{BUILT_IN, SPOKEN};
+use crate::format::{FormatInput, FormatStyle};
 use crate::state::{Binding, State};
+use crate::style::LayoutDirection;
 use icu_plurals::PluralRules;
 use peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
 use std::cell::RefCell;
@@ -24,6 +26,9 @@ pub use inventory;
 pub struct Locale {
     identifier: Rc<str>,
 }
+thread_local! {
+    static CURRENT: RefCell<Option<Locale>> = const { RefCell::new(None) };
+}
 #[allow(non_snake_case)]
 pub fn Locale(identifier: impl AsRef<str>) -> Locale {
     Locale { identifier: identifier.as_ref().replace('_', "-").into() }
@@ -31,6 +36,24 @@ pub fn Locale(identifier: impl AsRef<str>) -> Locale {
 impl Locale {
     pub fn identifier(&self) -> &str {
         &self.identifier
+    }
+    /// The language the app is shown in, for text made outside of views. Views
+    /// read theirs from the environment.
+    pub fn current() -> Locale {
+        CURRENT.with_borrow(|l| l.clone()).unwrap_or_else(|| Locale("en"))
+    }
+    /// Which way the language is read.
+    pub fn layout_direction(&self) -> LayoutDirection {
+        const FROM_THE_RIGHT: [&str; 14] = ["ar", "arc", "ckb", "dv", "fa", "he", "iw", "ks", "ps", "sd", "syr", "ug", "ur", "yi"];
+        let (language, script) = parts(&self.identifier);
+        let from_right = match script {
+            Some(script) => ["Adlm", "Arab", "Hebr", "Nkoo", "Rohg", "Syrc", "Thaa"].contains(&script),
+            None => FROM_THE_RIGHT.contains(&language),
+        };
+        if from_right { LayoutDirection::RightToLeft } else { LayoutDirection::LeftToRight }
+    }
+    pub(crate) fn make_current(&self) {
+        CURRENT.set(Some(self.clone()));
     }
 
     /// The first of the user's languages that the app is translated into, or
@@ -79,14 +102,108 @@ fn parts(identifier: &str) -> (&str, Option<&str>) {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocalizedStringResource {
     source: Source,
-    /// Values for the placeholders, already formatted.
-    arguments: Vec<String>,
+    /// Values for the placeholders.
+    arguments: Vec<Argument>,
+}
+/// A value in a text. Numbers are written the way the language does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Argument {
+    Text(String),
+    /// As Rust writes it, which plurals depend on.
+    Number(String),
+    /// Text that depends on the language itself, such as a price.
+    Resource(Box<LocalizedStringResource>),
+}
+impl Argument {
+    fn write(&self, locale: &Locale) -> String {
+        match self {
+            Argument::Text(text) => text.clone(),
+            Argument::Number(text) => crate::format::rewrite(text, locale),
+            Argument::Resource(text) => text.resolve(locale),
+        }
+    }
+    fn number(&self) -> &str {
+        if let Argument::Text(text) | Argument::Number(text) = self { text.trim() } else { "" }
+    }
+}
+impl From<String> for Argument {
+    fn from(text: String) -> Self {
+        Argument::Text(text)
+    }
+}
+impl From<&str> for Argument {
+    fn from(text: &str) -> Self {
+        Argument::Text(text.into())
+    }
+}
+impl From<LocalizedStringResource> for Argument {
+    fn from(text: LocalizedStringResource) -> Self {
+        Argument::Resource(Box::new(text))
+    }
+}
+/// Finds out what is between the braces of a literal. Rust picks the first of
+/// the traits below that fits, as each needs one reference less.
+#[doc(hidden)]
+pub struct Interpolated<'a, T>(pub &'a T);
+#[doc(hidden)]
+pub trait ResourceArgument {
+    fn argument(&self, text: String) -> Argument;
+}
+impl ResourceArgument for &&Interpolated<'_, LocalizedStringResource> {
+    fn argument(&self, _: String) -> Argument {
+        self.0.clone().into()
+    }
+}
+#[doc(hidden)]
+pub trait NumberArgument {
+    fn argument(&self, text: String) -> Argument;
+}
+impl<T: Number> NumberArgument for &Interpolated<'_, T> {
+    fn argument(&self, text: String) -> Argument {
+        Argument::Number(text)
+    }
+}
+#[doc(hidden)]
+pub trait TextArgument {
+    fn argument(&self, text: String) -> Argument;
+}
+impl<T> TextArgument for Interpolated<'_, T> {
+    fn argument(&self, text: String) -> Argument {
+        Argument::Text(text)
+    }
+}
+#[doc(hidden)]
+pub trait Number: Display {}
+macro_rules! numbers {
+    ($($ty:ty),*) => {$(
+        impl Number for $ty {}
+        impl From<$ty> for Argument {
+            fn from(value: $ty) -> Self {
+                Argument::Number(value.to_string())
+            }
+        }
+    )*};
+}
+numbers!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64);
+impl<T: Number> Number for &T {}
+impl<T: Number + 'static> Number for State<T> {}
+impl<T: Number + 'static> Number for Binding<T> {}
+impl<T: Into<Argument> + Clone + 'static> From<State<T>> for Argument {
+    fn from(value: State<T>) -> Self {
+        value.get().into()
+    }
+}
+impl<T: Into<Argument> + Clone + 'static> From<Binding<T>> for Argument {
+    fn from(value: Binding<T>) -> Self {
+        value.get().into()
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Source {
     Verbatim(String),
     Key(String),
     Entry(&'static StringCatalog, &'static str),
+    Value(FormatInput, FormatStyle),
 }
 /// Text for a field or a variable, where `ui!` cannot tell that a literal with
 /// values in it is to be translated: `LocalizedStringResource("Row {i}")`.
@@ -96,13 +213,18 @@ pub fn LocalizedStringResource(text: impl Into<LocalizedStringResource>) -> Loca
 }
 impl LocalizedStringResource {
     #[doc(hidden)]
-    pub const fn generated(catalog: &'static StringCatalog, key: &'static str, arguments: Vec<String>) -> Self {
+    pub const fn generated(catalog: &'static StringCatalog, key: &'static str, arguments: Vec<Argument>) -> Self {
         LocalizedStringResource { source: Source::Entry(catalog, key), arguments }
     }
     /// A key with `{}` for every argument, as `ui!` makes from `"Hello {name}"`.
     #[doc(hidden)]
-    pub fn interpolated(key: &str, arguments: Vec<String>) -> Self {
+    pub fn interpolated(key: &str, arguments: Vec<Argument>) -> Self {
         LocalizedStringResource { source: Source::Key(key.into()), arguments }
+    }
+    /// A number, an amount of money or a moment, written the way the language
+    /// does. In `ui!`: `Text(price, format: .currency(code: "EUR"))`.
+    pub fn formatted(value: impl Into<FormatInput>, style: FormatStyle) -> Self {
+        LocalizedStringResource { source: Source::Value(value.into(), style), arguments: Vec::new() }
     }
 
     /// The text in the given language.
@@ -111,6 +233,7 @@ impl LocalizedStringResource {
             Source::Verbatim(text) => return text.clone(),
             Source::Key(key) => (None, &key[..]),
             Source::Entry(catalog, key) => (Some(*catalog), *key),
+            Source::Value(value, style) => return style.format(*value, locale),
         };
         let mut found = catalog.into_iter().chain(registered()).chain([&BUILT_IN]).filter_map(|c| c.translations(key).map(|t| (c, t)));
         let mut written = None;
@@ -122,26 +245,25 @@ impl LocalizedStringResource {
         });
         let mut out = String::new();
         match translated.or(written) {
-            Some((language, pieces)) => self.write(pieces, language, &mut out),
+            Some((language, pieces)) => self.write(pieces, language, locale, &mut out),
             None if self.arguments.is_empty() => out.push_str(key),
-            None => self.write_key(key, &mut out),
+            None => self.write_key(key, locale, &mut out),
         }
         out
     }
 
-    fn write(&self, pieces: &[Piece], language: &str, out: &mut String) {
-        let argument = |i: usize| self.arguments.get(i).map_or("", String::as_str);
+    fn write(&self, pieces: &[Piece], language: &str, locale: &Locale, out: &mut String) {
         for piece in pieces {
             match *piece {
                 Piece::Text(text) => out.push_str(text),
-                Piece::Argument(i) => out.push_str(argument(i)),
+                Piece::Argument(i) => out.push_str(&self.arguments.get(i).map(|a| a.write(locale)).unwrap_or_default()),
                 Piece::Plural(i, forms) => {
                     let form = |wanted| forms.iter().find(|(category, _)| *category == wanted);
-                    let number = argument(i).trim();
+                    let number = self.arguments.get(i).map_or("", Argument::number);
                     // As on iOS, a form for zero applies to 0 in every language.
                     let zero = form(PluralCategory::Zero).filter(|_| number.parse() == Ok(0.0));
                     if let Some((_, pieces)) = zero.or_else(|| form(plural_category(number, language))).or_else(|| form(PluralCategory::Other)) {
-                        self.write(pieces, language, out);
+                        self.write(pieces, language, locale, out);
                     }
                 }
             }
@@ -149,14 +271,14 @@ impl LocalizedStringResource {
     }
 
     /// Fills in a key that has no translation in any language.
-    fn write_key(&self, key: &str, out: &mut String) {
+    fn write_key(&self, key: &str, locale: &Locale, out: &mut String) {
         let mut arguments = self.arguments.iter();
         let mut chars = key.chars().peekable();
         while let Some(c) = chars.next() {
             match (c, chars.peek()) {
                 ('{', Some('}')) => {
                     chars.next();
-                    out.push_str(arguments.next().map_or("", |a| a));
+                    out.push_str(&arguments.next().map(|a| a.write(locale)).unwrap_or_default());
                 }
                 ('{', Some('{')) | ('}', Some('}')) => out.extend(chars.next()),
                 _ => out.push(c),
@@ -174,7 +296,7 @@ fn plural_category(number: &str, language: &str) -> PluralCategory {
 
 impl From<&str> for LocalizedStringResource {
     fn from(key: &str) -> Self {
-        Self::interpolated(key, Vec::new())
+        LocalizedStringResource { source: Source::Key(key.into()), arguments: Vec::new() }
     }
 }
 impl From<String> for LocalizedStringResource {
@@ -193,6 +315,12 @@ macro_rules! verbatim {
 }
 verbatim!([] &String, [] char, [T: Display] State<T>, [T: Display] Binding<T>);
 verbatim!([] i8, [] i16, [] i32, [] i64, [] isize, [] u8, [] u16, [] u32, [] u64, [] usize, [] f32, [] f64);
+/// In the language of the app.
+impl Display for LocalizedStringResource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.pad(&self.resolve(&Locale::current()))
+    }
+}
 
 /// The translations of an app.
 #[doc(hidden)]
@@ -237,6 +365,20 @@ fn registered() -> impl Iterator<Item = &'static StringCatalog> {
     inventory::iter::<Registered>.into_iter().map(|r| r.0)
 }
 
+/// What a control says about itself, from `SPOKEN`, with values for `{0}` and
+/// `{1}`. An app can translate it like its own text.
+pub(crate) fn spoken(words: &str, locale: &Locale, arguments: &[&str]) -> String {
+    let own = LocalizedStringResource::interpolated(&words.replace("{0}", "{}").replace("{1}", "{}"), arguments.iter().map(|a| (*a).into()).collect());
+    let Source::Key(key) = &own.source else { return String::new() };
+    let in_app = registered().any(|c| c.translations(key).zip(locale.best_of(c.languages)).is_some_and(|(t, i)| !t[i].is_empty()));
+    if in_app {
+        return own.resolve(locale);
+    }
+    let found = SPOKEN.translations(words).map(|t| t[locale.best_of(SPOKEN.languages).unwrap_or(0)]);
+    let text = if let Some([Piece::Text(text)]) = found { text } else { words };
+    arguments.iter().enumerate().fold(text.to_string(), |text, (i, a)| text.replace(&format!("{{{i}}}"), a))
+}
+
 // Images
 
 /// A picture from the app's `resources/images`, in every appearance and scale it has.
@@ -257,6 +399,9 @@ impl ImageResource {
     #[doc(hidden)]
     pub const fn generated(name: &'static str, variants: &'static [ImageVariant]) -> Self {
         ImageResource { name, variants }
+    }
+    pub(crate) fn name(&self) -> &'static str {
+        self.name
     }
 
     /// The picture for an appearance and a screen, and its pixels per point.
@@ -340,6 +485,19 @@ mod tests {
         assert_eq!(LocalizedStringResource("100% {}").resolve(&en), "100% {}");
         let filled = LocalizedStringResource::interpolated("{} is {{5%}} of {}", vec!["1".into(), "20 {}".into()]);
         assert_eq!(filled.resolve(&en), "1 is {5%} of 20 {}");
+    }
+
+    #[test]
+    fn the_words_of_controls_have_every_language() {
+        assert!(SPOKEN.strings.iter().all(|s| s.1.len() == SPOKEN.languages.len()));
+        assert!(SPOKEN.strings.is_sorted_by_key(|s| s.0));
+        assert_eq!(spoken("Back", &Locale("vi-VN"), &[]), "Quay lại");
+        assert_eq!(spoken("Page {0} of {1}", &Locale("de"), &["2", "5"]), "Seite 2 von 5");
+        // Languages without a column, and words without a line.
+        assert_eq!(spoken("Back", &Locale("eo"), &[]), "Back");
+        assert_eq!(spoken("Something", &Locale("de"), &[]), "Something");
+        // Apps say what they want on screen.
+        assert_eq!(LocalizedStringResource("Back").resolve(&Locale("de")), "Back");
     }
 
     #[test]

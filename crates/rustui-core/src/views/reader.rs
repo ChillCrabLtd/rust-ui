@@ -52,7 +52,7 @@ impl Element for ReaderEl {
         p.or_default()
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
-        let proxy = GeometryProxy { size, safe_area_insets: cx.overflow(size, Edge::ALL), frame: Rect::from_origin_size(cx.origin, size) };
+        let proxy = GeometryProxy { size, safe_area_insets: cx.overflow(size, Edge::ALL), frame: cx.frame_in_window(size) };
         let input = Some((size, proxy.safe_area_insets));
         if self.built.replace(input) != input {
             let old = std::mem::take(&mut n.children);
@@ -161,12 +161,16 @@ impl VisualEffectEl {
     }
 }
 impl Element for VisualEffectEl {
-    fn child_transform(&self, _: &Node, size: Size, _: &[f64]) -> Affine {
+    fn child_transform(&self, n: &Node, size: Size, _: &[f64]) -> Affine {
         let e = self.now.get();
+        let side = if n.rtl { -1.0 } else { 1.0 };
         let c = size.to_vec2() / 2.0;
         // A zero scale would not be invertible for hit testing.
         let scale = if e.scale.abs() < 1e-4 { 1e-4 } else { e.scale };
-        Affine::translate(e.offset + c) * Affine::rotate(e.degrees.to_radians()) * Affine::scale(scale) * Affine::translate(-c)
+        Affine::translate(Vec2::new(e.offset.x * side, e.offset.y) + c)
+            * Affine::rotate(e.degrees.to_radians() * side)
+            * Affine::scale(scale)
+            * Affine::translate(-c)
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let proxy = GeometryProxy { size: cx.size, safe_area_insets: Insets::ZERO, frame: cx.transform.transform_rect_bbox(cx.bounds()) };

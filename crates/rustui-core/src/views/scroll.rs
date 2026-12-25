@@ -2,6 +2,7 @@
 
 use super::modifiers::ElementExt;
 use super::presentation::SheetState;
+use crate::accessibility::{AccessCx, ContainerKind};
 use crate::animation::Animation;
 use crate::element::*;
 use crate::geometry::*;
@@ -69,7 +70,7 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
         behavior: cx.env.scroll_targets,
         position: cx.env.scroll_position.clone(),
         refresh: cx.env.refresh.clone().filter(|_| vertical),
-        spinner: crate::style::Color::GRAY.resolve(cx.env.scheme),
+        spinner: crate::style::Color::GRAY.resolve(cx.env.look()),
         sheet: cx.env.sheet.clone().filter(|_| vertical),
         tab: cx.env.tab_top.clone().filter(|_| vertical),
     };
@@ -85,7 +86,7 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
     let bar = cx.env.nav.as_ref().filter(|_| this.axis == Axis::Vertical).map(|n| n.info.clone());
     let folding = cx.env.folding.clone().filter(|_| this.axis == Axis::Vertical);
     let dark = cx.env.scheme == crate::style::ColorScheme::Dark;
-    let backdrop = cx.env.backdrop.resolve(cx.env.scheme);
+    let backdrop = cx.env.backdrop.resolve(cx.env.look());
     let dismisses = cx.env.scroll_dismisses;
     cx.push(ScrollEl { axis: this.axis, state, indicators: this.indicators, bar, folding, dark, backdrop, dismisses, passive: false, extras }, kids);
 });
@@ -242,6 +243,22 @@ impl ScrollState {
             self.snapping.set(Some(to));
             request_repaint();
         }
+    }
+    /// Scrolls as far as fits on screen. Returns the number of the page it goes
+    /// to and how many there are, or nothing at the end.
+    fn turn_page(&self, forward: bool) -> Option<(usize, usize)> {
+        let (view, max) = (self.viewport.get().max(1.0), self.max.get());
+        let from = self.snapping.get().unwrap_or(self.offset.get());
+        let to = if forward { from + view } else { from - view }.clamp(0.0, max);
+        if to == from {
+            return None;
+        }
+        self.velocity.set(0.0);
+        self.last_step.set(now());
+        self.snapping.set(Some(to));
+        request_repaint();
+        let page = |offset: f64| (offset / view - 0.01).ceil() as usize + 1;
+        Some((page(to), page(max)))
     }
     fn stop(&self) {
         self.velocity.set(0.0);
@@ -406,16 +423,36 @@ pub(crate) struct Scroller {
     axis: Axis,
     /// From the content's coordinates to the window's.
     to_window: Affine,
+    /// Whether it scrolls from the right to the left.
+    rtl: bool,
 }
 impl Scroller {
     /// Length of the visible part once animations have ended.
     pub fn viewport(&self) -> f64 {
         self.state.viewport.get()
     }
+    pub fn turn_page(&self, axis: Option<Axis>, forward: bool) -> Option<(usize, usize)> {
+        // Fingers move the other way there, but "next" is always forwards.
+        let forward = forward != (self.rtl && axis == Some(Axis::Horizontal));
+        axis.is_none_or(|a| a == self.axis).then(|| self.state.turn_page(forward)).flatten()
+    }
+    /// The part of the window that it scrolls in, without what is under bars.
+    pub fn window(&self) -> Rect {
+        let (from, to) = (self.state.offset.get(), self.state.offset.get() + self.state.viewport.get());
+        // Whatever is beside it is not its business.
+        let far = 1e6;
+        let area = match self.axis {
+            Axis::Horizontal if self.rtl => Rect::new(-from, -far, self.viewport() - from, far),
+            Axis::Horizontal => Rect::new(from, -far, to, far),
+            Axis::Vertical => Rect::new(-far, from, far, to),
+        };
+        self.to_window.transform_rect_bbox(area)
+    }
     /// Scrolls an area of the window into view.
     pub fn show(&self, area: Rect) {
         let r = self.to_window.inverse().transform_rect_bbox(area);
         match self.axis {
+            Axis::Horizontal if self.rtl => self.state.show(self.viewport() - r.x1, self.viewport() - r.x0),
             Axis::Horizontal => self.state.show(r.x0, r.x1),
             Axis::Vertical => self.state.show(r.y0, r.y1),
         }
@@ -602,9 +639,9 @@ impl ScrollEl {
             extras: Extras::default(),
         }
     }
-    fn along(&self, v: f64) -> Vec2 {
+    fn along(&self, v: f64, rtl: bool) -> Vec2 {
         match self.axis {
-            Axis::Horizontal => Vec2::new(v, 0.0),
+            Axis::Horizontal => Vec2::new(if rtl { -v } else { v }, 0.0),
             Axis::Vertical => Vec2::new(0.0, v),
         }
     }
@@ -654,8 +691,20 @@ impl Element for ScrollEl {
         cx.with_safe(NOWHERE, |cx| n.children[0].place(at + Vec2::new(margins.x0, margins.y0), q, cx));
         cx.container = container;
     }
-    fn child_transform(&self, _: &Node, _: Size, _: &[f64]) -> Affine {
-        Affine::translate(-self.along(self.state.offset.get()))
+    fn child_transform(&self, n: &Node, _: Size, _: &[f64]) -> Affine {
+        Affine::translate(-self.along(self.state.offset.get(), n.rtl))
+    }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        if self.passive {
+            return n.access_children(cx);
+        }
+        let scroller = |to_window: Affine| Scroller {
+            state: self.state.clone(),
+            axis: self.axis,
+            rtl: n.rtl,
+            to_window: to_window * self.child_transform(n, Size::ZERO, &[]),
+        };
+        cx.with_scroller(scroller, |cx| cx.container(n, ContainerKind::Scroll, |cx| n.access_children(cx)));
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         if self.state.landing.take() {
@@ -681,23 +730,24 @@ impl Element for ScrollEl {
         let clip = Rect::new(0.0, -top, cx.size.width, cx.size.height + bottom);
         cx.push_clip(clip.to_path(0.1));
         self.paint_refresh(cx);
-        cx.with_transform(Affine::translate(-self.along(offset)), |cx| {
-            cx.scrollers.push(Scroller { state: self.state.clone(), axis: self.axis, to_window: cx.transform });
+        cx.with_transform(Affine::translate(-self.along(offset, n.rtl)), |cx| {
+            cx.scrollers.push(Scroller { state: self.state.clone(), axis: self.axis, rtl: n.rtl, to_window: cx.transform });
             n.paint_children(cx);
             cx.scrollers.pop();
         });
         cx.pop();
-        self.paint_indicator(cx);
+        self.paint_indicator(n.rtl, cx);
     }
     fn clips_hits(&self) -> bool {
         true
     }
-    fn gesture(&self, _: &Node) -> Option<Gesture> {
+    fn gesture(&self, n: &Node) -> Option<Gesture> {
         if self.passive && self.state.max.get() <= 0.0 {
             return None;
         }
         let (axis, dismisses) = (self.axis, self.dismisses);
-        let pick = move |v: Vec2| if axis == Axis::Horizontal { v.x } else { v.y };
+        let side = if n.rtl { -1.0 } else { 1.0 };
+        let pick = move |v: Vec2| if axis == Axis::Horizontal { v.x * side } else { v.y };
         let (a, b, c, d) = (self.state.clone(), self.state.clone(), self.state.clone(), self.state.clone());
         let (refresh, sheet) = (self.extras.refresh.clone(), self.extras.sheet.clone());
         // Whether this drag moves the sheet around the content.
@@ -745,7 +795,7 @@ impl Element for ScrollEl {
     }
 }
 impl ScrollEl {
-    fn paint_indicator(&self, cx: &mut PaintCx) {
+    fn paint_indicator(&self, rtl: bool, cx: &mut PaintCx) {
         let s = &self.state;
         let (max, view, offset) = (s.max.get(), s.viewport.get(), s.offset.get());
         let idle = now() - s.last_active.get();
@@ -766,6 +816,7 @@ impl ScrollEl {
             Axis::Vertical => Rect::new(cx.size.width - 6.0, at, cx.size.width - 3.0, at + length),
             Axis::Horizontal => Rect::new(at, cx.size.height - 6.0, at + length, cx.size.height - 3.0),
         };
+        let r = if rtl { Rect::new(cx.size.width - r.x1, r.y0, cx.size.width - r.x0, r.y1) } else { r };
         let c = if self.dark { 1.0 } else { 0.0 };
         cx.fill(r.to_rounded_rect(1.5).to_path(0.1), super::shapes::solid([c, c, c, alpha]));
     }

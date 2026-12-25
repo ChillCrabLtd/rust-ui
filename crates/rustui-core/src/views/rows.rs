@@ -6,11 +6,13 @@ use super::list::{CORNER, HeaderEl, ListLook, solidity};
 use super::scroll::{ScrollState, rubber_band};
 use super::shapes::{smooth_rect, solid};
 use super::*;
+use crate::accessibility::{AccessCx, AccessibilityTraits, combine};
 use crate::animation::Animation;
 use crate::element::*;
 use crate::env::Rows as Choices;
 use crate::geometry::*;
-use crate::state::request_repaint;
+use crate::resource::{Locale, spoken};
+use crate::state::{request_repaint, with_animation};
 use crate::style::*;
 use crate::view::{AnyView, Edits, IndexSet, View, primitive};
 use std::any::Any;
@@ -188,6 +190,8 @@ fn card(look: &Rc<ListLook>, traits: Vec<RowTrait>, place: &RowPlace, n: Node, c
         _ => {}
     }
 
+    // Marks grow with the text, up to a point.
+    let grow = (cx.env.scaled(Font::BODY).size / Font::BODY.size).clamp(1.0, 1.5);
     let mut children = vec![n];
     let mut parts = Parts { full, ..Parts::default() };
     if let Some(v) = background {
@@ -212,20 +216,20 @@ fn card(look: &Rc<ListLook>, traits: Vec<RowTrait>, place: &RowPlace, n: Node, c
     };
     if editing && delete.is_some() {
         let (open, list) = (state.clone(), look.state.clone());
-        let minus = Capsule().fill(Color::WHITE).frame(Frame::new().width(11).height(1.7));
-        let button = Circle().fill(Color::RED).overlay(minus).frame(Frame::new().width(22).height(22)).padding(9.0);
+        let minus = Capsule().fill(Color::WHITE).frame(Frame::new().width(11.0 * grow).height(1.7 * grow));
+        let button = Circle().fill(Color::RED).overlay(minus).frame(Frame::new().width(22.0 * grow).height(22.0 * grow)).padding(9.0);
         accessory(cx, "minus", AnyView::new(button.on_tap_gesture(move || list.open(&open, 1))));
         parts.minus = true;
     }
     let selected = selection.as_ref().is_some_and(|(s, tag)| (editing || !s.many) && (s.holds)(&**tag));
     if editing && selection.as_ref().is_some_and(|s| s.0.many) {
         let mark = if selected {
-            let check = Image::system("checkmark").font(Font::system(11).weight(FontWeight::BOLD)).foreground_style(Color::WHITE);
+            let check = Image::system("checkmark").font(Font::system(11.0 * grow).weight(FontWeight::BOLD)).foreground_style(Color::WHITE);
             AnyView::new(Circle().fill(cx.env.tint).overlay(check))
         } else {
             AnyView::new(Circle().stroke(Color::TERTIARY, 1.5).padding(0.75))
         };
-        accessory(cx, "mark", AnyView::new(mark.frame(Frame::new().width(22).height(22))));
+        accessory(cx, "mark", AnyView::new(mark.frame(Frame::new().width(22.0 * grow).height(22.0 * grow))));
         parts.mark = true;
     }
     let mover = reorder.map(|(reorder, index)| {
@@ -248,6 +252,8 @@ fn card(look: &Rc<ListLook>, traits: Vec<RowTrait>, place: &RowPlace, n: Node, c
         mover,
         index: place.index,
         ends: Cell::new((true, true)),
+        grow,
+        locale: cx.env.locale.clone(),
     };
     Node::new(id, el, children)
 }
@@ -455,6 +461,17 @@ impl Mover {
         m.pull = by;
         request_repaint();
     }
+    /// What VoiceOver offers instead of dragging.
+    fn actions(&self, locale: &Locale) -> Vec<(String, Rc<dyn Fn()>)> {
+        let at = self.index - self.first;
+        let ways = [("Move up", at.checked_sub(1)), ("Move down", (at + 1 < self.count).then_some(at + 2))];
+        let action = |(name, to): (&str, Option<usize>)| {
+            let (reorder, within, to) = (self.reorder.clone(), self.within, to?);
+            let run = move || with_animation(Animation::DEFAULT, || reorder(std::iter::once(within).collect(), to));
+            Some((spoken(name, locale, &[]), Rc::new(run) as Rc<dyn Fn()>))
+        };
+        ways.into_iter().filter_map(action).collect()
+    }
     fn let_go(&self) {
         let Some(m) = self.list.moving.take() else { return };
         let shown = m.start + m.pull + self.list.offset() - m.scrolled;
@@ -481,7 +498,7 @@ impl Mover {
 #[derive(Clone)]
 struct Handle(Rc<Mover>);
 primitive!([] Handle, |this, cx| {
-    let color = Color::TERTIARY.resolve(cx.env.scheme);
+    let color = Color::TERTIARY.resolve(cx.env.look());
     cx.push(HandleEl(this.0, color), vec![]);
 });
 struct HandleEl(Rc<Mover>, [f32; 4]);
@@ -518,13 +535,20 @@ struct RowEl {
     index: Option<usize>,
     /// Whether it is the first and the last of its group.
     ends: Cell<(bool, bool)>,
+    /// How much larger its marks are because of the text size.
+    grow: f64,
+    locale: Locale,
 }
 impl RowEl {
+    /// Room for a mark in front of the content.
+    fn accessory(&self) -> f64 {
+        ACCESSORY + 30.0 * (self.grow - 1.0)
+    }
     /// Space around the content for a row of this width.
     fn insets(&self, width: Option<f64>) -> Insets {
         let side = self.look.padding(width.unwrap_or(0.0));
         let i = self.insets.unwrap_or(Insets::new(side, BESIDE, side, BESIDE));
-        let before = ACCESSORY * f64::from(u8::from(self.parts.minus) + u8::from(self.parts.mark));
+        let before = self.accessory() * f64::from(u8::from(self.parts.minus) + u8::from(self.parts.mark));
         Insets::new(i.x0 + before, i.y0, i.x1 + if self.parts.handle { ACCESSORY } else { 0.0 }, i.y1)
     }
     fn proposal(&self, p: Proposal) -> Proposal {
@@ -598,8 +622,9 @@ impl RowEl {
         cx.animating |= moving;
         let shown = (pulled / open.max(1.0)).min(1.0);
         let over = (pulled - open).max(0.0);
-        let direction = if side == 1 { -1.0 } else { 1.0 };
-        let edge = if side == 1 { width } else { 0.0 };
+        let to_left = (side == 1) != n.rtl;
+        let direction = if to_left { -1.0 } else { 1.0 };
+        let edge = if to_left { width } else { 0.0 };
         for (i, c) in n.children[range].iter().enumerate() {
             let center = c.frame.center().to_vec2();
             let mut by = Vec2::new((edge - center.x) * (1.0 - shown), 0.0);
@@ -624,7 +649,8 @@ fn set_stretch(n: &Node, by: f64) {
         None => n.children.iter().for_each(|c| set_stretch(c, by)),
     }
 }
-/// Where the text of a row starts, for the line below to start there too.
+/// How far from the leading edge the text of a row starts, for the line below to
+/// start there too.
 fn text_start(n: &Node) -> Option<f64> {
     if n.el.is_text() {
         return Some(0.0);
@@ -632,9 +658,58 @@ fn text_start(n: &Node) -> Option<f64> {
     let children = n.children.iter().enumerate().filter(|(i, _)| n.el.child_visible(n, *i));
     // What is in front of or behind a view does not count.
     let children = children.take(if n.el.is_modifier() { 1 } else { usize::MAX });
-    children.filter_map(|(_, c)| text_start(c).map(|x| x + c.frame.x0)).reduce(f64::min)
+    children.filter_map(|(_, c)| text_start(c).map(|x| x + leading(n, c))).reduce(f64::min)
+}
+/// The space in front of a child.
+fn leading(n: &Node, child: &Node) -> f64 {
+    if n.rtl { n.frame.width() - child.frame.x1 } else { child.frame.x0 }
 }
 impl Element for RowEl {
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let mut content = cx.collect(|cx| n.access_some([0], cx));
+        if let Some(select) = &self.select {
+            let mut e = combine(cx.element(n), content);
+            e.activate = Some(select.clone());
+            if self.selected {
+                e.traits.insert(AccessibilityTraits::IS_SELECTED);
+            }
+            content = vec![e];
+        } else if let [only] = &mut content[..]
+            && only.is_element()
+            && !only.is_adjustable()
+            && only.field.is_none()
+        {
+            // A row with one thing in it is that thing, and as easy to hit.
+            only.frame = cx.element(n).frame;
+        }
+        // What swiping uncovers, in the order it does so.
+        let mut actions = Vec::new();
+        for side in [0, 1] {
+            let mut found = cx.collect(|cx| n.access_some(self.parts.actions(side), cx));
+            if side == 1 {
+                found.reverse();
+            }
+            actions.extend(found.into_iter().filter_map(|a| Some((a.label, a.activate?))));
+        }
+        let moves = self.mover.as_ref().map(|m| m.actions(&self.locale)).unwrap_or_default();
+        if !self.editing {
+            actions.extend(moves.iter().cloned());
+        }
+        let mut name = None;
+        for mut part in content {
+            part.each(&mut |e| {
+                name.get_or_insert(e.label.clone());
+                e.actions.extend(actions.iter().cloned());
+            });
+            cx.push(part);
+        }
+        if let Some(handle) = n.children.last().filter(|_| self.parts.handle) {
+            let mut e = cx.element_at(handle.id, handle.frame);
+            e.label = spoken("Reorder {0}", &self.locale, &[&name.unwrap_or_default()]);
+            e.actions = moves;
+            cx.push(e);
+        }
+    }
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let i = self.insets(p.width);
         let s = n.children[0].measure(self.proposal(p), cx);
@@ -666,13 +741,13 @@ impl Element for RowEl {
         }
         self.state.open.set(open);
         self.state.width.set(size.width);
-        let mut at = self.look.padding(size.width) + 12.0;
+        let mut at = self.look.padding(size.width) + 12.0 * self.grow;
         for (k, c) in n.children[self.parts.rest()..].iter_mut().enumerate() {
             let s = c.measure(Proposal::UNSPECIFIED, cx);
             let is_handle = self.parts.handle && k + 1 == usize::from(self.parts.minus) + usize::from(self.parts.mark) + 1;
             let x = if is_handle { size.width - s.width } else { at - s.width / 2.0 };
             c.place(Point::new(x, (size.height - s.height) / 2.0), Proposal::UNSPECIFIED, cx);
-            at += ACCESSORY;
+            at += self.accessory();
         }
     }
     fn animatable(&self, out: &mut Vec<f64>) {
@@ -715,6 +790,7 @@ impl Element for RowEl {
                 self.paint_actions(n, x, cx);
                 cx.push_clip(smooth_rect(bounds, [t, t, b, b]));
             }
+            let x = if n.rtl { -x } else { x };
             let round = apart * (bounds.height() / 2.0).min(ROW_HEIGHT / 2.0);
             let (left, right) = if x > 0.0 { (round, 0.0) } else { (0.0, round) };
             let shape = smooth_rect(bounds, [t.max(left), t.max(right), b.max(right), b.max(left)]);
@@ -771,13 +847,14 @@ impl Element for RowEl {
         }
         let allowed = [!parts.actions(0).is_empty(), !parts.actions(1).is_empty()];
         if (allowed[0] || allowed[1]) && !self.editing {
+            let way = if n.rtl { -1.0 } else { 1.0 };
             let (a, b, all) = (row.clone(), row.clone(), list.clone());
             let first = [0, 1].map(|side| n.children[parts.actions(side)].first().and_then(Self::tap_of));
             let changed = move |v: DragValue| {
                 if !mine {
                     all.close_open();
                 }
-                a.drag(v.translation.x, allowed, parts.full);
+                a.drag(v.translation.x * way, allowed, parts.full);
             };
             let ended = move |v: DragValue| {
                 let x = b.offset.get().value().0;
@@ -792,7 +869,7 @@ impl Element for RowEl {
                     b.grabbed.set(None);
                     return run(Point::ZERO);
                 }
-                if allowed[side] && (x + v.velocity.x * 0.15) * sign > open / 2.0 { list.open(&b, side) } else { b.close() }
+                if allowed[side] && (x + v.velocity.x * way * 0.15) * sign > open / 2.0 { list.open(&b, side) } else { b.close() }
             };
             gesture.drag =
                 Some(Drag { axis: Some(Axis::Horizontal), min_distance: 10.0, leading_edge: None, changed: Rc::new(changed), ended: Rc::new(ended) });
@@ -822,8 +899,9 @@ impl RowEl {
             return;
         }
         let end = self.insets.map_or(look.padding(w), |i| i.x1.max(look.padding(w)));
-        let start = n.children[0].frame.x0 + text_start(&n.children[0]).unwrap_or(0.0);
-        cx.fill_rect(Rect::new(start, h - 1.0, w - end, h), color);
+        let start = leading(n, &n.children[0]) + text_start(&n.children[0]).unwrap_or(0.0);
+        let (x0, x1) = if n.rtl { (end, w - start) } else { (start, w - end) };
+        cx.fill_rect(Rect::new(x0, h - 1.0, x1, h), color);
     }
 }
 
@@ -837,7 +915,7 @@ pub(crate) struct SwipePill {
 primitive!([] SwipePill, |this, cx| {
     let label = this.label.font(Font::FOOTNOTE).foreground_style(Color::WHITE).line_limit(1);
     let kids = cx.collect("pill", |cx| ZStack(label).build(cx));
-    let mut color = this.color.resolve(cx.env.scheme);
+    let mut color = this.color.resolve(cx.env.look());
     color[3] *= if this.pressed { 0.7 } else { 1.0 };
     cx.push(PillEl { color, stretch: Cell::new(0.0) }, kids);
 });

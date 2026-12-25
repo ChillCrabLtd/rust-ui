@@ -1,12 +1,15 @@
 //! Bitmaps and the built-in icon set.
 
 use super::ViewExt;
+use super::accessibility::{AccessibilityExt, Unseen, icon_words};
+use super::modifiers::ElementExt;
+use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::element::*;
 use crate::env::{MakeBody, Rows};
 use crate::geometry::*;
-use crate::resource::{self, ImageResource};
+use crate::resource::{self, ImageResource, Locale};
 use crate::scene::DrawOp;
-use crate::style::{Color, ColorScheme, Font, FontWeight};
+use crate::style::{Color, ColorScheme, Font, FontWeight, LayoutDirection};
 use crate::view::{AnyView, IntoLabel, View, primitive};
 use kurbo::{Cap, Join, Stroke, StrokeOpts};
 use peniko::ImageData;
@@ -23,22 +26,30 @@ enum Source {
 pub struct Image {
     source: Source,
     resizable: bool,
+    decorative: bool,
 }
 /// A picture from the app's `resources/images`, in the version for the appearance and
 /// screen it is shown on: `Image(ImageResource::LOGO)`.
 #[allow(non_snake_case)]
 pub fn Image(resource: ImageResource) -> Image {
-    Image { source: Source::Resource(resource), resizable: false }
+    Image::from(Source::Resource(resource))
 }
 impl Image {
+    fn from(source: Source) -> Self {
+        Image { source, resizable: false, decorative: false }
+    }
+    /// A picture that says nothing, which VoiceOver leaves out.
+    pub fn decorative(resource: ImageResource) -> Self {
+        Image { decorative: true, ..Image(resource) }
+    }
     /// An icon from the built-in set, named after the matching SF Symbol.
     /// See [`ICON_NAMES`].
     pub fn system(name: impl Into<String>) -> Self {
-        Image { source: Source::Icon(name.into()), resizable: false }
+        Self::from(Source::Icon(name.into()))
     }
     /// Decodes PNG or JPEG data.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        Ok(Image { source: Source::Bitmap(resource::decode(bytes)?), resizable: false })
+        Ok(Self::from(Source::Bitmap(resource::decode(bytes)?)))
     }
     /// Uses 8-bit RGBA pixels with straight alpha.
     ///
@@ -46,12 +57,25 @@ impl Image {
     /// If `pixels` does not hold `width * height` pixels.
     pub fn from_rgba(pixels: Vec<u8>, width: u32, height: u32) -> Self {
         assert_eq!(pixels.len(), width as usize * height as usize * 4, "pixel buffer does not match the image size");
-        Image { source: Source::Bitmap(resource::from_rgba(pixels, width, height)), resizable: false }
+        Self::from(Source::Bitmap(resource::from_rgba(pixels, width, height)))
     }
     /// Lets the image take the size it is offered instead of its own.
     pub fn resizable(mut self) -> Self {
         self.resizable = true;
         self
+    }
+}
+/// The icon to draw where text starts on either side. Those with "left" and
+/// "right" in their name are the same everywhere.
+fn directional(name: &str, direction: LayoutDirection) -> &str {
+    match name {
+        _ if !direction.is_rtl() => name,
+        "chevron.forward" => "chevron.left",
+        "chevron.backward" => "chevron.right",
+        "arrow.forward" => "arrow.left",
+        "arrow.backward" => "arrow.right",
+        "list.bullet" => "list.bullet.rtl",
+        _ => name,
     }
 }
 /// The filled version of an icon, if the set has one.
@@ -60,18 +84,22 @@ pub(crate) fn filled(name: &str) -> String {
     if ICON_NAMES.contains(&&fill[..]) { fill } else { name.to_string() }
 }
 primitive!([] Image, |this, cx| {
+    let speaks = !this.decorative;
     match this.source {
-        Source::Bitmap(image) => cx.push(BitmapEl { image, scale: 1.0, resizable: this.resizable }, vec![]),
+        Source::Bitmap(image) => cx.push(BitmapEl { image, scale: 1.0, resizable: this.resizable, name: speaks.then_some("") }, vec![]),
         Source::Resource(resource) => {
             let (image, scale) = resource.load(cx.env.scheme == ColorScheme::Dark, cx.env.display_scale);
-            cx.push(BitmapEl { image, scale, resizable: this.resizable }, vec![]);
+            cx.push(BitmapEl { image, scale, resizable: this.resizable, name: speaks.then_some(resource.name()) }, vec![]);
         }
         Source::Icon(name) => {
+            let drawn = directional(&name, cx.env.direction);
             let font = cx.env.resolved_font();
-            let color = cx.env.foreground.unwrap_or(Color::PRIMARY).resolve(cx.env.scheme);
-            let icon = icon(&name);
+            let color = cx.env.foreground.unwrap_or(Color::PRIMARY).resolve(cx.env.look());
+            let icon = icon(drawn);
             debug_assert!(icon.is_some(), "no icon named {name:?}; see ICON_NAMES");
-            cx.push(IconEl { icon, size: font.size * if cx.env.in_bar { 1.45 } else { 1.18 }, weight: font.weight.0, resizable: this.resizable, color }, vec![]);
+            let size = font.size * if cx.env.in_bar { 1.45 } else { 1.18 };
+            let locale = cx.env.locale.clone();
+            cx.push(IconEl { icon, name, locale, size, weight: font.weight.0, resizable: this.resizable, color }, vec![]);
         }
     }
 });
@@ -81,6 +109,8 @@ struct BitmapEl {
     /// Pixels per point.
     scale: f64,
     resizable: bool,
+    /// Spoken, unless the picture is only decoration.
+    name: Option<&'static str>,
 }
 impl Element for BitmapEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
@@ -89,6 +119,14 @@ impl Element for BitmapEl {
     }
     fn paint(&self, _: &Node, cx: &mut PaintCx) {
         cx.scene.ops.push(DrawOp::Image { image: self.image.clone(), rect: cx.bounds(), transform: cx.transform });
+    }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        if let Some(name) = self.name {
+            let mut e = cx.element(n);
+            e.label = name.replace('_', " ");
+            e.traits.insert(AccessibilityTraits::IS_IMAGE);
+            cx.push(e);
+        }
     }
     fn is_opaque(&self) -> bool {
         true
@@ -104,6 +142,8 @@ struct Icon {
 
 struct IconEl {
     icon: Option<Icon>,
+    name: String,
+    locale: Locale,
     size: f64,
     weight: u16,
     resizable: bool,
@@ -144,6 +184,13 @@ impl Element for IconEl {
             }
             cx.fill(path, brush);
         });
+    }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let mut e = cx.element(n);
+        e.label = resource::spoken(&icon_words(&self.name), &self.locale, &[]);
+        e.identifier.clone_from(&self.name);
+        e.traits.insert(AccessibilityTraits::IS_IMAGE);
+        cx.push(e);
     }
     fn is_opaque(&self) -> bool {
         true
@@ -187,11 +234,15 @@ icons! {
     "checkmark": "M4.5 12.8L9.8 18.2L19.5 6", "";
     "chevron.right": "M9 5L16 12L9 19", "";
     "chevron.left": "M15 5L8 12L15 19", "";
+    "chevron.forward": "M9 5L16 12L9 19", "";
+    "chevron.backward": "M15 5L8 12L15 19", "";
     "chevron.down": "M5 9L12 16L19 9", "";
     "chevron.up": "M5 15L12 8L19 15", "";
     "chevron.up.chevron.down": "M7 9.5L12 4.5L17 9.5M7 14.5L12 19.5L17 14.5", "";
     "arrow.left": "M20 12H4M10.5 5.5L4 12L10.5 18.5", "";
     "arrow.right": "M4 12H20M13.5 5.5L20 12L13.5 18.5", "";
+    "arrow.forward": "M4 12H20M13.5 5.5L20 12L13.5 18.5", "";
+    "arrow.backward": "M20 12H4M10.5 5.5L4 12L10.5 18.5", "";
     "arrow.up": "M12 20V4M5.5 10.5L12 4L18.5 10.5", "";
     "arrow.down": "M12 4V20M5.5 13.5L12 20L18.5 13.5", "";
     "arrow.clockwise": "M19.5 12A7.5 7.5 0 1 1 16.8 6.2M17.3 2.8V6.7H13.4", "";
@@ -219,6 +270,7 @@ icons! {
     "gearshape.fill": "", "M18.6 12A6.6 6.6 0 1 1 5.4 12A6.6 6.6 0 1 1 18.6 12ZM15 12A3 3 0 1 0 9 12A3 3 0 1 0 15 12ZM17.98 12.20L21.20 14.35L20.17 16.84L16.37 16.08ZM16.08 16.37L16.84 20.17L14.35 21.20L12.20 17.98ZM11.80 17.98L9.65 21.20L7.16 20.17L7.92 16.37ZM7.63 16.08L3.83 16.84L2.80 14.35L6.02 12.20ZM6.02 11.80L2.80 9.65L3.83 7.16L7.63 7.92ZM7.92 7.63L7.16 3.83L9.65 2.80L11.80 6.02ZM12.20 6.02L14.35 2.80L16.84 3.83L16.08 7.63ZM16.37 7.92L20.17 7.16L21.20 9.65L17.98 11.80Z";
     "ellipsis": "", "M7 12A1.8 1.8 0 1 1 3.4 12A1.8 1.8 0 1 1 7 12ZM13.8 12A1.8 1.8 0 1 1 10.2 12A1.8 1.8 0 1 1 13.8 12ZM20.6 12A1.8 1.8 0 1 1 17 12A1.8 1.8 0 1 1 20.6 12Z";
     "list.bullet": "M9 6H20.5M9 12H20.5M9 18H20.5M4.2 6V6.01M4.2 12V12.01M4.2 18V18.01", "";
+    "list.bullet.rtl": "M3.5 6H15M3.5 12H15M3.5 18H15M19.8 6V6.01M19.8 12V12.01M19.8 18V18.01", "";
     "trash": "M4 6.5H20M9 6.2V4H15V6.2M6 6.5L7 20.5H17L18 6.5M10 10.5V16.5M14 10.5V16.5", "";
     "pencil": "M4.5 19.5L5.5 15.3L16 4.8L19.2 8L8.7 18.5Z", "";
     "envelope": "M3.5 6H20.5V18.5H3.5ZM4 6.5L12 13L20 6.5", "";
@@ -297,7 +349,9 @@ struct LabelView<T> {
 }
 primitive!([T: View] LabelView<T>, |this, cx| {
     use super::{Frame, HStack, VStack};
-    let icon = Image::system(this.icon);
+    // The title says it all.
+    let name = this.icon.clone();
+    let icon = Image::system(this.icon).accessibility_hidden(true);
     let style = cx.env.label_style.clone();
     match (&cx.env.rows, style) {
         (_, LabelStyle::Custom(make)) => make.0(LabelStyleConfiguration { title: AnyView::new(this.title), icon: AnyView::new(icon) }).build(cx),
@@ -308,11 +362,12 @@ primitive!([T: View] LabelView<T>, |this, cx| {
             let title = this.title.font(Font::CAPTION.weight(FontWeight::MEDIUM)).line_limit(1);
             VStack((icon.font(Font::system(17)).frame(Frame::new().height(24)), title)).spacing(4.0).build(cx);
         }
-        (Rows::Swipe(_), _) => super::rows::swipe_label(Image::system(filled_or_same(icon)), this.title, cx),
-        (_, LabelStyle::IconOnly) => icon.build(cx),
+        (Rows::Swipe(_), _) => super::rows::swipe_label(Image::system(filled(&name)), this.title, cx),
+        (_, LabelStyle::IconOnly) => icon.overlay(super::ZStack(this.title).element(Unseen)).build(cx),
         (_, LabelStyle::Automatic) if cx.env.in_bar => {
             // Alone on its glass, an icon makes a circle.
             let tight = matches!(cx.env.button_style, super::ButtonStyle::Glass | super::ButtonStyle::GlassProminent);
+            let icon = icon.overlay(super::ZStack(this.title).element(Unseen));
             icon.padding((Edge::HORIZONTAL, if tight { -8.0 } else { 0.0 })).build(cx)
         }
         // Rows of a list have a column for icons too.
@@ -323,9 +378,6 @@ primitive!([T: View] LabelView<T>, |this, cx| {
         _ => HStack((icon, this.title)).spacing(8.0).build(cx),
     }
 });
-fn filled_or_same(icon: Image) -> String {
-    if let Source::Icon(name) = icon.source { filled(&name) } else { String::new() }
-}
 
 #[cfg(test)]
 mod tests {

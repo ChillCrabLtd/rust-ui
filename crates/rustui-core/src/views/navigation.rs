@@ -2,6 +2,7 @@
 //! edge swipe.
 
 use super::*;
+use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::animation::Animation;
 use crate::element::*;
 use crate::env::Dismiss;
@@ -433,20 +434,26 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
     let large = !info.inline.get() && !title.is_empty() && !hidden;
     info.large.set(if large { LARGE } else { 0.0 });
     let mut part = |cx: &mut BuildCx, key: &str, v: AnyView| children.append(&mut cx.collect(key, |cx| v.build(cx)));
-    let heading = |v: Text| AnyView::new(v.line_limit(1).foreground_style(Color::PRIMARY).allows_hit_testing(false));
+    let heading = |v: Text| {
+        let v = v.line_limit(1).foreground_style(Color::PRIMARY).allows_hit_testing(false);
+        AnyView::new(v.accessibility_add_traits(AccessibilityTraits::IS_HEADER).dynamic_type_size(..=DynamicTypeSize::XxxLarge))
+    };
     part(cx, "title", heading(Text(&title).font(Font::HEADLINE)));
     part(cx, "large", heading(Text(if large { title } else { String::new() }).font(Font::LARGE_TITLE.bold())));
     let button = back.then(|| {
         let controller = controller.clone();
-        let chevron = Image::system("chevron.left").font(Font::system(20).weight(FontWeight::MEDIUM)).foreground_style(Color::PRIMARY);
+        let chevron = Image::system("chevron.backward").font(Font::system(20).weight(FontWeight::MEDIUM)).foreground_style(Color::PRIMARY);
         let label = chevron.frame(Frame::new().width(ITEM).height(ITEM)).glass_effect(Glass::REGULAR.interactive(), Circle());
-        Button(label, move || controller.pop()).button_style(ButtonStyle::custom(|c| c.label))
+        Button(label, move || controller.pop()).button_style(ButtonStyle::custom(|c| c.label)).accessibility_identifier("BackButton")
     });
     part(cx, "back", AnyView::new(ZStack(button)));
     let items = info.toolbar.take();
-    let scheme = cx.env.scheme;
+    let scheme = cx.env.look();
     let items = cx.with_env(
-        |e| (e.nav, e.in_bar, e.stack, e.font, e.edit_mode) = (Some(context), true, Some(Axis::Horizontal), Font::BODY, Some(editing)),
+        |e| {
+            (e.nav, e.in_bar, e.stack, e.font, e.edit_mode) = (Some(context), true, Some(Axis::Horizontal), Font::BODY, Some(editing));
+            e.limit_type_size();
+        },
         |cx| cx.collect("toolbar", |cx| items.build(cx)),
     );
     let (mut leading, mut trailing, mut bottom, mut principal) = (vec![], vec![], vec![], vec![]);
@@ -460,7 +467,8 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
         to.push(item);
     }
     if let Some(search) = search {
-        let mut field = cx.collect("search", |cx| super::toolbar::search_field(search, searching.binding()).build(cx));
+        let field = super::toolbar::search_field(search, searching.binding()).dynamic_type_size(..=DynamicTypeSize::XxxLarge);
+        let mut field = cx.collect("search", |cx| field.build(cx));
         if hidden { bottom = field } else { bottom.append(&mut field) }
     }
     let has_bottom = !bottom.is_empty();
@@ -482,10 +490,24 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
         lead: if cx.env.in_sheet { SHEET_LEAD } else { 0.0 },
         background: backdrop,
         sheet: cx.env.sheet.clone(),
+        edge: edge_line(scheme),
         bleed: Cell::new(Insets::ZERO),
     };
     cx.id = cx.id.child("el");
     Node::new(cx.id, el, children)
+}
+
+/// The line under a bar when nothing may show through it.
+pub(super) fn edge_line(look: Appearance) -> Option<[f32; 4]> {
+    look.reduce_transparency.then(|| Color::SEPARATOR.resolve(look))
+}
+/// Blurs what scrolls under a bar or a header, or covers it above a line.
+pub(super) fn scroll_edge(cx: &mut PaintCx, rect: Rect, color: [f32; 4], line: Option<[f32; 4]>) {
+    let Some(line) = line else {
+        return cx.scene.ops.push(DrawOp::ScrollEdge { rect, color, transform: cx.transform });
+    };
+    cx.fill_rect(rect, color);
+    cx.fill_rect(Rect { y0: rect.y1 - super::stacks::HAIRLINE, ..rect }, line);
 }
 
 /// Children: content, inline title, large title, back button, then the items
@@ -503,13 +525,16 @@ struct PageEl {
     background: [f32; 4],
     /// The sheet the page is in, which may be a pane of glass.
     sheet: Option<Rc<super::presentation::SheetState>>,
+    /// The line under a bar that lets nothing through.
+    edge: Option<[f32; 4]>,
 }
 impl Element for PageEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         p.or_default()
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
-        self.bleed.set(cx.overflow(size, Edge::ALL));
+        let o = cx.overflow(size, Edge::ALL);
+        self.bleed.set(if cx.rtl { Insets { x0: o.x1, x1: o.x0, ..o } } else { o });
         let top = self.lead;
         let bar = if self.hidden { 0.0 } else { top + BAR + if self.large { LARGE } else { 0.0 } };
         let [content, inline, large, back, toolbar, leading, bottom] = &mut n.children[..] else { return };
@@ -574,7 +599,7 @@ impl Element for PageEl {
         if covered > 0.0 && !self.info.edge_done.get() {
             let rect = Rect::new(-o.x0, -o.y0, cx.size.width + o.x1, self.lead + BAR);
             cx.push_opacity(covered);
-            cx.scene.ops.push(DrawOp::ScrollEdge { rect, color: self.info.backdrop.get(), transform: cx.transform });
+            scroll_edge(cx, rect, self.info.backdrop.get(), self.edge);
             cx.pop();
         }
         if !self.hidden {
@@ -587,6 +612,23 @@ impl Element for PageEl {
     }
     fn child_visible(&self, _: &Node, index: usize) -> bool {
         !self.hidden || index == 0 || index == 6
+    }
+    /// The bar goes before the content, with the title that is showing.
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        cx.screen(("page", n.id));
+        let scroll = self.info.scroll.get();
+        let is_large = self.large && scroll < LARGE * 0.85;
+        if self.hidden {
+            return n.access_some([0, 6], cx);
+        }
+        n.access_some([3, 5], cx);
+        if is_large {
+            n.access_some([4], cx);
+            cx.with_transform(Affine::translate((0.0, -scroll)), |cx| n.access_some([2], cx));
+        } else {
+            n.access_some([1, 4], cx);
+        }
+        n.access_some([0, 6], cx);
     }
     fn is_opaque(&self) -> bool {
         true
@@ -615,12 +657,14 @@ impl Element for StackEl {
         if p < 1.0
             && let Some(previous) = below.last()
         {
-            let w = cx.size.width;
-            cx.with_transform(Affine::translate((-0.3 * w * p, 0.0)), |cx| previous.paint(cx));
+            // Pages come from where text ends.
+            let (w, side) = (cx.size.width, if n.rtl { -1.0 } else { 1.0 });
+            cx.with_transform(Affine::translate((-0.3 * w * p * side, 0.0)), |cx| previous.paint(cx));
             let area = Rect::new(-0.0, -200.0, w, cx.size.height + 200.0);
             cx.fill_rect(area, [0.0, 0.0, 0.0, 0.1 * p as f32]);
-            cx.with_transform(Affine::translate((w * (1.0 - p), 0.0)), |cx| {
-                cx.shadow(Rect { x1: 40.0, ..area }, 0.0, 12.0, [0.0, 0.0, 0.0, 0.18 * p as f32]);
+            cx.with_transform(Affine::translate((w * (1.0 - p) * side, 0.0)), |cx| {
+                let edge = if n.rtl { Rect { x0: w - 40.0, ..area } } else { Rect { x1: 40.0, ..area } };
+                cx.shadow(edge, 0.0, 12.0, [0.0, 0.0, 0.0, 0.18 * p as f32]);
                 top.paint(cx);
             });
         } else {
@@ -638,19 +682,20 @@ impl Element for StackEl {
             return None;
         }
         let width = n.frame.width();
+        let side = if n.rtl { -1.0 } else { 1.0 };
         let (a, b) = (self.controller.clone(), self.controller.clone());
         Some(Gesture {
             drag: Some(Drag {
                 axis: Some(Axis::Horizontal),
                 min_distance: 8.0,
-                leading_edge: Some(24.0),
+                leading_edge: Some(if n.rtl { 24.0 - width } else { 24.0 }),
                 changed: Rc::new(move |v| {
-                    a.progress.set(Tween::at(1.0 - (v.translation.x / width).clamp(0.0, 1.0)));
+                    a.progress.set(Tween::at(1.0 - (v.translation.x * side / width).clamp(0.0, 1.0)));
                     request_repaint();
                 }),
                 ended: Rc::new(move |v| {
                     // Judged by where the finger was heading, like iOS.
-                    if v.translation.x + v.velocity.x * 0.15 > width / 2.0 { b.pop() } else { b.animate_to(1.0) }
+                    if (v.translation.x + v.velocity.x * 0.15) * side > width / 2.0 { b.pop() } else { b.animate_to(1.0) }
                 }),
             }),
             ..Gesture::default()
@@ -701,5 +746,5 @@ primitive!([L: View] NavigationLink<L>, |this, cx| {
 });
 /// Says that a row leads somewhere.
 pub(crate) fn chevron() -> impl View {
-    Image::system("chevron.right").font(Font::system(13).weight(FontWeight::SEMIBOLD)).foreground_style(Color::TERTIARY)
+    Image::system("chevron.forward").font(Font::FOOTNOTE.weight(FontWeight::SEMIBOLD)).foreground_style(Color::TERTIARY)
 }

@@ -5,11 +5,11 @@ use super::lazy::{Arrangement, Role, build_lazy};
 use super::presentation::SheetState;
 use super::scroll::ScrollState;
 use super::*;
+use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::element::*;
 use crate::env::Rows as Choices;
 use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
-use crate::scene::DrawOp;
 use crate::state::{Binding, State, with_animation};
 use crate::style::*;
 use crate::view::{AnyView, Dynamic, Never, View, component, primitive};
@@ -161,6 +161,10 @@ where
 // The list
 
 /// Rows in groups, scrolling when needed.
+/// Headers grow with their text.
+fn header_height(text: f64) -> f64 {
+    HEADER.max(text + 2.0 * HEADER_RIM)
+}
 #[derive(Clone)]
 pub struct List<C> {
     content: C,
@@ -197,7 +201,7 @@ struct Backdrop {
     sheet: Option<Rc<SheetState>>,
 }
 primitive!([] Backdrop, |this, cx| {
-    let color = this.color.resolve(cx.env.scheme);
+    let color = this.color.resolve(cx.env.look());
     cx.push(BackdropEl { color, sheet: this.sheet }, vec![]);
 });
 struct BackdropEl {
@@ -275,6 +279,8 @@ pub(crate) struct ListLook {
     /// The same on a sheet of glass.
     pub(super) glass_card: [f32; 4],
     pub(super) separator: [f32; 4],
+    /// The line under a pinned header that lets nothing through.
+    edge: Option<[f32; 4]>,
     pub(super) swiped: [f32; 4],
     pub(super) selected: [f32; 4],
     pub(super) page: [f32; 4],
@@ -288,7 +294,7 @@ impl PartialEq for ListLook {
         fn same<T>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
             a.as_ref().map(Rc::as_ptr) == b.as_ref().map(Rc::as_ptr)
         }
-        (self.style, self.top, self.card, self.page) == (o.style, o.top, o.card, o.page)
+        (self.style, self.top, self.card, self.page, self.separator, self.edge) == (o.style, o.top, o.card, o.page, o.separator, o.edge)
             && self.selection == o.selection
             && same(&self.sheet, &o.sheet)
             && same(&self.nav, &o.nav)
@@ -297,7 +303,7 @@ impl PartialEq for ListLook {
 }
 impl ListLook {
     fn new(cx: &BuildCx, top: f64, selection: Option<ListSelection>, state: Rc<ListState>) -> Self {
-        let (scheme, style) = (cx.env.scheme, cx.env.list_style);
+        let (scheme, style) = (cx.env.look(), cx.env.list_style);
         let plain = style == ListStyle::Plain;
         let gray = |light, dark| Color::light_dark(Color::hex(light), Color::hex(dark)).resolve(scheme);
         ListLook {
@@ -306,6 +312,7 @@ impl ListLook {
             card: if plain { Color::CLEAR } else { Color::SECONDARY_GROUPED_BACKGROUND }.resolve(scheme),
             glass_card: if plain { Color::CLEAR } else { Color::SECONDARY_FILL }.resolve(scheme),
             separator: Color::SEPARATOR.resolve(scheme),
+            edge: super::navigation::edge_line(scheme),
             swiped: gray(0xE5E5EA, 0x2C2C2E),
             selected: gray(0xD1D1D6, 0x3A3A3C),
             page: cx.env.backdrop.resolve(scheme),
@@ -376,7 +383,7 @@ impl ListLook {
             }
             Role::Header => {
                 let height = n.measure(text, cx).height;
-                let room = HEADER.max(height + 2.0 * HEADER_RIM);
+                let room = header_height(height);
                 n.place(Point::new(left, y + (room - height) / 2.0), text, cx);
                 if let Some(h) = n.el.header() {
                     h.at.set((y, room));
@@ -412,7 +419,7 @@ impl ListLook {
         if let Some((i, bottom)) = pinned {
             // Rows blur under it as they do under the navigation bar.
             let rect = Rect::new(area.x0, area.y0, area.x1, bottom);
-            cx.scene.ops.push(DrawOp::ScrollEdge { rect, color: self.page, transform: cx.transform });
+            super::navigation::scroll_edge(cx, rect, self.page, self.edge);
             if let Some(nav) = &self.nav {
                 nav.edge_done.set(true);
             }
@@ -564,7 +571,7 @@ primitive!([] Heading, |this, cx| {
     let start = cx.out.len();
     cx.with_env(|e| (e.font, e.foreground) = (font, Some(Color::SECONDARY)), |cx| {
         // Buttons in it are not as heavy as the title.
-        if this.1 { this.0.build(cx) } else { HeaderButtons(this.0).build(cx) }
+        if this.1 { this.0.build(cx) } else { HeaderButtons(this.0).element(HeadingEl).build(cx) }
     });
     // Several views share one line of the list.
     if cx.out.len() > start + 1 {
@@ -572,6 +579,21 @@ primitive!([] Heading, |this, cx| {
         cx.scope("heading", |cx| cx.push(super::stacks::column(), kids));
     }
 });
+/// Lets VoiceOver jump from one title to the next.
+struct HeadingEl;
+impl Element for HeadingEl {
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        for mut e in cx.collect(|cx| n.access_children(cx)) {
+            if e.activate.is_none() {
+                e.traits.insert(AccessibilityTraits::IS_HEADER);
+            }
+            cx.push(e);
+        }
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
 #[derive(Clone)]
 struct HeaderButtons(AnyView);
 primitive!([] HeaderButtons, |this, cx| {
@@ -602,7 +624,7 @@ impl Element for SectionEl {
         let row = Proposal::new((width - 2.0 * margin).max(0.0), None);
         let text = Proposal::new((width - 2.0 * (margin + self.look.padding(width))).max(0.0), None);
         let heights = n.children.iter().enumerate().map(|(i, c)| match self.role(n, i) {
-            Role::Header => HEADER.max(c.measure(text, cx).height + 2.0 * HEADER_RIM),
+            Role::Header => header_height(c.measure(text, cx).height),
             Role::Footer => c.measure(text, cx).height + 15.0,
             Role::Row => c.measure(row, cx).height,
         });
@@ -663,8 +685,9 @@ impl<T: IntoBadge> IntoBadge for Option<T> {
 pub(crate) struct Badged<V>(pub V, pub Option<LocalizedStringResource>);
 primitive!([V: View] Badged<V>, |this, cx| {
     if cx.env.row.is_some() {
-        let text = this.1.map(|t| Text(t).foreground_style(Color::SECONDARY));
-        return HStack((this.0, Spacer(), text)).build(cx);
+        let Some(badge) = this.1 else { return this.0.build(cx) };
+        let text = Text(badge.clone()).foreground_style(Color::SECONDARY).accessibility_hidden(true);
+        return HStack((this.0.accessibility_value(badge), Spacer(), text)).build(cx);
     }
     this.0.build(cx);
     let text = this.1.map(|t| t.resolve(&cx.env.locale));

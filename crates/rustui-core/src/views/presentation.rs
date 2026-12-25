@@ -1,12 +1,14 @@
 //! Sheets and alerts: content shown over the whole window.
 
+use super::modifiers::directed;
 use super::shapes::{smooth_rect, solid};
 use super::*;
+use crate::accessibility::{AccessCx, ContainerKind};
 use crate::animation::Animation;
 use crate::element::{set_focus, *};
 use crate::env::{Dismiss, Rows};
 use crate::geometry::*;
-use crate::resource::LocalizedStringResource;
+use crate::resource::{Locale, LocalizedStringResource, spoken};
 use crate::state::{Binding, Mark, Scope, request_repaint};
 use crate::style::*;
 use crate::view::{AnyView, View, primitive};
@@ -109,6 +111,10 @@ impl Presented {
         let mut t = self.progress.get();
         t.retarget(target, animation);
         self.progress.set(t);
+    }
+    /// Whether it is there to stay, and not on its way out.
+    pub fn is_shown(&self) -> bool {
+        self.shown.get()
     }
     pub fn is_open(&self) -> bool {
         self.shown.get() || self.progress.get().value().1
@@ -235,13 +241,23 @@ impl SheetState {
             return request_repaint();
         }
         let nearest = self.tops.borrow().iter().min_by(|a, b| (a.0 - end).abs().total_cmp(&(b.0 - end).abs())).copied();
-        let Some((to, detent)) = nearest else { return };
+        if let Some((to, detent)) = nearest {
+            self.go_to(to, detent);
+        }
+    }
+    fn go_to(&self, to: f64, detent: PresentationDetent) {
         self.head_for(to);
         self.chosen.set(Some(detent));
         if let Some(s) = self.selection.borrow().clone().filter(|s| s.get() != detent) {
             s.set(detent);
         }
         self.lay_out();
+    }
+    /// The detent above the current one, or the lowest after the highest.
+    fn next(&self) -> Option<(f64, PresentationDetent)> {
+        let tops = self.tops.borrow();
+        let at = tops.iter().position(|t| Some(t.1) == self.chosen.get())?;
+        tops.get(at.checked_sub(1).unwrap_or(tops.len() - 1)).copied()
     }
     fn head_for(&self, top: f64) {
         let mut t = self.at.get().unwrap_or(Tween::at(top));
@@ -286,15 +302,16 @@ pub(crate) fn build_sheet(cx: &mut BuildCx, cover: bool, binding: Binding<bool>,
     if let Some(d) = wanted {
         state.chosen.set(Some(d));
     }
-    let scheme = cx.env.scheme;
+    let scheme = cx.env.look();
     let el = SheetEl {
         state,
         panel: Cell::new(Rect::ZERO),
         background: background.resolve(scheme),
         glass: Look { shadow: false, ..Look::frosted(scheme) },
         grabber: Color::TERTIARY.resolve(scheme),
+        locale: cx.env.locale.clone(),
     };
-    let node = Node::new(cx.id, el, kids);
+    let node = Node::new(cx.id, el, directed(cx, kids));
     cx.store.overlays.push(node);
 }
 
@@ -330,10 +347,33 @@ struct SheetEl {
     glass: Look,
     background: [f32; 4],
     grabber: [f32; 4],
+    locale: Locale,
 }
 impl SheetEl {
     fn shift(&self) -> f64 {
         (1.0 - self.state.open.progress()) * (self.state.limits.get().1 - self.panel.get().y0) + if self.state.cover { 0.0 } else { self.state.pulled() }
+    }
+    fn shows_grabber(&self) -> bool {
+        match self.state.indicator.get() {
+            Visibility::Automatic => self.state.tops.borrow().len() > 1,
+            v => v == Visibility::Visible,
+        }
+    }
+    /// The bar at the top, which changes the height of the sheet.
+    fn access_grabber(&self, n: &Node, cx: &mut AccessCx) {
+        let Some((to, detent)) = self.state.next().filter(|_| self.shows_grabber() && self.state.tops.borrow().len() > 1) else { return };
+        let panel = self.panel.get();
+        let mut e = cx.element_at(n.id.child("grabber"), Rect::from_center_size((panel.center().x, panel.y0 + 12.0), (100.0, 24.0)));
+        let expanded = self.state.chosen.get() == self.state.tops.borrow().first().map(|t| t.1);
+        let say = |words| spoken(words, &self.locale, &[]);
+        e.label = say("Sheet Grabber");
+        e.value = say(if expanded { "Expanded" } else { "Half screen" });
+        e.hint = say(if expanded { "Double tap to collapse the sheet." } else { "Double tap to expand the sheet." });
+        e.identifier = "SheetGrabber".into();
+        e.traits = AccessibilityTraits::IS_BUTTON;
+        let state = self.state.clone();
+        e.activate = Some(Rc::new(move || state.go_to(to, detent)));
+        cx.push(e);
     }
     fn place_cover(&self, n: &mut Node, size: Size, cx: &mut LayoutCx) {
         self.panel.set(Rect::from_origin_size(Point::ZERO, size));
@@ -420,14 +460,25 @@ impl Element for SheetEl {
             cx.push_clip(shape);
             n.paint_children(cx);
             cx.pop();
-            let shows = match state.indicator.get() {
-                Visibility::Automatic => state.tops.borrow().len() > 1,
-                v => v == Visibility::Visible,
-            };
-            if shows {
+            if self.shows_grabber() {
                 let c = Point::new(panel.center().x, panel.y0 + 7.7);
                 cx.fill(Rect::from_center_size(c, (57.6, 3.8)).to_rounded_rect(1.9).to_path(0.05), solid(self.grabber));
             }
+        });
+    }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        if !self.state.open.is_shown() {
+            return;
+        }
+        cx.screen(("sheet", n.id));
+        cx.container(n, ContainerKind::Modal, |cx| {
+            n.access_children(cx);
+            self.access_grabber(n, cx);
+            if self.state.cover || self.state.locked.get() {
+                return;
+            }
+            let (binding, above) = (self.state.binding.borrow().clone(), Rect::new(0.0, 0.0, cx.size.width, self.panel.get().y0));
+            super::accessibility::dismiss_region(n, above, &self.locale, Rc::new(move || binding.set(false)), cx);
         });
     }
     fn is_opaque(&self) -> bool {
@@ -569,13 +620,20 @@ pub(crate) fn build_alert(cx: &mut BuildCx, binding: Binding<bool>, title: Local
     if !state.sync(binding.get(), Animation::ease_out(0.2)) {
         return;
     }
-    let panel = GlassPanel(dialog(title, message, actions, false).frame(Frame::new().width(320)));
+    // Large text gets most of the screen, a line for each button, and scrolls.
+    let panel = if cx.env.settings.dynamic_type_size.is_accessibility_size() {
+        let content = ScrollView(dialog(title, message, actions, true)).frame(Frame::new().max_width(370));
+        AnyView::new(GlassPanel(content).padding((Edge::HORIZONTAL, 12.0)))
+    } else {
+        AnyView::new(GlassPanel(dialog(title, message, actions, false).frame(Frame::new().width(320))))
+    };
     let mut env = cx.env.detached(Dismiss(None));
-    env.rows = Rows::Dialog(Rc::new(move || binding.set(false)));
+    let close: Rc<dyn Fn()> = Rc::new(move || binding.set(false));
+    env.rows = Rows::Dialog(close.clone());
     let outer = std::mem::replace(&mut cx.env, Rc::new(env));
     let kids = cx.collect("alert", |cx| panel.build(cx));
     cx.env = outer;
-    let node = Node::new(cx.id, AlertEl(state), kids);
+    let node = Node::new(cx.id, AlertEl { state, close }, directed(cx, kids));
     cx.store.overlays.push(node);
 }
 
@@ -583,7 +641,7 @@ pub(crate) fn build_alert(cx: &mut BuildCx, binding: Binding<bool>, title: Local
 #[derive(Clone)]
 struct GlassPanel<V>(V);
 primitive!([V: View] GlassPanel<V>, |this, cx| {
-    let look = Look::frosted(cx.env.scheme);
+    let look = Look::frosted(cx.env.look());
     let kids = cx.collect("panel", |cx| this.0.build(cx));
     cx.push(PanelEl(look), kids);
 });
@@ -595,34 +653,48 @@ impl Element for PanelEl {
     }
 }
 
-struct AlertEl(Rc<Presented>);
+struct AlertEl {
+    state: Rc<Presented>,
+    close: Rc<dyn Fn()>,
+}
 impl Element for AlertEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         p.or_default()
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
         for c in &mut n.children {
-            let p = Proposal::exact(size);
-            let s = c.measure(p, cx);
             let area = cx.safe;
+            let p = Proposal::new(size.width, None);
+            let p = Proposal::new(size.width, Some(area.height()).filter(|h| c.measure(p, cx).height > *h));
+            let s = c.measure(p, cx);
             c.place(area.origin() + Alignment::CENTER.offset(area.size(), s).to_vec2(), p, cx);
         }
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        let p = self.0.step(cx).clamp(0.0, 1.0);
+        let p = self.state.step(cx).clamp(0.0, 1.0);
         cx.fill_rect(cx.bounds(), [0.0, 0.0, 0.0, 0.2 * p as f32]);
         // Shrinks into place when opening, only fades when closing.
-        let scale = if self.0.shown.get() { 1.15 - 0.15 * p } else { 1.0 };
+        let scale = if self.state.shown.get() { 1.15 - 0.15 * p } else { 1.0 };
         let c = cx.bounds().center().to_vec2();
         cx.push_opacity(p);
         cx.with_transform(Affine::translate(c) * Affine::scale(scale) * Affine::translate(-c), |cx| n.paint_children(cx));
         cx.pop();
     }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        if self.state.is_shown() {
+            cx.screen(("alert", n.id));
+            cx.container(n, ContainerKind::Modal, |cx| n.access_children(cx));
+        }
+    }
+    /// Going back means choosing nothing, and not leaving the page behind it.
+    fn back(&self) -> Option<Rc<dyn Fn()>> {
+        Some(self.close.clone())
+    }
     fn is_opaque(&self) -> bool {
         true
     }
     fn presence(&self) -> f64 {
-        self.0.progress()
+        self.state.progress()
     }
     fn allows_transition(&self) -> bool {
         false

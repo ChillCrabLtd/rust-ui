@@ -5,32 +5,61 @@
 //! the middle of anything, also while winit is busy, so nothing here goes
 //! through the event loop.
 
+use super::accessibility as access;
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSAttributedStringKey, NSComparisonResult, NSDictionary, NSInteger, NSRange, NSString, NSUndoManager};
 use objc2_ui_kit::*;
+use rustui_core::accessibility::{AccessibilityNode, Id};
 use rustui_core::editing::{EditCommand, Editor, InputTraits, KeyboardType, Motion, SubmitLabel, TextContentType, TextInputAutocapitalization};
 use rustui_core::geometry::{Point, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
-use winit::window::Window;
 
 thread_local! {
     static VIEW: OnceCell<Retained<InputView>> = const { OnceCell::new() };
 }
+fn view() -> Option<Retained<InputView>> {
+    let overlay = access::overlay()?;
+    VIEW.with(|v| Some(v.get_or_init(|| InputView::attached_to(&overlay)).clone()))
+}
+
+/// The view, as the element for the field it writes to.
+pub fn element_for(field: &Rc<Editor>, id: Id) -> Option<Retained<AnyObject>> {
+    let view = view().filter(|v| v.ivars().field.borrow().as_ref().is_some_and(|f| Rc::ptr_eq(f, field)))?;
+    view.ivars().element.set(Some(id));
+    Some(view.into_super().into_super().into_super().into_super())
+}
+/// What the system says about a text field that is not in use.
+pub fn resting_traits(secure: bool) -> UIAccessibilityTraits {
+    thread_local! {
+        static TRAITS: OnceCell<[UIAccessibilityTraits; 2]> = const { OnceCell::new() };
+    }
+    // SAFETY: a text field that is only asked, and never shown.
+    TRAITS.with(|t| {
+        t.get_or_init(|| unsafe {
+            let field: Retained<NSObject> = msg_send![class!(UITextField), new];
+            let plain = msg_send![&*field, accessibilityTraits];
+            let _: () = msg_send![&*field, setSecureTextEntry: true];
+            [plain, msg_send![&*field, accessibilityTraits]]
+        })[usize::from(secure)]
+    })
+}
+/// A trait without a name that views with text get and native fields do not:
+/// VoiceOver would say "empty line", and put the caret at the start.
+const EMPTY_LINE: UIAccessibilityTraits = 0x8000_0000_0000;
 
 /// Shows the keyboard for the field that has focus, hides it when none has,
 /// and tells it about changes that did not come from it. Call after each frame.
-pub fn sync(window: &Window, field: Option<Rc<Editor>>) {
-    VIEW.with(|v| {
-        if v.get().is_none() && field.is_none() {
-            return;
-        }
-        v.get_or_init(|| InputView::attached_to(window)).follow(field);
-    });
+pub fn sync(field: Option<Rc<Editor>>) {
+    if (field.is_some() || VIEW.with(|v| v.get().is_some()))
+        && let Some(view) = view()
+    {
+        view.follow(field);
+    }
 }
 
 define_class!(
@@ -177,6 +206,8 @@ pub struct Ivars {
     traits: Cell<Option<InputTraits>>,
     /// Set while the keyboard is hidden from this side.
     leaving: Cell<bool>,
+    /// The field's place among the elements on screen.
+    element: Cell<Option<Id>>,
 }
 
 define_class!(
@@ -275,6 +306,67 @@ define_class!(
         fn undo_manager(&self) -> Retained<UndoManager> {
             // SAFETY: NSObject's plain initializer.
             self.ivars().undo.get_or_init(|| unsafe { msg_send![UndoManager::class(), new] }).clone()
+        }
+    }
+
+    // As the field that is in use, for VoiceOver.
+    impl InputView {
+        #[unsafe(method(isAccessibilityElement))]
+        fn is_element(&self) -> bool {
+            self.ivars().element.get().is_some()
+        }
+        #[unsafe(method_id(accessibilityContainer))]
+        fn container(&self) -> Option<Retained<AnyObject>> {
+            self.ivars().element.get().and_then(access::container)
+        }
+        #[unsafe(method_id(accessibilityLabel))]
+        fn label(&self) -> Option<Retained<NSString>> {
+            self.ask(None, |n| access::text(&n.label))
+        }
+        #[unsafe(method_id(accessibilityValue))]
+        fn value(&self) -> Option<Retained<NSString>> {
+            self.ask(None, |n| Some(NSString::from_str(&n.value)))
+        }
+        #[unsafe(method_id(accessibilityHint))]
+        fn hint(&self) -> Option<Retained<NSString>> {
+            self.ask(None, |n| access::text(&n.hint))
+        }
+        #[unsafe(method_id(accessibilityIdentifier))]
+        fn identifier(&self) -> Option<Retained<NSString>> {
+            self.ask(None, |n| access::text(&n.identifier))
+        }
+        #[unsafe(method(accessibilityTraits))]
+        fn traits(&self) -> UIAccessibilityTraits {
+            let own: UIAccessibilityTraits = unsafe { msg_send![super(self), accessibilityTraits] };
+            self.ask(own, |n| own & !EMPTY_LINE | access::traits(n))
+        }
+        #[unsafe(method(accessibilityFrame))]
+        fn accessibility_frame(&self) -> CGRect {
+            UIAccessibilityConvertFrameToScreenCoordinates(self.ask(CGRect::ZERO, |n| cg(n.frame)), self)
+        }
+        #[unsafe(method(accessibilityPerformEscape))]
+        fn escape(&self) -> bool {
+            self.ivars().element.get().is_some_and(access::escape)
+        }
+        #[unsafe(method(accessibilityScroll:))]
+        fn scroll(&self, direction: UIAccessibilityScrollDirection) -> bool {
+            self.ivars().element.get().is_some_and(|id| access::scroll(id, direction))
+        }
+        #[unsafe(method_id(accessibilityCustomActions))]
+        fn custom_actions(&self) -> Option<Retained<NSArray<UIAccessibilityCustomAction>>> {
+            self.ivars().element.get().and_then(|id| access::custom_actions(id, self))
+        }
+        #[unsafe(method(runCustomAction:))]
+        fn run_custom_action(&self, action: &UIAccessibilityCustomAction) -> bool {
+            self.ivars().element.get().is_some_and(|id| access::run_custom_action(id, action))
+        }
+        #[unsafe(method(accessibilityElementDidBecomeFocused))]
+        fn did_become_focused(&self) {
+            self.ivars().element.get().into_iter().for_each(|id| access::focused(id, true));
+        }
+        #[unsafe(method(accessibilityElementDidLoseFocus))]
+        fn did_lose_focus(&self) {
+            self.ivars().element.get().into_iter().for_each(|id| access::focused(id, false));
         }
     }
 
@@ -586,19 +678,17 @@ fn command(action: Sel) -> Option<EditCommand> {
 }
 
 impl InputView {
-    fn attached_to(window: &Window) -> Retained<Self> {
-        // Not inside winit's view, which also accepts keys: the system would
-        // hand it the keyboard that this view gives up.
-        let parent = super::ui_window(window);
+    /// Not inside winit's view, which also accepts keys: the system would hand
+    /// it the keyboard that this view gives up.
+    fn attached_to(parent: &UIView) -> Retained<Self> {
         let this = Self::alloc(main_thread()).set_ivars(Ivars::default());
         // SAFETY: called on the main thread with a live view, which the new
         // one covers so that both have the same coordinates.
         let this: Retained<Self> = unsafe {
-            let bounds: CGRect = msg_send![parent, bounds];
-            let this: Retained<Self> = msg_send![super(this), initWithFrame: bounds];
+            let this: Retained<Self> = msg_send![super(this), initWithFrame: parent.bounds()];
             this.setUserInteractionEnabled(false);
             this.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight);
-            let _: () = msg_send![parent, addSubview: &*this];
+            parent.addSubview(&this);
             this
         };
         let menu = UIEditMenuInteraction::initWithDelegate(UIEditMenuInteraction::alloc(this.mtm()), Some(ProtocolObject::from_ref(&*this)));
@@ -625,6 +715,14 @@ impl InputView {
             e.perform(command);
             self.report(e);
         });
+    }
+    /// Asks the element for the field.
+    fn ask<R>(&self, otherwise: R, f: impl FnOnce(&AccessibilityNode) -> R) -> R {
+        let id = self.ivars().element.get().filter(|_| self.ivars().field.borrow().is_some());
+        match id {
+            Some(id) => access::ask(id, otherwise, |_, n| f(n)),
+            None => otherwise,
+        }
     }
     fn input_traits(&self) -> InputTraits {
         self.with(InputTraits::default(), Editor::traits)
@@ -688,6 +786,7 @@ impl InputView {
                 self.resignFirstResponder();
                 ivars.leaving.set(false);
                 ivars.field.take();
+                ivars.element.set(None);
                 ivars.traits.set(None);
             }
             return;

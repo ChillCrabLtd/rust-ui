@@ -5,6 +5,7 @@
 //! [`Id`] is a hash of their structural position, so anything that must outlive
 //! a rebuild (state, scroll offsets, running animations) is stored by id.
 
+use crate::accessibility::AccessCx;
 use crate::animation::{Animation, Transition};
 use crate::component::{Component, Message, Removed};
 use crate::editing::Editor;
@@ -193,7 +194,7 @@ impl Store {
                 None => diff.gone_from.entry(r.from).or_default().extend(r.nodes),
             }
         }
-        self.diff_node(tree, Affine::IDENTITY, animation, &mut diff, true);
+        self.diff_node(tree, (Affine::IDENTITY, Affine::IDENTITY), animation, &mut diff, true);
         if animation.is_some() || !diff.transactions.is_empty() {
             let before = self.ghosts.len();
             for (space, fades, nodes) in diff.gone {
@@ -210,7 +211,8 @@ impl Store {
         self.presentations.retain(|id, _| live.contains_key(id));
     }
 
-    fn diff_node(&mut self, n: &Node, outer: Affine, animation: Option<Animation>, diff: &mut Diff, parent_existed: bool) {
+    /// `outer` and `was` place the space of the parent in the window, now and before.
+    fn diff_node(&mut self, n: &Node, (outer, was): (Affine, Affine), animation: Option<Animation>, diff: &mut Diff, parent_existed: bool) {
         let own = n.el.take_transaction();
         if let Some(own) = own {
             diff.transactions.insert(n.id, own);
@@ -239,13 +241,18 @@ impl Store {
         n.el.updated(n, outer.transform_rect_bbox(n.frame), &mut self.callbacks);
         let existed = before.is_some() && n.el.allows_transition();
         let space = outer * Affine::translate(n.frame.origin().to_vec2()) * n.el.child_transform(n, n.frame.size(), &data);
+        // What is gone fades out where it was.
+        let was = match before {
+            Some(b) => was * Affine::translate(b.frame.origin().to_vec2()) * n.el.child_transform(n, b.frame.size(), &b.data),
+            None => space,
+        };
         let twin = self.targets.insert(n.id, Target { frame: n.frame, data });
         debug_assert!(twin.is_none(), "two nodes have the same identity");
         if let Some(nodes) = diff.gone_from.remove(&n.id) {
-            diff.gone.push((space, n.el.allows_transition(), nodes));
+            diff.gone.push((was, n.el.allows_transition(), nodes));
         }
         for c in &n.children {
-            self.diff_node(c, space, animation, diff, existed);
+            self.diff_node(c, (space, was), animation, diff, existed);
         }
     }
 
@@ -315,6 +322,11 @@ pub struct Node {
     pub(crate) fresh: bool,
     /// Came into view by scrolling, which is not an insertion.
     pub(crate) scrolled_in: bool,
+    /// Whether what is in it starts from the right.
+    pub(crate) rtl: bool,
+    /// Whether its frame is where it is on screen, and not yet as if
+    /// everything started from the left.
+    turned: bool,
 }
 
 /// Everything the layout of a node depends on, apart from the node itself.
@@ -327,6 +339,7 @@ struct Placed {
     keyboard: f64,
     /// If something in it depends on that.
     container: Option<Size>,
+    rtl: bool,
 }
 /// The safe area of content that scrolls: it touches the screen's edges
 /// nowhere in a fixed way, so its layout does not depend on where it is.
@@ -350,6 +363,8 @@ impl Node {
             placeholder: None,
             fresh: false,
             scrolled_in: false,
+            rtl: false,
+            turned: false,
         }
     }
     /// Makes the next layout visit this node.
@@ -382,10 +397,11 @@ impl Node {
         let outer = cx.origin;
         let inner = outer + at.to_vec2();
         let origin = if cx.safe == NOWHERE { Point::ZERO } else { inner };
-        let mut input = Placed { proposal: p, origin, safe: cx.safe, full: cx.full, keyboard: cx.keyboard, container: None };
+        let mut input = Placed { proposal: p, origin, safe: cx.safe, full: cx.full, keyboard: cx.keyboard, rtl: cx.rtl, container: None };
         if let Some((last, ..)) = &self.placed {
             input.container = last.container.map(|_| cx.container);
         }
+        (self.rtl, self.turned) = (cx.rtl, false);
         if let Some((last, last_at, frame)) = &mut self.placed
             && *last == input
         {
@@ -405,6 +421,14 @@ impl Node {
         // Placing asks children that were measured before, which know.
         input.container = cx.container_matters.then_some(cx.container);
         cx.container_matters |= mattered;
+        // Containers lay out as if everything started from the left. Here is
+        // the one place that turns the result around.
+        if cx.rtl && self.el.mirrors() {
+            for c in self.children.iter_mut().filter(|c| !c.turned) {
+                (c.frame.x0, c.frame.x1) = (size.width - c.frame.x1, size.width - c.frame.x0);
+                c.turned = true;
+            }
+        }
         cx.origin = outer;
         self.placed = Some((input, at, self.frame));
     }
@@ -455,7 +479,7 @@ impl Node {
         let visible = cx.is_visible(Rect::from_origin_size(Point::ZERO, frame.size()));
         if visible {
             let layers = match transition {
-                Some((t, progress)) => cx.push_transition(t, progress, frame.size()),
+                Some((t, progress)) => cx.push_transition(t.on_screen(self.rtl), progress, frame.size()),
                 None => 0,
             };
             let outer = (std::mem::replace(&mut cx.size, frame.size()), std::mem::replace(&mut cx.data, data));
@@ -517,6 +541,12 @@ impl Node {
         visible.map(|i| &self.children[i]).find_map(Node::back).or_else(|| self.el.back())
     }
 
+    /// What a tap beside its content does, if that counts as one on it.
+    pub(crate) fn row_gesture(&self) -> Option<Gesture> {
+        let mut hits = Vec::new();
+        self.first_gesture(Affine::IDENTITY, &mut hits);
+        hits.pop().map(|h| h.gesture)
+    }
     fn first_gesture(&self, to_window: Affine, out: &mut Vec<Hit>) -> bool {
         if self.el.ignores_hits() {
             return false;
@@ -558,12 +588,27 @@ pub struct DragValue {
     pub velocity: Vec2,
 }
 
+impl DragValue {
+    /// The same drag in a view of this width, measured from its right edge.
+    pub(crate) fn mirrored(self, width: f64) -> Self {
+        let turn = |p: Point| Point::new(width - p.x, p.y);
+        let back = |v: Vec2| Vec2::new(-v.x, v.y);
+        DragValue {
+            start_location: turn(self.start_location),
+            location: turn(self.location),
+            translation: back(self.translation),
+            velocity: back(self.velocity),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Drag {
     /// `None` accepts movement in any direction.
     pub axis: Option<crate::style::Axis>,
     pub min_distance: f64,
-    /// Only starts within this distance of the leading edge.
+    /// Only starts within this distance of the leading edge. Where that is on
+    /// the right it is the distance from the left, below zero.
     pub leading_edge: Option<f64>,
     pub changed: Rc<dyn Fn(DragValue)>,
     pub ended: Rc<dyn Fn(DragValue)>,
@@ -600,9 +645,18 @@ pub(crate) trait Element: 'static {
             c.place(Point::ZERO, p, cx);
         }
     }
+    /// Whether children are placed from the leading edge, and so from the right
+    /// in some languages. False for what is placed where something else is.
+    fn mirrors(&self) -> bool {
+        true
+    }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let inner = self.child_transform(n, cx.size, &cx.data);
         cx.with_transform(inner, |cx| n.paint_children(cx));
+    }
+    /// Says what the view is to those who cannot see it.
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        n.access_children(cx);
     }
     /// Maps child space to this node's space, for painting and hit testing.
     fn child_transform(&self, n: &Node, size: Size, data: &[f64]) -> Affine {
@@ -914,9 +968,34 @@ pub struct LayoutCx<'a> {
     pub(crate) container: Size,
     /// Something that was measured or placed depends on it.
     pub(crate) container_matters: bool,
+    /// Whether the leading edge is on the right. All positions here are then
+    /// measured from there, and grow to the left.
+    pub(crate) rtl: bool,
+    /// Turns such a position into one in the window: a factor, and what to add.
+    pub(crate) to_window: (f64, f64),
 }
 
 impl LayoutCx<'_> {
+    /// Lays out content of this size with the leading edge on either side.
+    pub(crate) fn with_direction<R>(&mut self, size: Size, rtl: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        if rtl == self.rtl {
+            return f(self);
+        }
+        let ends = 2.0 * self.origin.x + size.width;
+        let turn = |r: Rect| if r == NOWHERE { r } else { Rect::new(ends - r.x1, r.y0, ends - r.x0, r.y1) };
+        let outer = (self.safe, self.full, self.to_window);
+        let (factor, start) = self.to_window;
+        (self.safe, self.full, self.to_window, self.rtl) = (turn(outer.0), turn(outer.1), (-factor, start + factor * ends), rtl);
+        let result = f(self);
+        (self.safe, self.full, self.to_window, self.rtl) = (outer.0, outer.1, outer.2, !rtl);
+        result
+    }
+    /// The frame in the window of the node being placed.
+    pub(crate) fn frame_in_window(&self, size: Size) -> Rect {
+        let (factor, start) = self.to_window;
+        let (a, b) = (start + factor * self.origin.x, start + factor * (self.origin.x + size.width));
+        Rect::new(a.min(b), self.origin.y, a.max(b), self.origin.y + size.height)
+    }
     /// How far a frame that touches the safe area's edges may extend past them.
     pub(crate) fn overflow(&self, size: Size, edges: Edge) -> Insets {
         let f = Rect::from_origin_size(self.origin, size);
@@ -1072,7 +1151,7 @@ impl<'a> PaintCx<'a> {
             }
             self.animating = true;
             self.with_transform(g.transform * Affine::translate(g.node.frame.origin().to_vec2()), |cx| {
-                let layers = cx.push_transition(g.transition, 1.0 - t, g.node.frame.size());
+                let layers = cx.push_transition(g.transition.on_screen(g.node.rtl), 1.0 - t, g.node.frame.size());
                 cx.with_transform(Affine::translate(-g.node.frame.origin().to_vec2()), |cx| g.node.paint(cx));
                 (0..layers).for_each(|_| cx.pop());
             });

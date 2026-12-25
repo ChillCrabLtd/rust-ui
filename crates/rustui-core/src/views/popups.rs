@@ -1,15 +1,16 @@
 //! Panes of glass that open next to the view they belong to: menus, context
 //! menus, popovers and confirmation dialogs.
 
-use super::modifiers::ElementExt;
+use super::modifiers::{ElementExt, directed};
 use super::presentation::{Presented, dialog};
 use super::shapes::smooth_rect;
 use super::*;
+use crate::accessibility::{AccessCx, AccessibilityTraits, ContainerKind};
 use crate::animation::Animation;
 use crate::element::*;
-use crate::env::{Dismiss, Rows};
+use crate::env::{Dismiss, Env, Rows};
 use crate::geometry::*;
-use crate::resource::LocalizedStringResource;
+use crate::resource::{Locale, LocalizedStringResource, spoken};
 use crate::scene::{DrawOp, GlassShape};
 use crate::state::Binding;
 use crate::style::*;
@@ -30,6 +31,8 @@ const PANE_GAP: f64 = 9.0;
 /// How much a view grows while its context menu is open.
 const LIFTED: f64 = 1.15;
 const OPEN: Animation = Animation::spring(0.38, 0.78);
+/// Without growing out of anything, for those who want less motion.
+const FADE: Animation = Animation::ease_out(0.3);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -105,7 +108,8 @@ impl Element for SourceEl {
 }
 
 fn build_popup(cx: &mut BuildCx, source: &Rc<Source>, open: Binding<bool>, kind: Kind, content: impl View) {
-    if !source.state.sync(open.get(), OPEN) {
+    let still = cx.env.settings.reduce_motion;
+    if !source.state.sync(open.get(), if still { FADE } else { OPEN }) {
         return;
     }
     let closing = open.clone();
@@ -127,16 +131,21 @@ fn build_popup(cx: &mut BuildCx, source: &Rc<Source>, open: Binding<bool>, kind:
     if let Some(parent) = &parent {
         parent.child.replace(Rc::downgrade(source));
     }
-    let look = Look::new(Glass::REGULAR, cx.env.scheme);
+    let look = Look::new(Glass::REGULAR, cx.env.look());
     let look = if matches!(kind, Kind::Menu | Kind::Submenu) { look } else { Look { clarity: 0.0, ..look } };
     let outer = std::mem::replace(&mut cx.env, Rc::new(env));
+    // Larger text needs more room, as far as there is some.
+    let large = cx.env.settings.dynamic_type_size.is_accessibility_size();
     let kids = cx.collect("popup", |cx| match kind {
         Kind::Popover | Kind::Pane => VStack(content).spacing(0.0).build(cx),
+        _ if large => ScrollView(MenuColumn(content).padding((Edge::VERTICAL, 10.0))).frame(Frame::new().max_width(MENU + 100.0)).build(cx),
         _ => MenuColumn(content).padding((Edge::VERTICAL, 10.0)).frame(Frame::new().width(MENU)).build(cx),
     });
     cx.env = outer;
-    let el = PopupEl { source: source.clone(), close, parent, kind, look, pane: Cell::new(Rect::ZERO), points_down: Cell::new(true) };
-    cx.store.overlays.push(Node::new(cx.id.child("pane"), el, kids));
+    let (pane, points_down, locale) = (Cell::new(Rect::ZERO), Cell::new(true), cx.env.locale.clone());
+    let el = PopupEl { source: source.clone(), close, parent, kind, look, pane, points_down, locale };
+    let pane = Node::new(cx.id.child("pane"), el, directed(cx, kids));
+    cx.store.overlays.push(pane);
 }
 
 struct PopupEl {
@@ -148,6 +157,7 @@ struct PopupEl {
     pane: Cell<Rect>,
     /// Whether a popover is above its view.
     points_down: Cell<bool>,
+    locale: Locale,
 }
 impl PopupEl {
     /// The view's frame, as large as it is drawn.
@@ -157,6 +167,9 @@ impl PopupEl {
     }
 }
 impl Element for PopupEl {
+    fn mirrors(&self) -> bool {
+        false
+    }
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         p.or_default()
     }
@@ -165,6 +178,9 @@ impl Element for PopupEl {
         let from = self.lifted();
         let (top, bottom) = (cx.safe.y0.max(MARGIN), cx.safe.y1.min(size.height - MARGIN));
         let p = Proposal::new(size.width - 2.0 * MARGIN, None);
+        let s = c.measure(p, cx);
+        // What is taller than the screen scrolls.
+        let p = if s.height > bottom - top { Proposal::new(p.width, bottom - top) } else { p };
         let s = c.measure(p, cx);
         // Next to an edge of the screen it lines up with its view.
         let (left, right) = (from.x0.clamp(MARGIN, 3.0 * MARGIN), from.x1.clamp(size.width - 3.0 * MARGIN, size.width - MARGIN));
@@ -195,6 +211,7 @@ impl Element for PopupEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let p = self.source.state.step(cx);
         let shown = p.clamp(0.0, 1.0);
+        let p = if self.look.still { 1.0 } else { p };
         let (from, pane) = (self.source.frame.get(), self.pane.get());
         if self.kind == Kind::Context {
             cx.fill_rect(cx.bounds(), [0.0, 0.0, 0.0, 0.2 * shown as f32]);
@@ -219,7 +236,13 @@ impl Element for PopupEl {
         // Small popovers have tighter corners.
         let corner = if self.kind == Kind::Popover { CORNER.min(pane.height() * 0.37) } else { CORNER };
         let radius = mix(start.height() / 2.0, corner).clamp(0.0, half);
-        let fade = if self.kind == Kind::Menu { 1.0 } else { (shown * 3.0).min(1.0) };
+        let fade = if self.look.still {
+            shown
+        } else if self.kind == Kind::Menu {
+            1.0
+        } else {
+            (shown * 3.0).min(1.0)
+        };
         // A menu steps back behind its submenu.
         let covered = self.source.menu.covered();
         let top = Vec2::new(r.center().x, r.y0);
@@ -245,7 +268,8 @@ impl Element for PopupEl {
         }
         cx.push_glass(self.look, shapes, 5.0);
         // The content appears once there is room for it.
-        let visible = ((shown - 0.35) / 0.5).clamp(0.0, 1.0) * (1.0 - 0.5 * covered);
+        let visible = if self.look.still { 1.0 } else { ((shown - 0.35) / 0.5).clamp(0.0, 1.0) };
+        let visible = visible * (1.0 - 0.5 * covered);
         cx.push_clip(smooth_rect(r, [radius; 4]));
         cx.push_opacity(visible);
         let scale = (r.width() / pane.width().max(1.0)).clamp(0.3, 1.1);
@@ -255,6 +279,20 @@ impl Element for PopupEl {
         cx.pop();
         cx.pop();
         cx.transform = outer;
+    }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        if !self.source.state.is_shown() {
+            return;
+        }
+        cx.screen(("popup", n.id));
+        cx.container(n, ContainerKind::Modal, |cx| {
+            n.access_children(cx);
+            // All of the screen but the pane, of which it is the larger half.
+            let (pane, window) = (self.pane.get(), Rect::from_origin_size(Point::ZERO, cx.size));
+            let above = pane.y0 > window.y1 - pane.y1;
+            let area = if above { Rect { y1: pane.y0, ..window } } else { Rect { y0: pane.y1, ..window } };
+            super::accessibility::dismiss_region(n, area, &self.locale, self.close.clone(), cx);
+        });
     }
     fn is_opaque(&self) -> bool {
         true
@@ -297,11 +335,11 @@ component!([L: View, C: View] Menu<L, C>, |this, cx| {
     let open = cx.scope("open", |cx| cx.state(false));
     let source: Rc<Source> = (*cx.local(|| Rc::new(Source::default()))).clone();
     if let Rows::Menu(_) = &cx.env.rows {
-        let arrow = |name: &'static str| Image::system(name).font(Font::system(13).weight(FontWeight::SEMIBOLD));
+        let arrow = |name: &'static str| Image::system(name).font(Font::FOOTNOTE.weight(FontWeight::SEMIBOLD));
         let title = HStack((this.label.clone().bold_title(), Spacer(), arrow("chevron.down")));
         let content = (Button(title, move || open.set(false)).stays_open(), Divider(), this.content);
         build_popup(cx, &source, open.binding(), Kind::Submenu, content);
-        let row = HStack((this.label, Spacer(), arrow("chevron.right")));
+        let row = HStack((this.label, Spacer(), arrow("chevron.forward")));
         return Button(row, move || open.set(true)).stays_open().element(SourceEl { source, kind: Kind::Submenu }).build(cx);
     }
     build_popup(cx, &source, open.binding(), Kind::Menu, this.content);
@@ -326,7 +364,8 @@ component!([V: View, C: View] Anchored<V, C>, |this, cx| {
     let marked = this.content.element(SourceEl { source, kind });
     if kind == Kind::Context {
         let press = Gesture { long_press: Some((0.5, Rc::new(move || own.set(true)))), ..Gesture::default() };
-        marked.element(super::modifiers::GestureEl(press)).build(cx);
+        let name = spoken("Show context menu", &cx.env.locale, &[]);
+        marked.element(super::modifiers::GestureEl(press)).accessibility_action_named(name, move || own.set(true)).build(cx);
     } else {
         marked.build(cx);
     }
@@ -436,7 +475,7 @@ impl Element for ColumnEl {
 #[derive(Clone)]
 pub(crate) struct MenuGap();
 primitive!([] MenuGap, |_this, cx| {
-    cx.push(GapEl(Color::SEPARATOR.resolve(cx.env.scheme)), vec![]);
+    cx.push(GapEl(Color::SEPARATOR.resolve(cx.env.look())), vec![]);
 });
 struct GapEl([f32; 4]);
 impl Element for GapEl {
@@ -453,7 +492,8 @@ impl Element for GapEl {
 /// The title of a section in a menu.
 pub(crate) fn menu_heading(title: impl View) -> impl View {
     let title = title.font(Font::FOOTNOTE.weight(FontWeight::MEDIUM)).foreground_style(Color::SECONDARY).line_limit(1);
-    let frame = Frame::new().max_width(f64::INFINITY).height(30).alignment(Alignment::TOP_LEADING);
+    let title = title.accessibility_add_traits(AccessibilityTraits::IS_HEADER);
+    let frame = Frame::new().max_width(f64::INFINITY).min_height(30).alignment(Alignment::TOP_LEADING);
     (MenuGap(), MenuInset(title.padding(EdgeInsets(2, 28, 0, 28)).frame(frame)))
 }
 /// Makes room for checkmarks when the menu has any.
@@ -462,12 +502,17 @@ struct MenuInset<V>(V);
 primitive!([V: View] MenuInset<V>, |this, cx| {
     let menu = if let Rows::Menu(m) = &cx.env.rows { m.clone() } else { Rc::default() };
     let kids = cx.collect("inset", |cx| this.0.build(cx));
-    cx.push(InsetEl(menu), kids);
+    let room = MARKS * marks_grow(&cx.env);
+    cx.push(InsetEl(menu, room), kids);
 });
-struct InsetEl(Rc<MenuPane>);
+/// How much larger checkmarks are because of the text size.
+fn marks_grow(env: &Env) -> f64 {
+    (env.scaled(Font::BODY).size / Font::BODY.size).clamp(1.0, 2.0)
+}
+struct InsetEl(Rc<MenuPane>, f64);
 impl InsetEl {
     fn insets(&self) -> Insets {
-        Insets::new(if self.0.has_marks.get() { MARKS } else { 0.0 }, 0.0, 0.0, 0.0)
+        Insets::new(if self.0.has_marks.get() { self.1 } else { 0.0 }, 0.0, 0.0, 0.0)
     }
 }
 impl Element for InsetEl {
@@ -481,7 +526,9 @@ impl Element for InsetEl {
 
 /// A button as a row of a menu, of a dialog, or behind a row of a list. `mark`
 /// says whether a row that can have a checkmark has one.
-pub(crate) fn row(label: AnyView, rows: &Rows, pressed: bool, color: Color, mark: Option<bool>) -> AnyView {
+pub(crate) fn row(label: AnyView, rows: &Rows, pressed: bool, color: Color, mark: Option<bool>, env: &Env) -> AnyView {
+    let large = env.settings.dynamic_type_size.is_accessibility_size();
+    let (line, lines) = (env.scaled(Font::BODY).line_height, if large { 2 } else { 1 });
     match rows {
         Rows::Palette(_) => {
             let fill = if pressed { Color::FILL } else { Color::CLEAR };
@@ -492,18 +539,24 @@ pub(crate) fn row(label: AnyView, rows: &Rows, pressed: bool, color: Color, mark
         Rows::Dialog(_) => {
             let fill = Color::light_dark(Color::BLACK.opacity(0.135), Color::FILL);
             let fill = if pressed { fill.opacity(1.8) } else { fill };
-            let label = label.font(Font::BODY.weight(FontWeight::MEDIUM)).foreground_style(color).line_limit(1);
-            AnyView::new(label.frame(Frame::new().max_width(f64::INFINITY).height(48)).background(Capsule().fill(fill)))
+            let label =
+                label.font(Font::BODY.weight(FontWeight::MEDIUM)).foreground_style(color).line_limit(lines).multiline_text_alignment(TextAlignment::Center);
+            let label = label.padding((Edge::VERTICAL, if large { 13.0 } else { 0.0 }));
+            AnyView::new(label.frame(Frame::new().max_width(f64::INFINITY).min_height(48)).background(RoundedRectangle(24.0).fill(fill)))
         }
         _ => {
             let fill = if pressed { Color::FILL } else { Color::CLEAR };
-            let label = label.font(Font::BODY).foreground_style(color).line_limit(1);
-            let label = MenuInset(label.frame(Frame::new().max_width(f64::INFINITY).height(ROW).alignment(Alignment::LEADING)));
+            let label = label.font(Font::BODY).foreground_style(color).line_limit(lines);
+            // Rows grow a little faster than their text.
+            let label = label.padding((Edge::VERTICAL, (line * 0.45).round()));
+            let label = MenuInset(label.frame(Frame::new().max_width(f64::INFINITY).min_height(ROW).alignment(Alignment::LEADING)));
             if let (Rows::Menu(menu), Some(_)) = (rows, mark) {
                 menu.has_marks.set(true);
             }
-            let check = (mark == Some(true)).then(|| Image::system("checkmark").font(Font::system(14).weight(FontWeight::SEMIBOLD)).foreground_style(color));
-            let label = label.padding((Edge::HORIZONTAL, 18.0)).overlay_aligned(Alignment::LEADING, check.padding((Edge::LEADING, 9.0)));
+            let check = (mark == Some(true))
+                .then(|| Image::system("checkmark").font(Font::system(14.0 * marks_grow(env)).weight(FontWeight::SEMIBOLD)).foreground_style(color));
+            let check = check.padding((Edge::LEADING, 9.0)).accessibility_hidden(true);
+            let label = label.padding((Edge::HORIZONTAL, 18.0)).overlay_aligned(Alignment::LEADING, check);
             AnyView::new(label.background(Capsule().fill(fill)).padding((Edge::HORIZONTAL, 10.0)))
         }
     }

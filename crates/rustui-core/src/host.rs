@@ -1,6 +1,7 @@
 //! Runs a view tree without knowing anything about the platform: takes input
 //! and time, produces display lists.
 
+use crate::accessibility::{AccessCx, AccessibilitySettings, AccessibilityTree, ContainerKind};
 use crate::animation::Animation;
 use crate::editing::{Editor, TextEvent};
 use crate::element::*;
@@ -65,13 +66,14 @@ const KEYBOARD: Animation = Animation::spring(0.4, 1.0);
 pub struct Host {
     root: Rc<dyn Fn() -> AnyView>,
     store: Store,
-    tree: Option<Node>,
-    window: Size,
+    pub(crate) tree: Option<Node>,
+    pub(crate) window: Size,
     insets: Insets,
     keyboard: f64,
     system_scheme: ColorScheme,
     scheme: ColorScheme,
-    locale: Locale,
+    settings: AccessibilitySettings,
+    pub(crate) locale: Locale,
     display_scale: f64,
     pointer: Option<Pointer>,
     last_tap: Option<(f64, Id)>,
@@ -81,6 +83,8 @@ pub struct Host {
     /// The window or a setting of the system changed.
     changed: bool,
     always_everything: bool,
+    /// What is on screen, if something has asked since the last frame.
+    pub(crate) accessibility: Option<Rc<AccessibilityTree>>,
 }
 
 impl Host {
@@ -99,6 +103,7 @@ impl Host {
             keyboard: 0.0,
             system_scheme: ColorScheme::Light,
             scheme: ColorScheme::Light,
+            settings: AccessibilitySettings::default(),
             locale: Locale::choose(&[Locale("en")]),
             display_scale: 1.0,
             pointer: None,
@@ -107,6 +112,7 @@ impl Host {
             invalidations: state::invalidations(),
             changed: true,
             always_everything: false,
+            accessibility: None,
         }
     }
 
@@ -138,10 +144,21 @@ impl Host {
             self.changed = true;
         }
     }
+    /// Sets what the user has chosen to read and use apps more easily.
+    pub fn set_accessibility_settings(&mut self, settings: AccessibilitySettings) {
+        if self.settings != settings {
+            self.settings = settings;
+            self.changed = true;
+        }
+    }
+    pub fn accessibility_settings(&self) -> AccessibilitySettings {
+        self.settings
+    }
     /// Sets the user's languages, best first. The app is shown in the first one
     /// it is translated into.
     pub fn set_languages(&mut self, preferred: &[Locale]) {
         let locale = Locale::choose(preferred);
+        locale.make_current();
         if self.locale != locale {
             self.locale = locale;
             self.changed = true;
@@ -178,6 +195,7 @@ impl Host {
     /// Produces the frame for `time`, in seconds from any fixed origin.
     pub fn frame(&mut self, time: f64) -> (&Scene, NextFrame) {
         set_now(time);
+        self.accessibility = None;
         task::check_timers();
         task::drain();
         self.check_long_press();
@@ -204,7 +222,7 @@ impl Host {
 
     /// Updates until nothing changes any more. Lifecycle callbacks may write
     /// state, but views that never stop changing must not hang the app.
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         for _ in 0..8 {
             if !self.needs_update() {
                 break;
@@ -267,7 +285,14 @@ impl Host {
     fn build(&mut self, tree: &mut Node) {
         // The content decides the appearance, which decides how to build it.
         for _ in 0..2 {
-            let env = Rc::new(Env { scheme: self.scheme, locale: self.locale.clone(), display_scale: self.display_scale, ..Env::default() });
+            let env = Rc::new(Env {
+                scheme: self.scheme,
+                settings: self.settings,
+                direction: self.locale.layout_direction(),
+                locale: self.locale.clone(),
+                display_scale: self.display_scale,
+                ..Env::default()
+            });
             if tree.children.is_empty() {
                 let root = |root: Rc<dyn Fn() -> AnyView>, cx: &mut BuildCx| cx.scope("root", |cx| views::VStack(root()).build(cx));
                 tree.children = self.store.build_root(self.root.clone(), root, env);
@@ -297,15 +322,21 @@ impl Host {
             keyboard: bottom - self.insets.y1,
             container: safe.size(),
             container_matters: false,
+            rtl: false,
+            to_window: (1.0, 0.0),
         };
+        let rtl = self.locale.layout_direction().is_rtl();
+        cx.with_direction(self.window, rtl, |cx| Self::place(tree, self.window, cx));
+    }
+    fn place(tree: &mut Node, window: Size, cx: &mut LayoutCx) {
         tree.forget_layout();
-        tree.place(Point::ZERO, Proposal::exact(self.window), &mut cx);
+        tree.place(Point::ZERO, Proposal::exact(window), cx);
         // Views built during layout can present too.
         while !cx.store.presented.is_empty() {
             let mut o = cx.store.presented.remove(0);
             // Popups follow what they point at, wherever it went.
             o.forget_layout();
-            o.place(Point::ZERO, Proposal::exact(self.window), &mut cx);
+            o.place(Point::ZERO, Proposal::exact(window), cx);
             tree.children.push(o);
         }
     }
@@ -523,7 +554,11 @@ impl Pointer {
     fn winning_drag(&self, moved: Vec2) -> Option<usize> {
         let accepts = |h: &Hit, edge: bool| {
             let Some(d) = &h.gesture.drag else { return false };
-            if d.leading_edge.is_some() != edge || d.leading_edge.is_some_and(|w| (h.to_local * self.start).x > w || moved.x <= 0.0) {
+            let from_edge = |w: f64| {
+                let x = (h.to_local * self.start).x;
+                if w < 0.0 { x >= -w && moved.x < 0.0 } else { x <= w && moved.x > 0.0 }
+            };
+            if d.leading_edge.is_some() != edge || !d.leading_edge.is_none_or(from_edge) {
                 return false;
             }
             let distance = match d.axis {
@@ -580,5 +615,17 @@ impl Element for RootEl {
     }
     fn allows_transition(&self) -> bool {
         true
+    }
+    /// Only what is in front of the screen, if something is.
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let mut all = Vec::new();
+        for i in 0..n.children.len() {
+            let found = cx.collect(|cx| n.access_some([i], cx));
+            if found.iter().any(|n| n.container == Some(ContainerKind::Modal)) {
+                all.clear();
+            }
+            all.extend(found);
+        }
+        all.into_iter().for_each(|n| cx.push(n));
     }
 }

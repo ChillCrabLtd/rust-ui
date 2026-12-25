@@ -107,7 +107,7 @@ impl Output<'_> {
             }
         } else {
             // Names a method of every type, or of this one, already has.
-            const TAKEN: [&str; 8] = ["clone", "eq", "from", "generated", "interpolated", "into", "ne", "resolve"];
+            const TAKEN: [&str; 11] = ["clone", "eq", "fmt", "formatted", "from", "generated", "interpolated", "into", "ne", "resolve", "to_string"];
             if TAKEN.contains(&name.as_str()) || syn::parse_str::<Ident>(name).is_err() {
                 return Err(format!("the name `{name}` is taken in Rust; use another key"));
             }
@@ -115,8 +115,8 @@ impl Output<'_> {
             let parameters: Vec<Ident> = entry.names.iter().map(|n| format_ident!("{n}")).collect();
             quote! {
                 #[doc = #doc]
-                fn #function(#(#parameters: impl ::core::fmt::Display),*) -> #resource {
-                    #resource::generated(&CATALOG, #lookup, ::std::vec![#(::std::string::ToString::to_string(&#parameters)),*])
+                fn #function(#(#parameters: impl ::core::convert::Into<::rustui::resource::Argument>),*) -> #resource {
+                    #resource::generated(&CATALOG, #lookup, ::std::vec![#(::core::convert::Into::into(#parameters)),*])
                 }
             }
         };

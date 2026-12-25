@@ -304,7 +304,7 @@ fn state_reaches_pages_tabs_and_views_built_during_layout() {
     assert_ne!(digits(&mut h), before, "a value read in the reader's closure is followed too");
     hidden.set(1000);
     assert_eq!(update(&mut h), "page1000", "also in a tab that is not showing");
-    let titles = |h: &mut Host| glyphs(h).iter().filter(|n| **n == "page 1000".len()).count();
+    let titles = |h: &mut Host| glyphs(h).iter().filter(|n| **n == "page 1,000".len()).count();
     tap(&mut h, 244.0, 815.0);
     update(&mut h);
     assert!(titles(&mut h) > 0, "the bar shows the new title");

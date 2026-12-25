@@ -10,6 +10,8 @@ kurbo.workspace = true
 peniko.workspace = true
 parley.workspace = true
 fixed_decimal = "0.7.3"
+icu_decimal = "2.4.0"
+icu_experimental = { version = "0.7.0", default-features = false, features = ["compiled_data"] }
 icu_locale_core = "2.4.0"
 icu_plurals = "2.4.0"
 inventory = "0.3.29"

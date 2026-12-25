@@ -97,14 +97,15 @@ There is no Xcode or Gradle project to maintain: `cargo xtask` compiles and pack
 - **Resources:** colours, images and translations with plurals, in plain files
 - **Look:** Liquid Glass, light and dark mode, shapes, gradients, shadows, images, about 60 icons
 - **Motion:** springs, transitions, and tap, long press and drag gestures
-- **Testing:** drive an app and take screenshots in ordinary tests, without a window
+- **Accessibility:** VoiceOver on iOS, text sizes, bold text, contrast, less motion and transparency, right-to-left languages, numbers and dates as each language writes them
+- **Testing:** drive an app, take screenshots and check labels, contrast and touch areas in ordinary tests, without a window
 
 ## Status
 
 RustUI is at version 0.1 and not ready for production. It runs on the iOS simulator, the Android emulator and macOS, but has not been tested on physical phones, so its speed there is unknown. The main gaps:
 
 - **Text input on Android:** keyboards that compose text, such as Vietnamese Telex, Chinese, Japanese and Korean, do not work properly, and copied text stays inside the app. On iOS some Chinese characters are missing, because the system's font for them cannot be drawn yet.
-- **Accessibility:** VoiceOver and TalkBack are not supported yet.
+- **Accessibility on Android:** TalkBack and the system's text size are not supported yet. On iOS, VoiceOver has only been tried in the simulator.
 - **Release builds:** signing for iPhones, the App Store and Google Play is not included.
 - **Android versions:** safe areas and keyboard height need Android 11 or later.
 

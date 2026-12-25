@@ -1,0 +1,147 @@
+//! Every screen is usable with VoiceOver, large text and little contrast.
+
+use rustui::Snapshot;
+use rustui::accessibility::{AccessibilityAction, AccessibilitySettings};
+use rustui::host::Host;
+use rustui::prelude::*;
+
+/// The showcase, used by what its views are called.
+struct App {
+    host: Host,
+    time: f64,
+}
+impl App {
+    fn new(shot: Snapshot) -> Self {
+        Self::with(shot, showcase::Showcase)
+    }
+    fn with<V: View>(shot: Snapshot, root: impl Fn() -> V + 'static) -> Self {
+        let mut app = App { host: shot.host(root), time: 0.0 };
+        app.wait();
+        app
+    }
+    fn wait(&mut self) {
+        for _ in 0..60 {
+            self.time += 1.0 / 60.0;
+            self.host.frame(self.time);
+        }
+    }
+    /// Scrolls a page further, unless this is the end.
+    fn scroll(&mut self) -> bool {
+        let mut scrolls = false;
+        for e in self.host.accessibility().elements() {
+            scrolls = scrolls || self.host.perform(e.id, AccessibilityAction::ScrollPage(Some(Axis::Vertical), true), self.time).is_some();
+        }
+        self.wait();
+        scrolls
+    }
+    #[track_caller]
+    fn open(&mut self, name: &str) {
+        while self.host.accessibility().element(name).is_none() {
+            assert!(self.scroll(), "there is no {name:?} in\n{:?}", self.host.accessibility());
+        }
+        let id = self.host.accessibility().element(name).unwrap().id;
+        self.host.perform(id, AccessibilityAction::Activate, self.time).unwrap_or_else(|| panic!("{name:?} does nothing"));
+        self.wait();
+    }
+    #[track_caller]
+    fn nothing_sticks_out(&mut self, screen: &str) {
+        for e in self.host.accessibility().elements() {
+            assert!(e.frame.x0 >= -0.5 && e.frame.x1 <= 402.5, "{screen}: {:?} sticks out: {:?}", e.label, e.frame);
+        }
+    }
+    /// Audits what is on screen, and what comes into view by scrolling.
+    fn audit(&mut self, screen: &str) -> Vec<String> {
+        let mut issues: Vec<String> = Vec::new();
+        for _ in 0..12 {
+            for issue in self.host.accessibility_audit() {
+                let text = format!("{screen}: {:?} {:?}: {}", issue.audit_type, issue.element, issue.description);
+                if !issues.contains(&text) {
+                    issues.push(text);
+                }
+            }
+            if !self.scroll() {
+                break;
+            }
+        }
+        issues
+    }
+}
+
+/// Blue on grey, as iOS draws bordered buttons, and white where the banner is pink.
+/// Apple's own audit has the same to say about such buttons.
+const PALE: [&str; 5] = ["−", "More", "Call", "The same pixels on iOS and Android, from pure Rust.", "Write once, beautiful on both"];
+
+/// Buttons that are only a line of text, and as high as that on iOS too.
+const SMALL: [&str; 3] = ["More", "Open a web page", "Share…"];
+/// The pages about lists, pickers and other parts of apps.
+const PARTS: [&str; 17] = [
+    "Swipe, refresh, edit",
+    "Select rows",
+    "Headers that stay",
+    "Rows of their own",
+    "Sheets and covers",
+    "Menus in menus",
+    "Pages from values",
+    "Tabs with badges",
+    "Dates and times",
+    "Pickers",
+    "Numbers and gauges",
+    "Boxes and links",
+    "Styles of your own",
+    "Scroll to a row",
+    "Pages and cards",
+    "Grids",
+    "A layout of your own",
+];
+
+const TABS: [&str; 4] = ["Home", "Controls", "Motion", "Settings"];
+
+#[test]
+fn every_screen_passes_the_audit() {
+    let mut issues = Vec::new();
+    for tab in TABS {
+        let mut app = App::new(Snapshot::default());
+        app.open(tab);
+        issues.extend(app.audit(tab));
+    }
+    for page in ["Accessibility", "Resources", "Writing", "Liquid Glass", "Icons", "Privacy"] {
+        let mut app = App::new(Snapshot::default());
+        app.open("Settings");
+        app.open(page);
+        issues.extend(app.audit(page));
+    }
+    for page in ["VoiceOver", "Text size", "Look and motion", "Direction", "Numbers and dates"] {
+        let mut app = App::new(Snapshot::default());
+        app.open("Settings");
+        app.open("Accessibility");
+        app.open(page);
+        issues.extend(app.audit(page));
+    }
+    for page in PARTS {
+        let mut app = App::with(Snapshot::default(), || NavigationStack(showcase::parts::PartsTour()));
+        app.open(page);
+        issues.extend(app.audit(page));
+    }
+    issues.retain(|i| !PALE.iter().any(|name| i.contains(&format!("Contrast {name:?}"))));
+    issues.retain(|i| !SMALL.iter().any(|name| i.contains(&format!("HitRegion {name:?}"))));
+    assert!(issues.is_empty(), "{issues:#?}");
+}
+
+#[test]
+fn the_largest_text_stays_on_screen() {
+    let large = AccessibilitySettings { dynamic_type_size: DynamicTypeSize::Accessibility5, ..Default::default() };
+    for direction in [LayoutDirection::LeftToRight, LayoutDirection::RightToLeft] {
+        let shot = || Snapshot { accessibility: large, ..Snapshot::default() };
+        let mut app = App::with(shot(), move || showcase::Showcase().environment(direction));
+        for tab in TABS {
+            app.open(tab);
+            app.nothing_sticks_out(tab);
+        }
+        // Cards scroll sideways, and a table with three columns is too wide.
+        for page in PARTS.into_iter().filter(|p| !["Pages and cards", "Grids"].contains(p)) {
+            let mut app = App::with(shot(), move || NavigationStack(showcase::parts::PartsTour()).environment(direction));
+            app.open(page);
+            app.nothing_sticks_out(page);
+        }
+    }
+}

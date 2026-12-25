@@ -95,6 +95,23 @@ Núm và vùng chọn là hình đặc khi để yên, thành thấu kính trong
 | Nhấn giữ | Con trỏ theo ngón tay tới từng chữ cái; thả ra không mở menu |
 | Cuộn | Không ẩn bàn phím nếu không có `.scrollDismissesKeyboard` |
 
+## Trợ năng
+
+Đo trên iPhone Duo (466 × 678 khi gập), iOS 27.3.
+
+| Cài đặt | Giao diện |
+|---|---|
+| Cỡ chữ, trên các thanh | Dừng ở `xxxLarge`: tiêu đề, nút trên thanh, tab bar. Picker phân đoạn, lịch và bánh xe không đổi |
+| Cỡ chữ, trong danh sách | Hàng và đầu mục cao theo chữ, đệm giữ nguyên. Từ `accessibility1`, nhãn và giá trị xếp dọc cách nhau 8, trừ `Toggle` và `Stepper` |
+| `DatePicker` thu gọn ở cỡ trợ năng | Viên thuốc cao bằng dòng chữ + 16; ngày và giờ xếp dọc, thẳng mép sau |
+| Chế độ sửa ở cỡ trợ năng | Nút xóa và dấu chọn to dần tới 1,5 lần, nội dung lùi vào 55 |
+| Menu và alert ở cỡ trợ năng | Menu rộng tới 350, chữ hai dòng, cuộn khi cao hơn màn hình. Alert rộng tới 370, mỗi nút một dòng |
+| Chữ đậm | Nét dày thêm 200, riêng nét mảnh thêm 100 |
+| Tăng tương phản | Bảng màu hệ thống đậm hơn; kính có viền |
+| Giảm trong suốt | Kính thành màu trắng, hoặc rgb(20, 20, 21) khi tối, có viền mảnh. Thanh điều hướng đặc, kẻ một đường ở đáy |
+| Giảm chuyển động | Menu và popover hiện dần tại chỗ thay vì chảy ra từ nút; kính không co giãn. Chuyển trang và sheet vẫn trượt |
+| Phải sang trái | `offset`, `position`, góc xoay, gradient và hình tự vẽ đều lật. Hình tròn, viên thuốc, icon không có hướng (kể cả `chevron.right`) thì không |
+
 ## Màu nhấn phía sau sheet, alert và popover
 
 Chỉ phần **tô màu** chuyển sang xám; chữ màu nhấn giữ nguyên. Menu không làm xám. Nếu app đặt `.tint(..)` thì chỉ `Slider` đổi màu.

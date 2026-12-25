@@ -1,5 +1,6 @@
 //! Read-only text.
 
+use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::element::*;
 use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
@@ -78,11 +79,11 @@ primitive!([] Text, |this, cx| {
         }
         font.italic |= s.italic || env.italic;
         let color = s.color.or(env.foreground).unwrap_or(Color::PRIMARY);
-        styles.push(SpanStyle { color: color.resolve(env.scheme), underline: s.underline, strikethrough: s.strikethrough });
-        shaped.push(ShapedSpan { text: s.text.resolve(&env.locale), font });
+        styles.push(SpanStyle { color: color.resolve(env.look()), underline: s.underline, strikethrough: s.strikethrough });
+        shaped.push(ShapedSpan { text: s.text.resolve(&env.locale), font: env.scaled(font) });
     }
     let line_limit = env.line_limit.unwrap_or(usize::MAX).max(1);
-    cx.push(TextEl { spans: shaped, styles, line_limit, min_lines: env.min_lines, align: env.text_alignment }, vec![]);
+    cx.push(TextEl { spans: shaped, styles, line_limit, min_lines: env.min_lines, align: env.text_alignment.on_screen(env.direction) }, vec![]);
 });
 
 struct SpanStyle {
@@ -148,6 +149,14 @@ impl Element for TextEl {
                 let mid = y - run.size as f64 * 0.28;
                 cx.fill_rect(Rect::new(x, mid, x + w, mid + thickness), color);
             }
+        }
+    }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let mut e = cx.element(n);
+        e.label = self.spans.iter().map(|s| s.text.as_str()).collect();
+        e.traits.insert(AccessibilityTraits::IS_STATIC_TEXT);
+        if !e.label.trim().is_empty() {
+            cx.push(e);
         }
     }
     fn is_opaque(&self) -> bool {

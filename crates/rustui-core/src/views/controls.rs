@@ -1,11 +1,14 @@
 //! Buttons, toggles, sliders and other controls with the metrics of iOS 27.
 
+use super::modifiers::ElementExt;
 use super::shapes::solid;
 use super::*;
+use crate::accessibility::{AccessCx, AccessibilityAdjustmentDirection, AccessibilityChildBehavior, AccessibilityTraits};
 use crate::animation::Animation;
 use crate::element::*;
 use crate::env::{MakeBody, Rows};
 use crate::geometry::*;
+use crate::resource::{Locale, spoken};
 use crate::state::{Binding, with_animation};
 use crate::style::*;
 use crate::view::{AnyView, IntoLabel, View, component, primitive};
@@ -115,7 +118,10 @@ component!([L: View] Button<L>, |this, cx| {
         };
         let press = move |down| state.set(down);
         let gesture = Gesture { tap: Some(Rc::new(tap)), tap_count: 1, press: Some(Rc::new(press)), ..Gesture::default() };
-        return super::popups::row(AnyView::new(this.label), &env.rows, is_pressed, color, this.mark).element(GestureEl(gesture)).build(cx);
+        // The checkmark says that a row is selected.
+        let chosen = if this.mark == Some(true) { AccessibilityTraits::IS_SELECTED } else { AccessibilityTraits::default() };
+        let row = super::popups::row(AnyView::new(this.label), &env.rows, is_pressed, color, this.mark, &env);
+        return row.element(ButtonEl { gesture, disabled: env.disabled }).accessibility_add_traits(chosen).build(cx);
     }
     let gesture = Gesture {
         tap: Some(Rc::new(move |_| action())),
@@ -171,7 +177,7 @@ component!([L: View] Button<L>, |this, cx| {
     // Dims at once and fades back, without animating anything else on screen.
     let was_pressed = cx.shown(is_pressed);
     let fade = (was_pressed == Some(true) && !is_pressed).then_some(Animation::ease_out(0.25));
-    body.element(TransactionEl::new(fade)).element(GestureEl(gesture)).build(cx);
+    body.element(TransactionEl::new(fade)).element(ButtonEl { gesture, disabled: env.disabled }).build(cx);
 });
 
 /// What the default accent colour becomes behind a sheet, an alert or a
@@ -194,7 +200,7 @@ fn greyed([r, g, b, a]: [f32; 4], dark: bool) -> [f32; 4] {
 #[derive(Clone)]
 struct AccentFill(Color, Option<Color>);
 primitive!([] AccentFill, |this, cx| {
-    let scheme = cx.env.scheme;
+    let scheme = cx.env.look();
     cx.push(AccentEl { color: this.0.resolve(scheme), grey: this.1.map(|g| g.resolve(scheme)) }, vec![]);
 });
 struct AccentEl {
@@ -263,9 +269,10 @@ component!([L: View] Toggle<L>, |this, cx| {
         ToggleStyle::Button => {
             let on = is_on.get();
             let style = if on { ButtonStyle::BorderedProminent } else { ButtonStyle::Bordered };
-            Button(this.label, move || is_on.set(!on)).button_style(style).build(cx);
+            let button = Button(this.label, move || is_on.set(!on)).button_style(style);
+            button.accessibility_value(if on { "1" } else { "0" }.to_string()).accessibility_add_traits(AccessibilityTraits::IS_TOGGLE).build(cx);
         }
-        _ => LabeledRow { label: this.label, control: Switch(is_on), overhang: 3.0 }.build(cx),
+        _ => LabeledRow { overhang: 3.0, stacks: false, ..LabeledRow::new(this.label, Switch(is_on)) }.build(cx),
     }
 });
 
@@ -276,15 +283,31 @@ pub(crate) struct LabeledRow<L, C> {
     pub control: C,
     /// How far the control reaches above and below a line of text.
     pub overhang: f64,
+    /// Spoken with the control, if it does not say this itself.
+    pub value: Option<Binding<f64>>,
+    /// Large text puts the control below its label.
+    pub stacks: bool,
+}
+impl<L: View, C: View> LabeledRow<L, C> {
+    pub fn new(label: L, control: C) -> Self {
+        LabeledRow { label, control, overhang: 0.0, value: None, stacks: true }
+    }
 }
 primitive!([L: View, C: View] LabeledRow<L, C>, |this, cx| {
+    let stacks = this.stacks && cx.env.settings.dynamic_type_size.is_accessibility_size();
     // Rows of a list stay as high as their text.
-    let slack = if cx.env.in_list { -this.overhang } else { 0.0 };
+    let slack = if cx.env.in_list && !stacks { -this.overhang } else { 0.0 };
+    let value = this.value.map(|v| crate::format::number(v.get(), &cx.env.locale)).unwrap_or_default();
     let control = this.control.padding((Edge::VERTICAL, slack));
     if cx.env.labels_hidden {
-        return control.build(cx);
+        // VoiceOver still says what the control is for.
+        let label = ZStack(this.label).element(Unseen);
+        return HStack((label, control)).spacing(0.0).element(LabeledEl { value }).build(cx);
     }
-    HStack((this.label, Spacer(), control)).build(cx);
+    if stacks {
+        return VStack((this.label, control)).alignment(HorizontalAlignment::LEADING).spacing(8.0).element(LabeledEl { value }).build(cx);
+    }
+    HStack((this.label, Spacer(), control)).element(LabeledEl { value }).build(cx);
 });
 
 /// A number that sliders and steppers can change.
@@ -314,7 +337,7 @@ fn as_f64<T: Number>(value: Binding<T>) -> Binding<f64> {
 #[derive(Clone)]
 struct Switch(Binding<bool>);
 component!([] Switch, |this, cx| {
-    let scheme = cx.env.scheme;
+    let scheme = cx.env.look();
     let on = this.0.get();
     let slide = (*cx.local(|| Rc::new(Slide::default()))).clone();
     slide.rest_at(if on { 1.0 } else { 0.0 });
@@ -336,7 +359,7 @@ impl Element for SwitchEl {
         // The track is wider than the space it takes, as on iOS.
         Size::new(TRACK.width - 2.0, TRACK.height)
     }
-    fn paint(&self, _: &Node, cx: &mut PaintCx) {
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let (at, lift) = self.slide.step(cx);
         let mut color = [0.0; 4];
         for (i, c) in color.iter_mut().enumerate() {
@@ -344,13 +367,27 @@ impl Element for SwitchEl {
             *c = off + (on - off) * at.clamp(0.0, 1.0) as f32;
         }
         color[3] *= if self.faded { 0.5 } else { 1.0 };
-        cx.fill(Rect::from_origin_size(Point::ZERO, TRACK).to_rounded_rect(14.0).to_path(0.05), solid(color));
-        knob(cx, Rect::from_origin_size((2.0 + TRAVEL * at, 2.0), KNOB), lift);
+        let (start, at) = if n.rtl { (cx.size.width - TRACK.width, 1.0 - at) } else { (0.0, at) };
+        cx.fill(Rect::from_origin_size((start, 0.0), TRACK).to_rounded_rect(14.0).to_path(0.05), solid(color));
+        knob(cx, Rect::from_origin_size((start + 2.0 + TRAVEL * at, 2.0), KNOB), lift);
     }
-    fn gesture(&self, _: &Node) -> Option<Gesture> {
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let mut e = cx.element(n);
+        e.value = if self.on { "1" } else { "0" }.into();
+        e.traits = AccessibilityTraits::IS_BUTTON | AccessibilityTraits::IS_TOGGLE;
+        if self.faded {
+            e.traits.insert(AccessibilityTraits::IS_DISABLED);
+        } else {
+            let (value, on) = (self.value.clone(), self.on);
+            e.activate = Some(Rc::new(move || value.set(!on)));
+        }
+        cx.push(e);
+    }
+    fn gesture(&self, n: &Node) -> Option<Gesture> {
         let on = self.on;
+        let side = if n.rtl { -1.0 } else { 1.0 };
         let start = if on { 1.0 } else { 0.0 };
-        let at = move |v: DragValue| (start + v.translation.x / TRAVEL).clamp(0.0, 1.0);
+        let at = move |v: DragValue| (start + v.translation.x * side / TRAVEL).clamp(0.0, 1.0);
         let (tapped, dragged) = (self.value.clone(), self.value.clone());
         let (pressed, moved, ended) = (self.slide.clone(), self.slide.clone(), self.slide.clone());
         Some(Gesture {
@@ -385,16 +422,22 @@ pub struct Slider {
     range: (f64, f64),
     step: Option<f64>,
     ends: (Option<AnyView>, Option<AnyView>),
+    label: Option<AnyView>,
     editing: Option<Rc<dyn Fn(bool)>>,
 }
 #[allow(non_snake_case)]
 pub fn Slider<T: Number>(value: impl Into<Binding<T>>, range: RangeInclusive<T>) -> Slider {
     let range = (range.start().to_f64(), range.end().to_f64());
-    Slider { value: as_f64(value.into()), range, step: None, ends: (None, None), editing: None }
+    Slider { value: as_f64(value.into()), range, step: None, ends: (None, None), label: None, editing: None }
 }
 impl Slider {
     pub fn step(mut self, step: impl Number) -> Self {
         self.step = Some(step.to_f64());
+        self
+    }
+    /// What it is for. This is only spoken: `Slider(value: $volume, in: 0..=10) { Text("Volume") }`.
+    pub fn label(mut self, label: impl View) -> Self {
+        self.label = Some(AnyView::new(label));
         self
     }
     pub fn minimum_value_label(mut self, label: impl View) -> Self {
@@ -412,9 +455,12 @@ impl Slider {
     }
 }
 primitive!([] Slider, |this, cx| {
-    match std::mem::take(&mut this.ends) {
-        (None, None) => SliderTrack(this).build(cx),
-        (low, high) => HStack((low, SliderTrack(this), high)).spacing(8.0).build(cx),
+    let label = ZStack(this.label.take()).element(Unseen);
+    let ends = std::mem::take(&mut this.ends);
+    let track = HStack((label, SliderTrack(this))).spacing(0.0).element(LabeledEl { value: String::new() });
+    match ends {
+        (None, None) => track.build(cx),
+        (low, high) => HStack((low, track, high)).spacing(8.0).build(cx),
     }
 });
 #[derive(Clone)]
@@ -423,11 +469,12 @@ component!([] SliderTrack, |this, cx| {
     let this = this.0;
     let grabbed = cx.local(|| Cell::new(None::<f64>));
     let touch = (*cx.local(|| Rc::new(Touch::default()))).clone();
-    let scheme = cx.env.scheme;
+    let scheme = cx.env.look();
     let track = Color::PRIMARY.opacity(0.1).resolve(scheme);
     let tint = cx.env.tint.resolve(scheme);
-    let grey = greyed(tint, scheme == ColorScheme::Dark);
-    cx.push(SliderEl { fraction: this.fraction(), slider: this, grabbed, touch, tint, grey, track }, vec![]);
+    let grey = greyed(tint, scheme.scheme == ColorScheme::Dark);
+    let (disabled, locale) = (cx.env.disabled, cx.env.locale.clone());
+    cx.push(SliderEl { fraction: this.fraction(), slider: this, grabbed, touch, tint, grey, track, disabled, locale }, vec![]);
 });
 struct SliderEl {
     /// The value as a fraction of the range.
@@ -440,11 +487,29 @@ struct SliderEl {
     /// Its colour behind a sheet or an alert.
     grey: [f32; 4],
     track: [f32; 4],
+    disabled: bool,
+    locale: Locale,
 }
 impl Slider {
     fn fraction(&self) -> f64 {
         let (lo, hi) = self.range;
         if hi > lo { ((self.value.get() - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 }
+    }
+    /// The value as VoiceOver says it: SwiftUI has percentages for ranges that
+    /// look like one, and else the number.
+    fn spoken_value(&self, locale: &Locale) -> String {
+        let (lo, hi) = self.range;
+        if hi - lo == 1.0 || hi - lo == 100.0 { crate::format::percent(self.fraction(), locale) } else { crate::format::number(self.value.get(), locale) }
+    }
+    /// A tenth of the range, but no part of a step.
+    fn adjust(&self, direction: AccessibilityAdjustmentDirection) {
+        let (lo, hi) = self.range;
+        let mut by = (hi - lo) / 10.0;
+        if let Some(step) = self.step.filter(|s| *s > 0.0) {
+            by = (by / step).round().max(1.0) * step;
+        }
+        let by = if direction == AccessibilityAdjustmentDirection::Increment { by } else { -by };
+        self.value.set((self.value.get() + by).clamp(lo, hi));
     }
 }
 impl Element for SliderEl {
@@ -454,17 +519,32 @@ impl Element for SliderEl {
     fn animatable(&self, out: &mut Vec<f64>) {
         out.push(self.fraction);
     }
-    fn paint(&self, _: &Node, cx: &mut PaintCx) {
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let w = cx.size.width;
         let x = (w - KNOB.width) * cx.data[0];
-        let bar = |end: f64| Rect::new(0.0, 12.5, end, 18.5).to_rounded_rect(3.0).to_path(0.05);
+        let turn = |r: Rect| if n.rtl { Rect::new(w - r.x1, r.y0, w - r.x0, r.y1) } else { r };
+        let bar = |end: f64| turn(Rect::new(0.0, 12.5, end, 18.5)).to_rounded_rect(3.0).to_path(0.05);
         let lift = self.touch.step(cx);
         cx.fill(bar(w), solid(self.track));
         cx.fill(bar(x + KNOB.width / 2.0), solid(blend(self.tint, self.grey, cx.behind)));
-        knob(cx, Rect::from_origin_size((x, 3.5), KNOB), lift);
+        knob(cx, turn(Rect::from_origin_size((x, 3.5), KNOB)), lift);
+    }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let mut e = cx.element(n);
+        e.value = self.slider.spoken_value(&self.locale);
+        if self.disabled {
+            e.traits.insert(AccessibilityTraits::IS_DISABLED);
+        } else {
+            let slider = self.slider.clone();
+            e.adjust = Some(Rc::new(move |direction| slider.adjust(direction)));
+        }
+        let knob = (cx.size.width - KNOB.width) * self.fraction + KNOB.width / 2.0;
+        let knob = if n.rtl { cx.size.width - knob } else { knob };
+        e.point = Some(e.frame.origin() + Vec2::new(knob, cx.size.height / 2.0));
+        cx.push(e);
     }
     fn gesture(&self, n: &Node) -> Option<Gesture> {
-        let travel = (n.frame.width() - KNOB.width).max(1.0);
+        let travel = (n.frame.width() - KNOB.width).max(1.0) * if n.rtl { -1.0 } else { 1.0 };
         let (lo, hi) = self.slider.range;
         let (value, step, grabbed, current) = (self.slider.value.clone(), self.slider.step, self.grabbed.clone(), self.fraction);
         let done = self.grabbed.clone();
@@ -506,11 +586,14 @@ pub struct Stepper<L> {
     actions: Rc<dyn Fn(f64) -> [Option<StepAction>; 2]>,
     step: f64,
     editing: Option<Rc<dyn Fn(bool)>>,
+    /// The number it changes, if it is known.
+    value: Option<Binding<f64>>,
 }
 type StepAction = Rc<dyn Fn()>;
 #[allow(non_snake_case)]
 pub fn Stepper<T: Number>(label: impl IntoLabel, value: impl Into<Binding<T>>, range: RangeInclusive<T>) -> Stepper<impl View> {
     let (value, low, high) = (as_f64(value.into()), range.start().to_f64(), range.end().to_f64());
+    let shown = value.clone();
     let actions = move |step: f64| {
         let now = value.get();
         [(-step, now > low), (step, now < high)].map(|(by, possible)| {
@@ -518,14 +601,14 @@ pub fn Stepper<T: Number>(label: impl IntoLabel, value: impl Into<Binding<T>>, r
             possible.then(|| Rc::new(move || value.set((now + by).clamp(low, high))) as StepAction)
         })
     };
-    Stepper { label: label.into_label(), actions: Rc::new(actions), step: 1.0, editing: None }
+    Stepper { label: label.into_label(), actions: Rc::new(actions), step: 1.0, editing: None, value: Some(shown) }
 }
 /// A [`Stepper`] that runs actions of your own: in `ui!`,
 /// `Stepper("Size", onIncrement: { .. }, onDecrement: { .. })`.
 #[allow(non_snake_case)]
 pub fn StepperActions(label: impl IntoLabel, on_increment: impl FnMut() + 'static, on_decrement: impl FnMut() + 'static) -> Stepper<impl View> {
     let (more, less) = (super::modifiers::shared(on_increment), super::modifiers::shared(on_decrement));
-    Stepper { label: label.into_label(), actions: Rc::new(move |_| [Some(less.clone()), Some(more.clone())]), step: 1.0, editing: None }
+    Stepper { label: label.into_label(), actions: Rc::new(move |_| [Some(less.clone()), Some(more.clone())]), step: 1.0, editing: None, value: None }
 }
 impl<L> Stepper<L> {
     pub fn step(mut self, step: impl Number) -> Self {
@@ -540,7 +623,7 @@ impl<L> Stepper<L> {
 }
 primitive!([L: View] Stepper<L>, |this, cx| {
     let control = StepperButtons { actions: this.actions, step: this.step, editing: this.editing };
-    LabeledRow { label: this.label, control, overhang: 5.0 }.build(cx);
+    LabeledRow { overhang: 5.0, value: this.value, stacks: false, ..LabeledRow::new(this.label, control) }.build(cx);
 });
 #[derive(Clone)]
 struct StepperButtons {
@@ -550,8 +633,10 @@ struct StepperButtons {
 }
 component!([] StepperButtons, |this, cx| {
     let [less, more] = (this.actions)(this.step);
-    let half = |icon: &'static str, action: Option<StepAction>| {
+    let locale = cx.env.locale.clone();
+    let half = |icon: &'static str, name: &'static str, action: Option<StepAction>| {
         let label = Image::system(icon).font(Font::system(15)).font_weight(FontWeight::MEDIUM).frame(Frame::new().width(46).height(32));
+        let label = label.accessibility_label(spoken(name, &locale, &[])).accessibility_identifier(name);
         let (possible, editing) = (action.is_some(), this.editing.clone());
         let run = move || {
             editing.iter().for_each(|f| f(true));
@@ -561,7 +646,7 @@ component!([] StepperButtons, |this, cx| {
         Button(label, run).disabled(!possible)
     };
     let divider = Color::TERTIARY.frame(Frame::new().width(1).height(18));
-    HStack((half("minus", less), divider, half("plus", more)))
+    HStack((half("minus", "Decrement", less), divider, half("plus", "Increment", more)))
         .spacing(0.0)
         .tint(Color::PRIMARY)
         .button_style(ButtonStyle::Automatic)
@@ -626,14 +711,14 @@ impl ProgressView {
 #[derive(Clone)]
 struct Progress(Option<f64>);
 primitive!([] Progress, |this, cx| {
-    let scheme = cx.env.scheme;
+    let scheme = cx.env.look();
     let tint = cx.env.tint.resolve(scheme);
     match this.0 {
         Some(v) => {
             let grey = if cx.env.tinted { tint } else { INACTIVE_FILL.resolve(scheme) };
-            cx.push(BarEl { value: v.clamp(0.0, 1.0), tint, grey, track: Color::FILL.resolve(scheme) }, vec![]);
+            cx.push(BarEl { locale: cx.env.locale.clone(), value: v.clamp(0.0, 1.0), tint, grey, track: Color::FILL.resolve(scheme) }, vec![]);
         }
-        None => cx.push(SpinnerEl(Color::GRAY.resolve(scheme)), vec![]),
+        None => cx.push(SpinnerEl(Color::GRAY.resolve(scheme), cx.env.locale.clone()), vec![]),
     }
 });
 primitive!([] ProgressView, |this, cx| {
@@ -652,17 +737,24 @@ primitive!([] ProgressView, |this, cx| {
             let v = v.clamp(0.0, 1.0);
             ZStack((Circle().stroke(Color::FILL, 3), Circle().trim(0.0, v).stroke(cx.env.tint, 3).rotation_effect(-90))).frame(Frame::new().width(24).height(24))
         });
-        let spinner = value.is_none().then_some(Progress(None));
         let label = this.label.map(|l| l.font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY));
-        return if label.is_some() || current.is_some() { VStack((spinner, ring, label, current)).spacing(6).build(cx) } else { (spinner, ring).build(cx) };
+        // A label says better what is in progress.
+        let spinner = value.is_none().then(|| Progress(None).accessibility_hidden(label.is_some()));
+        let text = value.map(|v| crate::format::percent(v.clamp(0.0, 1.0), &cx.env.locale)).unwrap_or_default();
+        let all = VStack((spinner, ring, label, current)).spacing(6).accessibility_element(AccessibilityChildBehavior::COMBINE);
+        return all.accessibility_value(text).accessibility_add_traits(AccessibilityTraits::UPDATES_FREQUENTLY).build(cx);
     }
     let bar = Progress(Some(value.unwrap_or(0.0)));
     match (&this.label, &current) {
         (None, None) => bar.build(cx),
-        _ => VStack((this.label, bar, current)).alignment(HorizontalAlignment::LEADING).spacing(6).build(cx),
+        _ => {
+            let all = VStack((this.label, bar, current)).alignment(HorizontalAlignment::LEADING).spacing(6);
+            all.accessibility_element(AccessibilityChildBehavior::COMBINE).build(cx);
+        }
     }
 });
 struct BarEl {
+    locale: Locale,
     value: f64,
     tint: [f32; 4],
     /// Its colour behind a sheet or an alert.
@@ -676,21 +768,34 @@ impl Element for BarEl {
     fn animatable(&self, out: &mut Vec<f64>) {
         out.push(self.value);
     }
-    fn paint(&self, _: &Node, cx: &mut PaintCx) {
-        let bar = |w: f64| Rect::new(0.0, 0.0, w, 4.0).to_rounded_rect(2.0).to_path(0.05);
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        let all = cx.size.width;
+        let bar = |w: f64| Rect::from_origin_size((if n.rtl { all - w } else { 0.0 }, 0.0), (w, 4.0)).to_rounded_rect(2.0).to_path(0.05);
         cx.fill(bar(cx.size.width), solid(self.track));
         if cx.data[0] > 0.0 {
             cx.fill(bar((cx.size.width * cx.data[0]).max(4.0)), solid(blend(self.tint, self.grey, cx.behind)));
         }
     }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let mut e = cx.element(n);
+        e.value = crate::format::percent(self.value, &self.locale);
+        e.traits.insert(AccessibilityTraits::UPDATES_FREQUENTLY);
+        cx.push(e);
+    }
 }
-struct SpinnerEl([f32; 4]);
+struct SpinnerEl([f32; 4], Locale);
 impl Element for SpinnerEl {
     fn measure(&self, _: &Node, _: Proposal, _: &mut LayoutCx) -> Size {
         Size::new(20.0, 20.0)
     }
     fn paint(&self, _: &Node, cx: &mut PaintCx) {
         spinner(cx, Point::new(10.0, 10.0), 9.5, self.0);
+    }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let mut e = cx.element(n);
+        e.label = spoken("In progress", &self.1, &[]);
+        e.traits.insert(AccessibilityTraits::UPDATES_FREQUENTLY);
+        cx.push(e);
     }
 }
 /// Eight blades that take turns.

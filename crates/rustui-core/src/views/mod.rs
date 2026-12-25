@@ -1,5 +1,6 @@
 //! The built-in views.
 
+mod accessibility;
 mod boxes;
 mod controls;
 mod dates;
@@ -24,6 +25,7 @@ mod tabs;
 mod text;
 mod toolbar;
 
+pub use accessibility::*;
 pub use boxes::*;
 pub use controls::*;
 pub use dates::*;

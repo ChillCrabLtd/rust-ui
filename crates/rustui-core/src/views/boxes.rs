@@ -1,8 +1,11 @@
 //! Smaller parts of screens: labelled values, boxes, gauges, links and colours.
 
+use super::accessibility::Unseen;
 use super::controls::{LabeledRow, Number, Slider};
+use super::modifiers::ElementExt;
 use super::shapes::solid;
 use super::*;
+use crate::accessibility::{AccessCx, AccessibilityChildBehavior, AccessibilityTraits};
 use crate::element::*;
 use crate::env::{MakeBody, Rows as Choices};
 use crate::geometry::*;
@@ -28,10 +31,7 @@ pub fn LabeledContent(label: impl IntoLabel, content: impl IntoLabel) -> Labeled
 }
 primitive!([L: View, C: View] LabeledContent<L, C>, |this, cx| {
     let value = this.content.foreground_style(Color::SECONDARY);
-    if cx.env.labels_hidden {
-        return value.build(cx);
-    }
-    HStack((this.label, Spacer(), value)).build(cx);
+    LabeledRow::new(this.label, value).build(cx);
 });
 
 /// Groups views in a box with an optional title.
@@ -46,7 +46,8 @@ pub fn GroupBox<C: View>(label: impl IntoHeader, content: C) -> GroupBox<C> {
     GroupBox { label: label.into_header(), content }
 }
 primitive!([C: View] GroupBox<C>, |this, cx| {
-    let label = this.label.map(|l| l.font(Font::HEADLINE).frame(Frame::new().max_width(f64::INFINITY).alignment(Alignment::LEADING)));
+    let label = this.label.map(|l| l.accessibility_add_traits(AccessibilityTraits::IS_HEADER));
+    let label = label.map(|l| l.font(Font::HEADLINE).frame(Frame::new().max_width(f64::INFINITY).alignment(Alignment::LEADING)));
     let inside = VStack((label, VStack(this.content))).spacing(2.0).padding(16.0);
     inside.background(RoundedRectangle(8).fill(Color::SECONDARY_SYSTEM_BACKGROUND)).build(cx);
 });
@@ -63,7 +64,11 @@ pub fn ControlGroup<C: View>(content: C) -> ControlGroup<C> {
 }
 primitive!([C: View] ControlGroup<C>, |this, cx| {
     if let Choices::Menu(menu) = cx.env.rows.clone() {
-        let kids = cx.with_env(|e| e.rows = Choices::Palette(menu), |cx| cx.collect("palette", |cx| this.content.build(cx)));
+        let palette = |e: &mut crate::env::Env| {
+            e.rows = Choices::Palette(menu);
+            e.limit_type_size();
+        };
+        let kids = cx.with_env(palette, |cx| cx.collect("palette", |cx| this.content.build(cx)));
         cx.push(EqualEl { height: 56.5 }, kids);
         return cx.scope("gap", |cx| super::popups::MenuGap().build(cx));
     }
@@ -73,10 +78,11 @@ primitive!([C: View] ControlGroup<C>, |this, cx| {
             c.label.frame(Frame::new().max_width(f64::INFINITY).height(32)).background(Capsule().fill(fill))
         }));
         e.foreground = Some(Color::PRIMARY);
+        e.limit_type_size();
     };
     let kids = cx.with_env(look, |cx| cx.collect("group", |cx| this.content.build(cx)));
     let row = Node::new(cx.id.child("equal"), EqualEl { height: 32.0 }, kids);
-    cx.push(TrackEl(Color::TERTIARY_FILL.resolve(cx.env.scheme)), vec![row]);
+    cx.push(TrackEl(Color::TERTIARY_FILL.resolve(cx.env.look())), vec![row]);
 });
 struct TrackEl([f32; 4]);
 impl Element for TrackEl {
@@ -131,8 +137,11 @@ impl ContentUnavailableView {
     /// For a search that found nothing.
     pub fn search(text: impl Into<String>) -> Self {
         let text = text.into();
-        let title =
-            if text.is_empty() { LocalizedStringResource("No Results") } else { LocalizedStringResource::interpolated("No Results for “{}”", vec![text]) };
+        let title = if text.is_empty() {
+            LocalizedStringResource("No Results")
+        } else {
+            LocalizedStringResource::interpolated("No Results for “{}”", vec![text.into()])
+        };
         ContentUnavailableView(title, "magnifyingglass").description("Check the spelling or try a new search.")
     }
     pub fn description(mut self, description: impl IntoLabel) -> Self {
@@ -146,7 +155,7 @@ impl ContentUnavailableView {
     }
 }
 primitive!([] ContentUnavailableView, |this, cx| {
-    let icon = Image::system(this.icon).font(Font::system(48)).foreground_style(Color::GRAY).padding((Edge::BOTTOM, 14.0));
+    let icon = Image::system(this.icon).font(Font::system(48)).foreground_style(Color::GRAY).padding((Edge::BOTTOM, 14.0)).accessibility_hidden(true);
     let title = Text(this.title).font(Font::TITLE2.bold()).multiline_text_alignment(TextAlignment::Center);
     let about = this.description.map(|d| d.font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY).multiline_text_alignment(TextAlignment::Center));
     let actions = this.actions.map(|a| VStack(a).padding((Edge::TOP, 16.0)));
@@ -221,8 +230,17 @@ impl Gauge {
         self
     }
 }
+// VoiceOver says the label and the value, and not what is at the ends.
 primitive!([] Gauge, |this, cx| {
-    let Gauge { value, label, current, ends } = this;
+    let value = crate::format::percent(this.value, &cx.env.locale);
+    GaugeParts(this).accessibility_element(AccessibilityChildBehavior::COMBINE).accessibility_value(value).build(cx);
+});
+#[derive(Clone)]
+struct GaugeParts(Gauge);
+primitive!([] GaugeParts, |this, cx| {
+    let Gauge { value, label, current, ends } = this.0;
+    let quiet = |v: Option<AnyView>| v.map(|v| AnyView::new(v.accessibility_hidden(true)));
+    let ends = (quiet(ends.0), quiet(ends.1));
     let mark = |kind, tint: Color| GaugeMark { kind, value, color: tint };
     let accent = if cx.env.tinted { cx.env.tint } else { Color::PRIMARY };
     let semibold = |v: Option<AnyView>| v.map(|v| v.font(Font::HEADLINE));
@@ -239,7 +257,10 @@ primitive!([] Gauge, |this, cx| {
             let bar = HStack((ends.0, mark(Mark::Bar(6.0), cx.env.tint), ends.1)).spacing(8.0);
             VStack((label, bar, current.map(|c| c.font(Font::FOOTNOTE)))).alignment(HorizontalAlignment::LEADING).spacing(6.0).build(cx);
         }
-        GaugeStyle::AccessoryLinear => HStack((semibold(ends.0), mark(Mark::Line, accent), semibold(ends.1))).spacing(8.0).build(cx),
+        GaugeStyle::AccessoryLinear => {
+            let line = HStack((semibold(ends.0), mark(Mark::Line, accent), semibold(ends.1))).spacing(8.0);
+            line.overlay(ZStack((label, current)).element(Unseen)).build(cx);
+        }
         style => {
             let open = style == GaugeStyle::AccessoryCircular;
             let number = current.map(|c| c.font(Font::system(24).weight(FontWeight::MEDIUM)).line_limit(1).offset(0, if open { -1 } else { 0 }));
@@ -247,10 +268,11 @@ primitive!([] Gauge, |this, cx| {
             let below = if ends.0.is_some() || ends.1.is_some() {
                 AnyView::new(HStack((ends.0, ends.1)).spacing(6.0))
             } else {
-                label
+                AnyView::new(label.clone().accessibility_hidden(true))
             };
             let below = open.then(|| below.font(Font::system(11).weight(FontWeight::MEDIUM)).line_limit(1).offset(0, 1));
             let ring = mark(if open { Mark::OpenRing } else { Mark::Ring }, accent);
+            let ring = ring.overlay(ZStack(label).element(Unseen));
             ring.overlay(number).overlay_aligned(Alignment::BOTTOM, below).frame(Frame::new().width(58).height(58)).build(cx);
         }
     }
@@ -269,7 +291,7 @@ struct GaugeMark {
     color: Color,
 }
 primitive!([] GaugeMark, |this, cx| {
-    let scheme = cx.env.scheme;
+    let scheme = cx.env.look();
     let track = if matches!(this.kind, Mark::Bar(_)) { Color::TERTIARY_FILL } else { this.color.opacity(0.35) };
     cx.push(GaugeEl { kind: this.kind, value: this.value, color: this.color.resolve(scheme), track: track.resolve(scheme) }, vec![]);
 });
@@ -291,7 +313,7 @@ impl Element for GaugeEl {
     fn animatable(&self, out: &mut Vec<f64>) {
         out.push(self.value);
     }
-    fn paint(&self, _: &Node, cx: &mut PaintCx) {
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let (size, value) = (cx.size, cx.data[0].clamp(0.0, 1.0));
         let capsule = |r: Rect| r.to_rounded_rect(r.height().min(r.width()) / 2.0).to_path(0.05);
         let line = |x0: f64, x1: f64, h: f64| Rect::new(x0, (size.height - h) / 2.0, x1, (size.height + h) / 2.0);
@@ -299,13 +321,15 @@ impl Element for GaugeEl {
             Mark::Bar(h) => {
                 cx.fill(capsule(line(0.0, size.width, h)), solid(self.track));
                 if value > 0.0 {
-                    cx.fill(capsule(line(0.0, (size.width * value).max(h), h)), solid(self.color));
+                    let end = (size.width * value).max(h);
+                    let (from, to) = if n.rtl { (size.width - end, size.width) } else { (0.0, end) };
+                    cx.fill(capsule(line(from, to, h)), solid(self.color));
                 }
             }
             Mark::Line => {
                 // The line leaves a gap around the dot.
                 let (h, gap) = (8.0, 8.0);
-                let x = h / 2.0 + (size.width - h) * value;
+                let x = h / 2.0 + (size.width - h) * if n.rtl { 1.0 - value } else { value };
                 let mut hole = cx.bounds().inflate(0.0, 4.0).to_path(0.1);
                 hole.extend(kurbo::Circle::new((x, size.height / 2.0), gap).to_path(0.05).reverse_subpaths());
                 cx.push_clip(hole);
@@ -378,7 +402,8 @@ pub fn Link(label: impl IntoLabel, destination: impl Into<String>) -> Link<impl 
 }
 primitive!([L: View] Link<L>, |this, cx| {
     let (open, url) = (cx.env.open_url.clone().unwrap_or_default(), this.destination);
-    Button(this.label, move || open.call(&url)).build(cx);
+    let link = Button(this.label, move || open.call(&url)).accessibility_remove_traits(AccessibilityTraits::IS_BUTTON);
+    link.accessibility_add_traits(AccessibilityTraits::IS_LINK).build(cx);
 });
 /// Shows the system's sheet for sharing some text or an address.
 #[allow(non_snake_case)]
@@ -417,14 +442,15 @@ component!([L: View] ColorPicker<L>, |this, cx| {
     let color = this.selection.get();
     let (selection, opacity) = (this.selection, this.opacity);
     let well = Button(Well(color), move || open.set(true)).button_style(ButtonStyle::Plain);
-    let well = well.sheet(open, move || ColorSheet { selection: selection.clone(), opacity });
-    LabeledRow { label: this.label, control: well, overhang: 1.0 }.build(cx);
+    let name = platform::color_name(color.resolve(cx.env.look()));
+    let well = well.sheet(open, move || ColorSheet { selection: selection.clone(), opacity }).accessibility_value(name);
+    LabeledRow { overhang: 1.0, ..LabeledRow::new(this.label, well) }.build(cx);
 });
 /// A colour in a ring of all hues.
 #[derive(Clone)]
 struct Well(Color);
 primitive!([] Well, |this, cx| {
-    cx.push(WellEl(this.0.resolve(cx.env.scheme)), vec![]);
+    cx.push(WellEl(this.0.resolve(cx.env.look())), vec![]);
 });
 struct WellEl([f32; 4]);
 impl Element for WellEl {
@@ -457,10 +483,10 @@ struct ColorSheet {
 }
 component!([] ColorSheet, |this, cx| {
     let tab = cx.state(0);
-    let color = this.selection.get().resolve(cx.env.scheme);
+    let color = this.selection.get().resolve(cx.env.look());
     let part = |i: usize| {
         let (read, write) = (this.selection.clone(), this.selection.clone());
-        let scheme = cx.env.scheme;
+        let scheme = cx.env.look();
         let set = move |v: f64| {
             let mut c = write.get().resolve(scheme);
             c[i] = v as f32;
@@ -470,16 +496,16 @@ component!([] ColorSheet, |this, cx| {
     };
     let line = |name: &'static str, i: usize| {
         let value = if i == 3 { format!("{:.0}%", color[i] * 100.0) } else { format!("{:.0}", color[i] * 255.0) };
-        let title = Text(name).font(Font::FOOTNOTE.weight(FontWeight::SEMIBOLD)).foreground_style(Color::SECONDARY);
-        let number = Text(value).font(Font::BODY.monospaced_digit()).frame(Frame::new().width(56).alignment(Alignment::TRAILING));
-        VStack((title, HStack((part(i), number)).spacing(12.0))).alignment(HorizontalAlignment::LEADING).spacing(6.0)
+        let title = Text(name).font(Font::FOOTNOTE.weight(FontWeight::SEMIBOLD)).foreground_style(Color::SECONDARY).accessibility_hidden(true);
+        let number = Text(value).font(Font::BODY.monospaced_digit()).frame(Frame::new().min_width(56).alignment(Alignment::TRAILING)).accessibility_hidden(true);
+        VStack((title, HStack((part(i).accessibility_label(name), number)).spacing(12.0))).alignment(HorizontalAlignment::LEADING).spacing(6.0)
     };
     let chosen = this.selection.clone();
     let alpha = f64::from(color[3]);
     let grid = (tab.get() == 0).then(|| ColorGrid { current: color, choose: Rc::new(move |c| chosen.set(c.opacity(alpha))) });
     let sliders = (tab.get() == 1).then(|| VStack((line("Red", 0), line("Green", 1), line("Blue", 2))).spacing(18.0));
     let content = VStack((
-        Text("Colors").font(Font::HEADLINE).frame(Frame::new().height(44)),
+        Text("Colors").font(Font::HEADLINE).frame(Frame::new().min_height(44)).accessibility_add_traits(AccessibilityTraits::IS_HEADER),
         PickerOptions(tab, [(0, "Grid"), (1, "Sliders")]).picker_style(PickerStyle::Segmented),
         grid,
         sliders,
@@ -512,6 +538,11 @@ struct GridEl {
     current: [f32; 4],
     choose: Rc<dyn Fn(Color)>,
 }
+impl GridEl {
+    fn is_current(&self, color: [f32; 4]) -> bool {
+        color.iter().zip(&self.current).take(3).all(|(a, b)| (a - b).abs() < 0.004)
+    }
+}
 impl Element for GridEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         let width = p.width.filter(|w| w.is_finite()).unwrap_or(360.0);
@@ -526,7 +557,7 @@ impl Element for GridEl {
                 let r = Rect::from_origin_size((column as f64 * side, row as f64 * side), (side + 0.5, side + 0.5));
                 let color = grid_color(column, row);
                 cx.fill_rect(r, color);
-                if color.iter().zip(&self.current).take(3).all(|(a, b)| (a - b).abs() < 0.004) {
+                if self.is_current(color) {
                     chosen = Some(r);
                 }
             }
@@ -538,6 +569,24 @@ impl Element for GridEl {
     }
     fn is_opaque(&self) -> bool {
         true
+    }
+    /// An element for each colour.
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let side = cx.size.width / 12.0;
+        let cells = (0..120).map(|i| {
+            let (row, column) = (i / 12, i % 12);
+            let color = grid_color(column, row);
+            let mut e = cx.element_at(n.id.child(i), Rect::from_origin_size((column as f64 * side, row as f64 * side), (side, side)));
+            e.label = platform::color_name(color);
+            e.traits = AccessibilityTraits::IS_BUTTON;
+            if self.is_current(color) {
+                e.traits.insert(AccessibilityTraits::IS_SELECTED);
+            }
+            let choose = self.choose.clone();
+            e.activate = Some(Rc::new(move || choose(Color::rgb(color[0], color[1], color[2]))));
+            e
+        });
+        cells.collect::<Vec<_>>().into_iter().for_each(|e| cx.push(e));
     }
     fn gesture(&self, n: &Node) -> Option<Gesture> {
         let (choose, side) = (self.choose.clone(), n.frame.width() / 12.0);

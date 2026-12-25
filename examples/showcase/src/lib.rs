@@ -1,5 +1,6 @@
 //! A tour of rustui, and the app used to check it on devices.
 
+pub mod access;
 pub mod data;
 mod glass;
 pub mod parts;
@@ -174,7 +175,7 @@ impl View for TopicCard {
                     Text(self.topic.subtitle).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(.tertiary)
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 16).fill(.card))
@@ -359,8 +360,8 @@ impl View for ControlsScreen {
                         Stepper("{self.guests} guests", value: $guests, in: 1..=8)
                         HStack(spacing: 12) {
                             Image(systemName: "sun.max").foregroundStyle(.secondary)
-                            Slider(value: $volume, in: 0.0..=1.0)
-                            Text("{self.volume.get() * 100.0:.0}%").font(.body.monospacedDigit()).frame(width: 48, alignment: .trailing)
+                            Slider(value: $volume, in: 0.0..=1.0).accessibilityLabel("Volume")
+                            Text("{self.volume.get() * 100.0:.0}%").font(.body.monospacedDigit()).fixedSize().frame(minWidth: 48, alignment: .trailing)
                         }
                         ProgressView(value: self.volume.get())
                         Picker(selection: $size, options: [(0, "Small"), (1, "Medium"), (2, "Large")]).pickerStyle(.segmented)
@@ -504,6 +505,7 @@ impl View for SettingsScreen {
                         Toggle(isOn: $notifications) { SettingLabel("Notifications", "bell.fill", Color::RED) }
                     }
                     Section("More") {
+                        NavigationLink(SettingLabel("Accessibility", "person.fill", Color::BLUE)) { access::AccessScreen() }
                         NavigationLink(SettingLabel("Resources", "photo", Color::GREEN)) { resources::ResourcesScreen() }
                         NavigationLink(SettingLabel("Writing", "pencil", Color::INDIGO)) { writing::WritingScreen() }
                         NavigationLink(SettingLabel("Liquid Glass", "sparkles", Color::TEAL)) { GlassTour() }

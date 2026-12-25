@@ -97,6 +97,9 @@ impl Rows {
         let (id, env) = (cx.id.child("rows"), cx.env.clone());
         Rows { segments: vec![], count: 0, id, env, wraps: vec![], in_list, expands: false, traits: vec![], tag: None, group: 0, role: Role::Row }
     }
+    pub(crate) fn locale(&self) -> crate::resource::Locale {
+        self.env.locale.clone()
+    }
     pub(crate) fn many(&mut self, source: impl Source + 'static, count: usize) {
         let (first, id, env, wraps) = (self.count, self.id, self.env.clone(), self.wraps.clone());
         if count > 0 {
@@ -651,6 +654,8 @@ impl Element for LazyEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let area = cx.transform.inverse().transform_rect_bbox(cx.clip);
         let ((from, _), (to, _)) = (self.split(area.origin().to_vec2().to_size()), self.split(Size::new(area.x1, area.y1)));
+        let turned = n.rtl && self.axis == Axis::Horizontal;
+        let (from, to) = if turned { (cx.size.width - to, cx.size.width - from) } else { (from, to) };
         self.lazy.visible.set(Some((from, to)));
         let ((begin, end), (before, after)) = (self.lazy.built.get(), self.lazy.more.get());
         let missing = |reserve: f64| (before && begin > from - reserve) || (after && end < to + reserve);

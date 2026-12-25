@@ -3,6 +3,7 @@
 
 use super::modifiers::ElementExt;
 use super::*;
+use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::element::*;
 use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
@@ -104,6 +105,12 @@ primitive!([] ToolbarSpacer, |this, cx| {
 /// Space between pieces of glass in a bar.
 const GAP: f64 = 12.0;
 
+/// The children from left to right, with their places in the list.
+fn on_screen(n: &Node) -> Vec<(usize, &Node)> {
+    let items = n.children.iter().enumerate();
+    if n.rtl { items.rev().collect() } else { items.collect() }
+}
+
 /// A row of items. Those next to each other share a piece of glass, except
 /// the ones that bring their own.
 pub(crate) struct ToolbarEl {
@@ -153,12 +160,32 @@ impl ToolbarEl {
         }
         (out, Size::new(x, self.height))
     }
+    /// The part of the glass that belongs to each item. Those that bring their
+    /// own, and spaces, have none.
+    fn cells(&self, n: &Node) -> Vec<Rect> {
+        let glass = self.platters(n, n.frame.width());
+        let mut out = vec![Rect::ZERO; n.children.len()];
+        let items = on_screen(n);
+        for (at, (i, c)) in items.iter().enumerate() {
+            let Some(r) = glass.iter().find(|r| r.contains(c.frame.center())).filter(|_| !Self::stands_alone(c)) else { continue };
+            // Neighbours share what is between them.
+            let start = at.checked_sub(1).map_or(r.x0, |b| ((items[b].1.frame.x1 + c.frame.x0) / 2.0).max(r.x0));
+            let end = items.get(at + 1).map_or(r.x1, |a| ((c.frame.x1 + a.1.frame.x0) / 2.0).min(r.x1));
+            out[*i] = Rect::new(start, 0.0, end, self.height);
+        }
+        out
+    }
+    fn stands_alone(c: &Node) -> bool {
+        c.wears_glass() || c.bar_slot().is_some_and(|s| s.is_space || s.grows)
+    }
     /// Runs of items that share glass, as rectangles.
     fn platters(&self, n: &Node, width: f64) -> Vec<Rect> {
         let mut out: Vec<Rect> = Vec::new();
-        let stands_alone = |c: &Node| c.wears_glass() || c.bar_slot().is_some_and(|s| s.is_space || s.grows);
+        let stands_alone = Self::stands_alone;
         let mut joined = false;
-        for (i, c) in n.children.iter().enumerate() {
+        let items = on_screen(n);
+        let at = |i: usize| items.get(i).map(|c| c.1);
+        for (i, (_, c)) in items.iter().enumerate() {
             if stands_alone(c) {
                 joined = false;
                 continue;
@@ -167,9 +194,9 @@ impl ToolbarEl {
             // otherwise as far as the item's own margin.
             let side = |f: Rect| (if f.width() <= 30.0 { 11.0_f64 } else { 16.0 }).max((self.height - f.width()) / 2.0);
             let shares = |other: Option<&Node>| other.filter(|o| !stands_alone(o)).map(|o| o.frame);
-            let before = if i > 0 { shares(n.children.get(i - 1)) } else { None };
+            let before = if i > 0 { shares(at(i - 1)) } else { None };
             let start = before.map_or(c.frame.x0 - side(c.frame), |o| (o.x1 + c.frame.x0) / 2.0);
-            let end = shares(n.children.get(i + 1)).map_or(c.frame.x1 + side(c.frame), |o| (c.frame.x1 + o.x0) / 2.0);
+            let end = shares(at(i + 1)).map_or(c.frame.x1 + side(c.frame), |o| (c.frame.x1 + o.x0) / 2.0);
             match out.last_mut().filter(|_| joined) {
                 Some(r) => r.x1 = end,
                 None => out.push(Rect::new(start.max(0.0), 0.0, end.min(width), self.height)),
@@ -199,8 +226,28 @@ impl Element for ToolbarEl {
         }
         n.paint_children(cx);
     }
+    /// Items are as easy to hit as their glass is large.
     fn gesture(&self, n: &Node) -> Option<Gesture> {
-        (!n.children.is_empty()).then(|| self.touch.gesture())
+        let cells = self.cells(n);
+        let items: Vec<_> = n.children.iter().map(|c| c.row_gesture().and_then(|g| g.tap)).collect();
+        let tap = move |p: Point| {
+            let hit = cells.iter().position(|c| c.contains(p)).and_then(|i| items[i].as_ref());
+            if let Some(tap) = hit {
+                tap(p);
+            }
+        };
+        (!n.children.is_empty()).then(|| Gesture { tap: Some(Rc::new(tap)), tap_count: 1, ..self.touch.gesture() })
+    }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        for (i, cell) in self.cells(n).into_iter().enumerate() {
+            let mut parts = cx.collect(|cx| n.access_some([i], cx));
+            if let [only] = &mut parts[..]
+                && !cell.is_zero_area()
+            {
+                only.frame = cx.element_at(only.id, cell).frame;
+            }
+            parts.into_iter().for_each(|p| cx.push(p));
+        }
     }
 }
 
@@ -224,8 +271,9 @@ pub(crate) fn search_field(search: Search, searching: Binding<bool>) -> impl Vie
             with_animation(MOVE, || start.set(true));
         }
     });
-    let icon = Image::system("magnifyingglass").font(Font::system(20)).foreground_style(Color::PRIMARY);
-    let inside = HStack((icon, field.submit_label(SubmitLabel::Search))).spacing(9.0).padding((Edge::HORIZONTAL, 12.0));
+    let icon = Image::system("magnifyingglass").font(Font::system(20)).foreground_style(Color::PRIMARY).accessibility_hidden(true);
+    let field = field.submit_label(SubmitLabel::Search).accessibility_add_traits(AccessibilityTraits::IS_SEARCH_FIELD);
+    let inside = HStack((icon, field)).spacing(9.0).padding((Edge::HORIZONTAL, 12.0));
     let bar = inside.frame(Frame::new().max_width(f64::INFINITY).height(BOTTOM)).glass_effect(Glass::REGULAR, Capsule());
     let close = searching.get().then(|| {
         let icon = Image::system("xmark").font(Font::system(20)).foreground_style(Color::PRIMARY);

@@ -13,6 +13,7 @@ pub use gpu::Gpu;
 pub use wgpu;
 
 use glass::{Glass, Pane, Placed};
+use rustui_core::accessibility::AccessibilitySettings;
 use rustui_core::geometry::{Affine, Insets, Rect, Size};
 use rustui_core::host::Host;
 use rustui_core::resource::Locale;
@@ -445,6 +446,8 @@ pub struct Snapshot {
     pub color_scheme: ColorScheme,
     /// The user's language, used if the app is translated into it.
     pub locale: Locale,
+    /// Text size, contrast and the like.
+    pub accessibility: AccessibilitySettings,
 }
 impl Default for Snapshot {
     /// The screen of a 6.3-inch iPhone.
@@ -455,6 +458,7 @@ impl Default for Snapshot {
             scale: 2.0,
             color_scheme: ColorScheme::Light,
             locale: Locale("en"),
+            accessibility: AccessibilitySettings::default(),
         }
     }
 }
@@ -465,6 +469,7 @@ impl Snapshot {
         host.resize(self.size, self.safe_area);
         host.set_color_scheme(self.color_scheme);
         host.set_languages(std::slice::from_ref(&self.locale));
+        host.set_accessibility_settings(self.accessibility);
         host.set_display_scale(self.scale);
         host
     }

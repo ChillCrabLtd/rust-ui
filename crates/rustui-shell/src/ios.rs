@@ -4,6 +4,7 @@
 //! terminated at launch. winit 0.30 predates that, so this module provides the
 //! scene delegate named in `Info.plist` and moves winit's window into the scene.
 
+pub mod accessibility;
 pub mod input;
 
 use objc2::rc::{Allocated, Retained};
@@ -141,12 +142,16 @@ pub fn set_window_style(window: &Window, scheme: ColorScheme) {
     unsafe { msg_send![ui_window(window), setOverrideUserInterfaceStyle: style] }
 }
 
-/// The UIWindow winit created, or null.
-fn ui_window(window: &Window) -> *mut AnyObject {
+/// The view winit created, or null.
+fn ui_view(window: &Window) -> *mut AnyObject {
     let Ok(handle) = window.window_handle() else { return std::ptr::null_mut() };
     let RawWindowHandle::UiKit(handle) = handle.as_raw() else { return std::ptr::null_mut() };
+    handle.ui_view.as_ptr().cast()
+}
+/// The UIWindow winit created, or null.
+fn ui_window(window: &Window) -> *mut AnyObject {
     // SAFETY: called on the main thread with a view winit keeps alive.
-    unsafe { msg_send![handle.ui_view.as_ptr().cast::<AnyObject>(), window] }
+    unsafe { msg_send![ui_view(window), window] }
 }
 
 /// The appearance the user has chosen in Settings.

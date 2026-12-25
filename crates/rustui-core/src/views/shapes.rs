@@ -2,7 +2,7 @@
 
 use crate::element::*;
 use crate::geometry::*;
-use crate::style::{Color, ColorScheme};
+use crate::style::{Appearance, Color};
 use crate::view::{Dynamic, Never, View, primitive};
 use peniko::Brush;
 use peniko::color::{AlphaColor, Srgb};
@@ -35,10 +35,12 @@ pub(crate) struct Paint {
     line: Option<(Alignment, Alignment)>,
 }
 impl Paint {
-    pub fn new(fill: &Fill, scheme: ColorScheme) -> Self {
+    pub fn new(fill: &Fill, scheme: impl Into<Appearance>) -> Self {
+        let scheme = scheme.into();
+        let on_screen = |p: Alignment| if scheme.direction.is_rtl() { Alignment(1.0 - p.0, p.1) } else { p };
         match fill {
             Fill::Color(c) => Paint { colors: vec![c.resolve(scheme)], line: None },
-            Fill::Linear(g) => Paint { colors: g.colors.iter().map(|c| c.resolve(scheme)).collect(), line: Some((g.start, g.end)) },
+            Fill::Linear(g) => Paint { colors: g.colors.iter().map(|c| c.resolve(scheme)).collect(), line: Some((on_screen(g.start), on_screen(g.end))) },
         }
     }
     pub fn animatable(&self, out: &mut Vec<f64>) {
@@ -64,6 +66,10 @@ pub trait Shape: Clone + 'static {
     /// The size the shape takes for a proposal; all of it by default.
     fn size_that_fits(&self, proposal: Proposal) -> Size {
         proposal.or_default()
+    }
+    /// Whether it is drawn the other way round where text starts from the right.
+    fn mirrors(&self) -> bool {
+        true
     }
     /// Numbers that should animate when they change.
     fn animatable_data(&self) -> Vec<f64> {
@@ -103,6 +109,9 @@ pub fn Rectangle() -> Rectangle {
     Rectangle {}
 }
 impl Shape for Rectangle {
+    fn mirrors(&self) -> bool {
+        false
+    }
     fn path(&self, rect: Rect) -> BezPath {
         rect.to_path(0.1)
     }
@@ -123,6 +132,9 @@ impl RoundedRectangle {
     }
 }
 impl Shape for RoundedRectangle {
+    fn mirrors(&self) -> bool {
+        false
+    }
     fn path(&self, rect: Rect) -> BezPath {
         smooth_rect(rect, [self.radius; 4])
     }
@@ -172,6 +184,9 @@ pub fn Circle() -> Circle {
     Circle {}
 }
 impl Shape for Circle {
+    fn mirrors(&self) -> bool {
+        false
+    }
     fn path(&self, rect: Rect) -> BezPath {
         let radius = rect.width().min(rect.height()) / 2.0;
         // Starts at three o'clock, like SwiftUI, which matters for `trim`.
@@ -194,6 +209,9 @@ pub fn Capsule() -> Capsule {
     Capsule {}
 }
 impl Shape for Capsule {
+    fn mirrors(&self) -> bool {
+        false
+    }
     fn path(&self, rect: Rect) -> BezPath {
         rect.to_rounded_rect(rect.width().min(rect.height()) / 2.0).to_path(0.05)
     }
@@ -206,6 +224,9 @@ pub fn Ellipse() -> Ellipse {
     Ellipse {}
 }
 impl Shape for Ellipse {
+    fn mirrors(&self) -> bool {
+        false
+    }
     fn path(&self, rect: Rect) -> BezPath {
         kurbo::Ellipse::from_rect(rect).to_path(0.05)
     }
@@ -233,6 +254,9 @@ pub struct Trimmed<S> {
     to: f64,
 }
 impl<S: Shape> Shape for Trimmed<S> {
+    fn mirrors(&self) -> bool {
+        self.shape.mirrors()
+    }
     fn path(&self, rect: Rect) -> BezPath {
         trim_path(&self.shape.path(rect), self.from, self.to)
     }
@@ -279,7 +303,7 @@ pub struct ShapeView<S> {
     stroke: Option<(Fill, f64)>,
 }
 primitive!([S: Shape] ShapeView<S>, |this, cx| {
-    let scheme = cx.env.scheme;
+    let scheme = cx.env.look();
     cx.push(
         ShapeEl {
             shape: this.shape,
@@ -289,6 +313,12 @@ primitive!([S: Shape] ShapeView<S>, |this, cx| {
         vec![],
     );
 });
+
+/// The outline of a shape for a place where text may start from the right.
+pub(crate) fn on_screen(shape: &impl Shape, bounds: Rect, rtl: bool) -> BezPath {
+    let path = shape.path(bounds);
+    if rtl && shape.mirrors() { Affine::new([-1.0, 0.0, 0.0, 1.0, bounds.x0 + bounds.x1, 0.0]) * path } else { path }
+}
 
 struct ShapeEl<S> {
     shape: S,
@@ -309,12 +339,12 @@ impl<S: Shape> Element for ShapeEl<S> {
             s.animatable(out);
         }
     }
-    fn paint(&self, _: &Node, cx: &mut PaintCx) {
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let bounds = cx.bounds();
         let data = std::mem::take(&mut cx.data);
         let (own, paint) = data.split_at(self.shape.animatable_data().len());
         let shape = if own.is_empty() { self.shape.clone() } else { self.shape.with_animatable_data(own) };
-        let path = shape.path(bounds);
+        let path = on_screen(&shape, bounds, n.rtl);
         if let Some(f) = &self.fill {
             cx.fill(path, f.brush(bounds, paint));
         } else if let Some((s, _)) = &self.stroke {
@@ -328,7 +358,7 @@ impl<S: Shape> Element for ShapeEl<S> {
 
 // Colours are views that fill the space they are offered.
 primitive!([] Color, |this, cx| {
-    let paint = Paint::new(&Fill::Color(this), cx.env.scheme);
+    let paint = Paint::new(&Fill::Color(this), cx.env.look());
     cx.push(FillEl(paint), vec![]);
 });
 
@@ -344,7 +374,7 @@ pub fn LinearGradient(colors: impl Into<Vec<Color>>, start_point: UnitPoint, end
     LinearGradient { colors: colors.into(), start: start_point, end: end_point }
 }
 primitive!([] LinearGradient, |this, cx| {
-    let paint = Paint::new(&Fill::Linear(this), cx.env.scheme);
+    let paint = Paint::new(&Fill::Linear(this), cx.env.look());
     cx.push(FillEl(paint), vec![]);
 });
 

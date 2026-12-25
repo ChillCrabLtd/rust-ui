@@ -1,10 +1,12 @@
 //! A tab bar floating over the screens it switches between.
 
 use super::*;
+use crate::accessibility::{AccessCx, AccessibilityAdjustmentDirection, AccessibilityTraits, combine};
 use crate::animation::Animation;
 use crate::element::*;
+use crate::env::Env;
 use crate::geometry::*;
-use crate::resource::LocalizedStringResource;
+use crate::resource::{Locale, LocalizedStringResource, spoken};
 use crate::state::Binding;
 use crate::state::with_animation;
 use crate::style::*;
@@ -190,14 +192,16 @@ component!([C: View] TabView<C>, |this, cx| {
         let selection = this.selection.unwrap_or_else(|| own.binding());
         let state = (*cx.local(|| Rc::new(Pages::default()))).clone();
         let selected = selection.get();
-        return cx.push(PagesEl { state, selected, selection }, kids);
+        return cx.push(PagesEl { state, selected, selection, locale: cx.env.locale.clone() }, kids);
     }
     let folded = cx.scope("folded", |cx| cx.state(false));
     let selection = this.selection.unwrap_or_else(|| own.binding());
     let items = (*cx.local(TabItems::default)).clone();
     let sink = items.clone();
     let folding = (*cx.local(|| Rc::new(Folding { folded: folded.binding(), turned: Cell::new(0.0), last: Cell::new(0.0), home: Cell::new(0) }))).clone();
-    let folds = (this.minimize == TabBarMinimizeBehavior::OnScrollDown).then(|| folding.clone());
+    // VoiceOver has to find every tab.
+    let minimizes = this.minimize == TabBarMinimizeBehavior::OnScrollDown && !cx.env.settings.voice_over;
+    let folds = minimizes.then(|| folding.clone());
     let top = (*cx.local(|| Rc::new(TabTop::default()))).clone();
     let mut kids = cx.with_env(
         |e| (e.tab_items, e.nav, e.folding, e.in_tabs, e.tab_top) = (Some(sink), None, folds, true, Some(top.clone())),
@@ -216,8 +220,8 @@ component!([C: View] TabView<C>, |this, cx| {
                 let title = titled.then(|| Text(&item.title).font(Font::system(10).weight(weight)).line_limit(1));
                 let icon = Image::system(super::image::filled(&item.icon)).font(Font::system(23.7));
                 let badge = item.badge.clone().map(|b| {
-                    let text = Text(b).font(Font::system(13)).foreground_style(Color::WHITE).line_limit(1).padding((Edge::HORIZONTAL, 6.0));
-                    text.frame(Frame::new().min_width(20).height(20)).background(Capsule().fill(Color::RED)).fixed_size().offset(25, -5)
+                    let text = Text(b.clone()).font(Font::system(13)).foreground_style(Color::WHITE).line_limit(1).padding((Edge::HORIZONTAL, 6.0));
+                    text.frame(Frame::new().min_width(20).height(20)).background(Capsule().fill(Color::RED)).fixed_size().offset(25, -5).accessibility_label("").accessibility_value(b)
                 });
                 let icon = icon.overlay_aligned(Alignment::TOP_LEADING, badge);
                 let label = VStack((icon, title)).spacing(1.0).foreground_style(color);
@@ -231,10 +235,10 @@ component!([C: View] TabView<C>, |this, cx| {
     labels.append(&mut items_of("selected items", true, true));
     labels.append(&mut items_of("icons", false, false));
     labels.append(&mut items_of("selected icons", true, false));
-    let is_folded = folded.get() && this.minimize != TabBarMinimizeBehavior::Never;
+    let is_folded = folded.get() && minimizes;
     let accessory = this.accessory.map(|a| {
         let bar = a.frame(Frame::new().max_width(f64::INFINITY).height(FOLDED)).glass_effect(Glass::REGULAR, Capsule());
-        cx.collect("accessory", |cx| super::VStack(bar).build(cx))
+        cx.with_env(Env::limit_type_size, |cx| cx.collect("accessory", |cx| super::VStack(bar).build(cx)))
     });
     let choice = Choice::binding(count, selection.clone());
     let search = items.iter().position(|i| i.searches);
@@ -246,7 +250,7 @@ component!([C: View] TabView<C>, |this, cx| {
     let bar = BarEl {
         choice: Choice { tap: Some(Rc::new(tap)), ..choice },
         slide,
-        look: Look::new(Glass::REGULAR, cx.env.scheme),
+        look: Look::new(Glass::REGULAR, cx.env.look()),
         search,
         folded: is_folded,
         folding,
@@ -271,8 +275,37 @@ struct PagesEl {
     state: Rc<Pages>,
     selected: usize,
     selection: Binding<usize>,
+    locale: Locale,
+}
+impl PagesEl {
+    /// How far the pages are moved. They go to the left, or in some languages to
+    /// the right.
+    fn shift(&self, n: &Node) -> Affine {
+        let offset = self.state.scroll.offset.get();
+        Affine::translate((if n.rtl { offset } else { -offset }, 0.0))
+    }
 }
 impl Element for PagesEl {
+    /// The page that is showing, and the dots, which turn pages.
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let count = n.children.len();
+        if count == 0 {
+            return;
+        }
+        let selected = self.selected.min(count - 1);
+        n.access_some([selected], cx);
+        let size = cx.size;
+        let mut e = cx.element_at(n.id.child("dots"), Rect::new(0.0, size.height - 40.0, size.width, size.height - 10.0));
+        e.value = spoken("Page {0} of {1}", &self.locale, &[&(selected + 1).to_string(), &count.to_string()]);
+        e.traits = AccessibilityTraits::UPDATES_FREQUENTLY;
+        let selection = self.selection.clone();
+        e.adjust = Some(Rc::new(move |direction| match direction {
+            AccessibilityAdjustmentDirection::Increment if selected + 1 < count => selection.set(selected + 1),
+            AccessibilityAdjustmentDirection::Decrement if selected > 0 => selection.set(selected - 1),
+            _ => {}
+        }));
+        cx.push(e);
+    }
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         p.or_default()
     }
@@ -289,8 +322,8 @@ impl Element for PagesEl {
             c.place(Point::new(size.width * i as f64, 0.0) + Alignment::CENTER.offset(size, s).to_vec2(), p, cx);
         }
     }
-    fn child_transform(&self, _: &Node, _: Size, _: &[f64]) -> Affine {
-        Affine::translate((-self.state.scroll.offset.get(), 0.0))
+    fn child_transform(&self, n: &Node, _: Size, _: &[f64]) -> Affine {
+        self.shift(n)
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let (state, scroll, width) = (&self.state, &self.state.scroll, cx.size.width.max(1.0));
@@ -311,13 +344,14 @@ impl Element for PagesEl {
             cx.store.noticed.borrow_mut().push(Rc::new(move || selection.set(page)));
         }
         cx.push_clip(cx.bounds().inflate(0.0, 200.0).to_path(0.1));
-        cx.with_transform(Affine::translate((-scroll.offset.get(), 0.0)), |cx| n.paint_children(cx));
+        cx.with_transform(self.shift(n), |cx| n.paint_children(cx));
         cx.pop();
         if last > 0 {
             let start = width / 2.0 - DOT_STEP * last as f64 / 2.0;
             for i in 0..=last {
                 let at = Point::new(start + DOT_STEP * i as f64, cx.size.height - 25.0);
-                let color = [1.0, 1.0, 1.0, if i == page { 1.0 } else { 0.4 }];
+                let shown = if n.rtl { last - i } else { i } == page;
+                let color = [1.0, 1.0, 1.0, if shown { 1.0 } else { 0.4 }];
                 cx.fill(kurbo::Circle::new(at, 3.8).to_path(0.05), super::shapes::solid(color));
             }
         }
@@ -328,7 +362,8 @@ impl Element for PagesEl {
     fn clips_hits(&self) -> bool {
         true
     }
-    fn gesture(&self, _: &Node) -> Option<Gesture> {
+    fn gesture(&self, n: &Node) -> Option<Gesture> {
+        let way = if n.rtl { -1.0 } else { 1.0 };
         let (a, b, c) = (self.state.clone(), self.state.clone(), self.state.clone());
         Some(Gesture {
             drag: Some(Drag {
@@ -337,9 +372,9 @@ impl Element for PagesEl {
                 leading_edge: None,
                 changed: Rc::new(move |v| {
                     a.turned.set(true);
-                    a.scroll.drag(v.translation.x);
+                    a.scroll.drag(v.translation.x * way);
                 }),
-                ended: Rc::new(move |v| b.scroll.release(v.velocity.x)),
+                ended: Rc::new(move |v| b.scroll.release(v.velocity.x * way)),
             }),
             touch_down: Some(Rc::new(move || {
                 if c.scroll.halt() {
@@ -416,6 +451,10 @@ impl Element for TabEl {
     fn child_visible(&self, _: &Node, index: usize) -> bool {
         index == self.selected || index >= self.count
     }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        cx.screen(("tab", self.selected));
+        n.access_children(cx);
+    }
     fn is_opaque(&self) -> bool {
         true
     }
@@ -452,16 +491,19 @@ impl BarEl {
         (pill - 13.33, pill)
     }
     /// The buttons of a folded bar: what is selected, and search.
-    fn buttons(&self, size: Size) -> (Rect, Option<Rect>) {
+    fn buttons(&self, size: Size, rtl: bool) -> (Rect, Option<Rect>) {
         let left = FOLDED_MARGIN - (self.screen.get() - size.width) / 2.0;
         let y = (BAR - FOLDED) / 2.0;
         let circle = |x: f64| Rect::from_origin_size((x, y), (FOLDED, FOLDED));
-        (circle(left), self.search.map(|_| circle(size.width - left - FOLDED)))
+        let (home, search) = (circle(left), circle(size.width - left - FOLDED));
+        let (home, search) = if rtl { (search, home) } else { (home, search) };
+        (home, self.search.map(|_| search))
     }
     fn paint_folding(&self, n: &Node, f: f64, cx: &mut PaintCx) {
         let size = cx.size;
         let (step, width) = self.cells(size.width + 0.01);
-        let (home, search) = self.buttons(size);
+        let (home, search) = self.buttons(size, n.rtl);
+        let turn = |r: Rect| if n.rtl { Rect::new(size.width - r.x1, r.y0, size.width - r.x0, r.y1) } else { r };
         let mix = |a: Rect, b: Rect| Rect::new(a.x0 + (b.x0 - a.x0) * f, a.y0 + (b.y0 - a.y0) * f, a.x1 + (b.x1 - a.x1) * f, a.y1 + (b.y1 - a.y1) * f);
         let bar = Rect::from_origin_size(Point::ZERO, size);
         let at = self.slide.position();
@@ -470,7 +512,7 @@ impl BarEl {
         let mut shapes = vec![mix(bar, home)];
         if let (Some(to), Some(i)) = (search, self.search) {
             let cell = Rect::from_origin_size((RIM + step * i as f64, RIM), (width, BAR - 2.0 * RIM));
-            shapes.push(mix(cell, to));
+            shapes.push(mix(turn(cell), to));
         }
         let shapes = shapes.into_iter().map(|r| crate::scene::GlassShape {
             rect: r,
@@ -480,7 +522,7 @@ impl BarEl {
             glow: 0.0,
             glow_at: Point::ZERO,
         });
-        let pill = Rect::from_origin_size((RIM + step * at, RIM), (width, BAR - 2.0 * RIM));
+        let pill = turn(Rect::from_origin_size((RIM + step * at, RIM), (width, BAR - 2.0 * RIM)));
         cx.push_glass(Look { mark: Some((pill, (1.0 - 2.0 * f).clamp(0.0, 1.0) as f32)), ..self.look }, shapes.collect(), 12.0 * (1.0 - f));
         let count = self.choice.count;
         for i in 0..count {
@@ -532,13 +574,16 @@ impl Element for BarEl {
             return self.paint_folding(n, f, cx);
         }
         let (step, width) = self.cells(cx.size.width + 0.01);
+        let (rtl, all) = (n.rtl, cx.size.width);
         let (at, lift) = self.slide.step(cx);
-        let give = self.slide.give(cx, step, BAR - 2.0 * RIM);
+        let give = self.slide.give(cx, step, BAR - 2.0 * RIM, self.look.still);
         // The whole bar swells while it is held.
         let c = cx.size.to_vec2() / 2.0;
-        let swell = Affine::translate(c) * Affine::scale(1.0 + 15.0 * lift / cx.size.width.max(1.0)) * Affine::translate(-c);
+        let grow = if self.look.still { 0.0 } else { 15.0 * lift };
+        let swell = Affine::translate(c) * Affine::scale(1.0 + grow / cx.size.width.max(1.0)) * Affine::translate(-c);
         cx.with_transform(swell, |cx| {
-            let pill = Rect::from_origin_size((RIM + step * at, RIM), (width, BAR - 2.0 * RIM));
+            let x = RIM + step * at;
+            let pill = Rect::from_origin_size((if rtl { all - x - width } else { x }, RIM), (width, BAR - 2.0 * RIM));
             let mark = Some((pill, 1.0 - lift.clamp(0.0, 1.0) as f32));
             cx.glass(Look { light: 0.06 * lift as f32, mark, ..self.look }, cx.bounds(), BAR / 2.0, None);
             let count = self.choice.count.min(n.children.len() / 2);
@@ -546,10 +591,45 @@ impl Element for BarEl {
             labels(cx, pill, (Vec2::new(8.0, 7.5) + give) * lift, lift, 0.2, plain, &rest[..count.min(rest.len())]);
         });
     }
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let size = cx.size;
+        let mut bar = cx.element(n);
+        bar.container = Some(crate::accessibility::ContainerKind::Group);
+        bar.traits = AccessibilityTraits::IS_TAB_BAR;
+        let selected = Some(self.slide.target().round() as usize);
+        bar.children = cx.collect(|cx| {
+            if !self.folded {
+                let (step, width) = self.cells(size.width + 0.01);
+                let cell = |i: usize| {
+                    let x = RIM + step * i as f64;
+                    Rect::from_origin_size((if n.rtl { size.width - x - width } else { x }, RIM), (width, BAR - 2.0 * RIM))
+                };
+                return self.choice.access(n, 0, selected, AccessibilityTraits::default(), cell, cx);
+            }
+            let (home, search) = self.buttons(size, n.rtl);
+            for (area, i) in [(Some(home), Some(self.folding.home.get())), (search, self.search)] {
+                let (Some(area), Some(i)) = (area, i) else { continue };
+                let Some(label) = n.children.get(i) else { continue };
+                let parts = cx.collect(|cx| n.access_some([i], cx));
+                let mut e = combine(cx.element_at(label.id, area), parts);
+                e.traits = AccessibilityTraits::IS_BUTTON;
+                if selected == Some(i) {
+                    e.traits.insert(AccessibilityTraits::IS_SELECTED);
+                }
+                let (choose, folding) = (self.choice.choose.clone(), self.folding.clone());
+                e.activate = Some(Rc::new(move || {
+                    choose(i);
+                    folding.fold(false);
+                }));
+                cx.push(e);
+            }
+        });
+        cx.push(bar);
+    }
     fn gesture(&self, n: &Node) -> Option<Gesture> {
         let size = n.frame.size();
         if self.folded {
-            let (home, search) = self.buttons(size);
+            let (home, search) = self.buttons(size, n.rtl);
             let (folding, choose, index) = (self.folding.clone(), self.choice.choose.clone(), self.search);
             let tap = move |p: Point| match (search, index) {
                 (Some(r), Some(i)) if r.contains(p) => {
@@ -565,7 +645,8 @@ impl Element for BarEl {
             return Some(Gesture { tap: Some(Rc::new(tap)), tap_count: 1, ..Gesture::default() });
         }
         let (step, pill) = self.cells(size.width + 0.01);
-        Some(self.choice.gesture(&self.slide, true, move |x| (x - RIM - pill / 2.0) / step))
+        let rtl = n.rtl;
+        Some(self.choice.gesture(&self.slide, true, move |x| (if rtl { size.width - x } else { x } - RIM - pill / 2.0) / step))
     }
     fn is_opaque(&self) -> bool {
         !self.folded

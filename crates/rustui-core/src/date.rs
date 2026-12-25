@@ -6,6 +6,7 @@ use icu_calendar::{Date as IcuDate, Gregorian};
 use icu_datetime::fieldsets::{E, M, MDE, T, YM, YMD};
 use icu_datetime::input::{DateTime, Time};
 use icu_datetime::{DateTimeFormatterPreferences, FixedCalendarDateTimeFormatter as Formatter};
+use std::time::SystemTime;
 
 /// A day in the Gregorian calendar and a time on it, as a clock on the wall
 /// shows them: it knows nothing of time zones.
@@ -28,10 +29,7 @@ pub fn Date(year: i32, month: u8, day: u8) -> Date {
 impl Date {
     /// The current time where the user is.
     pub fn now() -> Self {
-        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-        let local = since + offset_at(since);
-        let (days, seconds) = (local.div_euclid(86_400), local.rem_euclid(86_400));
-        Self::from_days(days).at(0, 0).adding_seconds(seconds)
+        SystemTime::now().into()
     }
     /// The same day at another time.
     pub fn at(self, hour: u8, minute: u8) -> Self {
@@ -67,8 +65,10 @@ impl Date {
         self.days() == other.days()
     }
 
-    fn adding_seconds(self, seconds: i64) -> Self {
-        Date { hour: (seconds / 3600) as u8, minute: (seconds / 60 % 60) as u8, second: (seconds % 60) as u8, ..self }
+    /// From seconds since the start of 1970, in the zone it is shown in.
+    pub(crate) fn from_seconds(seconds: i64) -> Self {
+        let of_day = seconds.rem_euclid(86_400);
+        Date { hour: (of_day / 3600) as u8, minute: (of_day / 60 % 60) as u8, second: (of_day % 60) as u8, ..Self::from_days(seconds.div_euclid(86_400)) }
     }
     /// Another day at the same time.
     pub(crate) fn on(self, year: i32, month: u8, day: u8) -> Self {
@@ -117,12 +117,26 @@ impl Date {
     pub(crate) fn short_day(&self, locale: &Locale) -> String {
         self.with(locale, MDE::medium())
     }
+    /// Such as "Sunday, March 1".
+    pub(crate) fn spoken_day(&self, locale: &Locale) -> String {
+        self.with(locale, MDE::long())
+    }
     fn with(&self, locale: &Locale, fields: impl Fields) -> String {
         fields.write(self.icu(), preferences(locale)).unwrap_or_default()
     }
     fn icu(&self) -> Option<DateTime<Gregorian>> {
         let date = IcuDate::try_new_gregorian(self.year, self.month, self.day).ok()?;
         Some(DateTime { date, time: Time::try_new(self.hour, self.minute, self.second, 0).ok()? })
+    }
+}
+/// The time where the user is.
+impl From<SystemTime> for Date {
+    fn from(at: SystemTime) -> Self {
+        let since = match at.duration_since(SystemTime::UNIX_EPOCH) {
+            Ok(after) => after.as_secs() as i64,
+            Err(before) => -(before.duration().as_secs() as i64),
+        };
+        Self::from_seconds(since + offset_at(since))
     }
 }
 

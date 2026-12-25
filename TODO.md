@@ -94,7 +94,7 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 - [~] **3.7** `LazyVStack`, `LazyHStack`, `LazyVGrid`, `LazyHGrid` nhận nội dung thường, hàng dài ngắn tùy ý, và dùng chung phần lõi với `List`. Còn lại: `pinnedViews`
 - [~] **3.8** Nhớ kết quả layout của cây con không đổi. Có sẵn nhờ 3.1: phần giữ lại không phải đo và xếp lại
 - [ ] **3.9** `@AppStorage` và lưu dữ liệu đơn giản qua `UserDefaults`/`SharedPreferences`
-- [~] **3.10** Thêm `dynamicTypeSize`, `scenePhase` vào environment. Đã có `OpenUrlAction` và `EditMode`. Đã có `EnvironmentKey` với giá trị mặc định: đọc bằng `#[environment(Density)]`, thay bằng `.environment(Density, 0.8)`. Đã có `Locale`: đọc bằng `#[environment]`, thay bằng `.environment(Locale("vi"))`
+- [~] **3.10** Thêm `scenePhase` vào environment. Đã có `dynamicTypeSize` và các cài đặt trợ năng (4.5), `layoutDirection`, `OpenUrlAction` và `EditMode`. Đã có `EnvironmentKey` với giá trị mặc định: đọc bằng `#[environment(Density)]`, thay bằng `.environment(Density, 0.8)`. Đã có `Locale`: đọc bằng `#[environment]`, thay bằng `.environment(Locale("vi"))`
 - [~] **3.11** `PreferenceKey` với `.preference` và `.onPreferenceChange`; `.onGeometryChange`, báo cả khi cuộn
 - [~] **3.12** Bộ benchmark. Đã có `cargo run --release -p rustui --example bench`, chạy vài giây, không cần GPU: danh sách dài, nhiều chữ, nhiều animation, kèm số lần chạy `body`. Còn lại: chạy trong CI và báo khi chậm đi (cần 9.1)
 - [~] **3.13** Giá trị đổi liên tục (vị trí cuộn, kéo) gắn thẳng vào độ mờ, vị trí, tỉ lệ, góc xoay mà không chạy lại `body`: `.visualEffect { |effect, geometry| .. }` như SwiftUI. Không cần kiểu riêng như `Live<T>`
@@ -103,15 +103,17 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 
 ## 4. Trợ năng và bản địa hóa
 
-- [ ] **4.1** Cây trợ năng cho VoiceOver và TalkBack. Đánh giá AccessKit trước khi tự viết. Rune: chỉ dựng cây khi trình đọc màn hình hỏi tới, sau đó chỉ gửi phần thay đổi
-- [ ] **4.2** Nhãn, giá trị, gợi ý, vai trò và hành động mặc định cho mọi thành phần có sẵn
-- [ ] **4.3** `.accessibilityLabel`, `.accessibilityValue`, `.accessibilityHint`, `.accessibilityHidden`, `.accessibilityElement(children:)`, hành động tùy chỉnh
-- [ ] **4.4** Cỡ chữ theo cài đặt hệ thống (Dynamic Type); layout không vỡ ở cỡ lớn nhất
-- [ ] **4.5** Giảm chuyển động, tăng tương phản, chữ đậm, giảm trong suốt (kính phải đục hơn)
-- [ ] **4.6** Layout phải sang trái cho tiếng Ả Rập và Do Thái, gồm cả vuốt quay lại và icon có hướng
-- [~] **4.7** Bản dịch: mỗi ngôn ngữ một file `resources/strings/<ngôn ngữ>.toml`, có chuỗi theo khóa, giá trị theo tên, số nhiều theo CLDR, đổi ngôn ngữ khi đang chạy. Chữ của chính framework ("OK", "Sửa", "Xong", "Xóa", "Hôm nay"…) nằm trong `built_in.rs`, 32 bản dịch lấy từ iOS 27. Đã thử đọc ngôn ngữ của app trên iOS simulator, chưa thử trên Android. Còn phải dịch thêm nhãn trợ năng khi làm 4.2. Chưa có: dịch tên app và lời xin quyền
-- [~] **4.8** Định dạng ngày, số, tiền tệ theo vùng. Đã có `date.formatted_date(&locale)` và `formatted_time` theo ngôn ngữ (ICU4X); chưa theo cài đặt 12/24 giờ của máy, và vùng khác với ngôn ngữ thì chưa giống iOS (ví dụ tiếng Anh ở Việt Nam). Số trong chuỗi dịch hiện viết theo cách của Rust, không có dấu ngăn hàng nghìn
-- [ ] **4.9** Kiểm tra tự động: thiếu nhãn, tương phản thấp, vùng chạm nhỏ hơn 44 pt
+Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcase (`examples/showcase/src/access.rs`) và đã thử trên iOS simulator. Android thì chưa có gì.
+
+- [~] **4.1** Cây trợ năng cho VoiceOver và TalkBack. Đã xem AccessKit và không dùng: bản iOS (`accesskit_ios` 0.3) thiếu hành động tùy chỉnh, cử chỉ thoát, vùng chặn phía sau sheet, đọc số trang khi cuộn, và bắt đẩy cả cây sang trước. Cây của RustUI (`accessibility.rs`) không phụ thuộc nền tảng, chỉ dựng khi hệ thống hỏi; iOS nối vào UIKit. Đã thử bằng VoiceOver trong simulator: đi qua từng phần tử, tự cuộn tới hàng chưa thấy, vuốt để chỉnh giá trị, gõ chữ, con trỏ theo trang, sheet, alert và menu. Kích hoạt, hành động tùy chỉnh và cử chỉ thoát mới thử bằng cách gọi thẳng, vì chạm giả lập không đi qua VoiceOver. Còn lại: TalkBack, máy thật, Switch Control
+- [~] **4.2** Nhãn, giá trị, gợi ý, vai trò và hành động cho mọi thành phần có sẵn, so với cây mà SwiftUI đưa ra: cả hành động khi vuốt, xóa và dời hàng, lịch, bánh xe, bảng màu, đồng hồ đo, huy hiệu, trang vuốt, menu lồng nhau và thanh kéo của sheet. Lời đọc của framework có 32 bản dịch của Apple. Còn lại: Android; tên màu ngoài iOS hiện là mã như `#FF0000`
+- [~] **4.3** `.accessibilityLabel`, `Value`, `Hint`, `Hidden`, `Identifier`, `AddTraits`, `RemoveTraits`, `SortPriority`, `.accessibilityElement(children:)`, `.accessibilityAction`, `.accessibilityAdjustableAction`, `.accessibilityFocused`, `#[accessibility_focus_state]`, `Image(decorative:)`, `AccessibilityNotification.Announcement`. Còn lại: `accessibilityRotor`, `accessibilityRepresentation`, `accessibilityChartDescriptor`
+- [~] **4.4** Cỡ chữ theo cài đặt hệ thống (Dynamic Type) với bảng cỡ của iOS, `.dynamicTypeSize(..)`. Thanh điều hướng, tab bar, lịch và bánh xe giữ nguyên như iOS; hàng có nhãn và giá trị xếp dọc ở các cỡ trợ năng. Có test cho mọi màn hình showcase ở cỡ lớn nhất, cả hai chiều. Còn lại: `@ScaledMetric`, giữ lâu trên tab bar để xem mục phóng to, bảng (`Grid`) nhiều cột ở cỡ lớn nhất, Android
+- [~] **4.5** Giảm chuyển động, tăng tương phản, chữ đậm, giảm trong suốt. Áp dụng ngay khi đổi trong Cài đặt; app đọc được qua environment. Khi giảm trong suốt, kính, thanh điều hướng và đầu mục dính đều đặc và có viền. Còn lại: Android; animation do app tự viết không bị tắt, giống SwiftUI
+- [~] **4.6** Layout phải sang trái cho tiếng Ả Rập và Do Thái: tự theo ngôn ngữ, hoặc đặt bằng `.environment(LayoutDirection::RightToLeft)`; gồm vuốt quay lại, vuốt hàng, slider, tab, menu, sheet, icon có hướng và hình tự vẽ. Còn lại: con trỏ đi theo chiều nhìn trong ô nhập (2.2), Android
+- [~] **4.7** Bản dịch: mỗi ngôn ngữ một file `resources/strings/<ngôn ngữ>.toml`, có chuỗi theo khóa, giá trị theo tên, số nhiều theo CLDR, đổi ngôn ngữ khi đang chạy. Chữ của chính framework ("OK", "Sửa", "Xong", "Xóa", "Hôm nay"…) nằm trong `built_in.rs`, 32 bản dịch lấy từ iOS 27. Lời chỉ để đọc lên nằm riêng trong cùng file, nên không tự dịch chữ của app. Đã thử đọc ngôn ngữ của app trên iOS simulator, chưa thử trên Android. Chưa có: dịch tên app và lời xin quyền
+- [~] **4.8** Định dạng ngày, số, phần trăm, tiền tệ theo ngôn ngữ (ICU4X): `Text(price, format: .currency(code: "VND"))`, `.number`, `.percent`, `.dateTime(date:time:)`, nhận cả `Date` và `SystemTime`. Số trong chuỗi dịch nay cũng viết theo ngôn ngữ, có dấu ngăn hàng nghìn, như SwiftUI. Đã so với Foundation ở 7 ngôn ngữ: số, phần trăm và tiền giống hệt, ngày khác vài chữ. Còn lại: cài đặt 12/24 giờ của máy, vùng khác với ngôn ngữ (ví dụ tiếng Anh ở Việt Nam), đơn vị đo, thời gian tương đối
+- [~] **4.9** Kiểm tra tự động trong test: `host.accessibility_audit()` báo thiếu nhãn, tương phản thấp, vùng chạm quá nhỏ. Mốc là 28 pt, mức thấp nhất trong hướng dẫn của Apple; 44 pt là mức nên có, và chính nhiều nút của iOS thấp hơn thế. Tương phản 4,5 (chữ từ 18 pt: 3), chấp nhận nếu đạt khi người dùng bật tăng tương phản, như cách Apple tính. Còn lại: chữ nằm trên ảnh, chữ bị cắt bớt
 
 ## 5. Đủ bộ thành phần giao diện
 
@@ -207,7 +209,7 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 - [ ] **8.2** CLI cài riêng (`cargo install`) thay cho `cargo xtask`, dùng được ngoài workspace này: `new`, `run`, `build`, `devices`, `doctor`. Rune: lệnh `new`, `dev`, `bundle`, `check`, `doctor`
 - [ ] **8.3** `rustui new`: tạo app mẫu chạy được ngay trên cả hai nền tảng
 - [ ] **8.4** Icon app, màn hình khởi động, tên hiển thị, số build, quyền và hướng xoay khai báo trong `Cargo.toml`
-- [~] **8.5** Tài nguyên: `rustui::resources!()` đọc `resources/colors.toml` và `resources/images/tên[.dark][@2x].png`, đều có bản sáng/tối. Định dạng riêng, sửa được bằng mọi trình soạn thảo. Còn phải thử trên cả hai nền tảng, và thêm font (cần 2.13), file khác, ảnh template tô theo màu chữ, PDF/SVG (5.28), bản tương phản cao (4.5), màu P3 ngoài sRGB (6.15), icon app (8.4). Những thứ chưa đọc được đều báo lỗi biên dịch
+- [~] **8.5** Tài nguyên: `rustui::resources!()` đọc `resources/colors.toml` và `resources/images/tên[.dark][@2x].png`, đều có bản sáng/tối. Định dạng riêng, sửa được bằng mọi trình soạn thảo. Còn phải thử trên cả hai nền tảng, và thêm font (cần 2.13), file khác, ảnh template tô theo màu chữ, PDF/SVG (5.28), bản tương phản cao, màu P3 ngoài sRGB (6.15), icon app (8.4). Những thứ chưa đọc được đều báo lỗi biên dịch
 - [ ] **8.6** Bản phát hành: `.ipa` ký để lên App Store, `.aab` ký để lên Google Play, đủ kiến trúc máy
 - [ ] **8.7** Xem trước `#[preview]` trên máy tính, nhiều kích thước và sáng/tối cạnh nhau
 - [ ] **8.8** Trình kiểm tra: xem cây view, khung, state và số lần chạy lại `body`
@@ -222,7 +224,7 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 - [ ] **9.1** CI: test, clippy, format, biên dịch iOS và Android cho mỗi lần push
 - [ ] **9.2** Test ảnh: so ảnh chụp với ảnh chuẩn, để giao diện không đổi ngoài ý muốn
 - [ ] **9.3** Test tự động trên simulator và emulator: chạm, cuộn, gõ, quay lại, xoay
-- [ ] **9.4** API test cho người viết app: tìm view theo nhãn, chạm, gõ, chờ animation (cần 4.1)
+- [~] **9.4** API test cho người viết app: tìm view theo nhãn, chạm, gõ, chờ animation. Đã có phần lõi nhờ 4.1: `host.accessibility().element("Tên hoặc identifier")` rồi `host.perform(..)`, và XCUITest của Apple tìm được phần tử trong app iOS. Còn lại: hàm gọn để gõ và chờ
 - [ ] **9.5** Fuzz layout, nhập liệu và `ui!`; chạy lâu để tìm rò rỉ bộ nhớ
 - [ ] **9.6** Rà lại toàn bộ `unsafe` trong phần iOS và Android
 - [ ] **9.7** File giấy phép MIT và Apache-2.0. `Cargo.toml` đã khai báo nhưng repo chưa có file; kèm giấy phép font Inter

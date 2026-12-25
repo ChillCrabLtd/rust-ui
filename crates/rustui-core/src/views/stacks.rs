@@ -358,7 +358,7 @@ primitive!([] Divider, |_this, cx| {
         return super::popups::MenuGap().build(cx);
     }
     let vertical = cx.env.stack == Some(Axis::Horizontal);
-    let color = Color::SEPARATOR.resolve(cx.env.scheme);
+    let color = Color::SEPARATOR.resolve(cx.env.look());
     cx.push(DividerEl { vertical, color }, vec![]);
 });
 pub(crate) const HAIRLINE: f64 = 1.0 / 3.0;

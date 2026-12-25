@@ -1,13 +1,16 @@
 //! Picking a date and a time: with pills that open a pane, a calendar, or wheels.
 
+use super::controls::LabeledRow;
 use super::pickers::{BandEl, WHEEL, Wheel, band_color};
 use super::popups::pane;
 use super::*;
+use crate::accessibility::{AccessibilityAdjustmentDirection, AccessibilityChildBehavior, AccessibilityTraits};
 use crate::animation::{Animation, Transition};
 use crate::date::{Conventions, Part, days_in};
 use crate::element::*;
+use crate::env::Env;
 use crate::geometry::*;
-use crate::resource::{Locale, LocalizedStringResource};
+use crate::resource::{Locale, LocalizedStringResource, spoken};
 use crate::state::{Binding, with_animation};
 use crate::style::*;
 use crate::view::{AnyView, component, primitive};
@@ -87,14 +90,17 @@ fn limited(selection: Binding<Date>, (low, high): (Date, Date)) -> Binding<Date>
 component!([] DatePicker, |this, cx| {
     let DatePicker { title, selection, limits, components } = this;
     let selection = limited(selection, limits);
-    let title = (!cx.env.labels_hidden).then(|| Text(title));
     match cx.env.date_picker_style {
         DatePickerStyle::Automatic | DatePickerStyle::Compact => {
             let (day, time) = (selection.clone(), selection.clone());
             let day = components.date.then(|| Pill { selection: day, limits, is_time: false });
             let time = components.time.then(|| Pill { selection: time, limits, is_time: true });
-            let pills = HStack((day, time)).spacing(4.0);
-            if title.is_some() { HStack((title, Spacer(), pills)).build(cx) } else { pills.build(cx) }
+            let pills = if cx.env.settings.dynamic_type_size.is_accessibility_size() {
+                AnyView::new(VStack((day, time)).alignment(HorizontalAlignment::TRAILING).spacing(4.0))
+            } else {
+                AnyView::new(HStack((day, time)).spacing(4.0))
+            };
+            LabeledRow::new(Text(title), pills).build(cx);
         }
         DatePickerStyle::Graphical => {
             let time = components.time.then(|| {
@@ -102,9 +108,11 @@ component!([] DatePicker, |this, cx| {
                 HStack((Text("Time").font(Font::HEADLINE), Spacer(), pill)).padding((Edge::HORIZONTAL, 8.0)).padding((Edge::BOTTOM, 31.0))
             });
             let calendar = components.date.then(|| Calendar { selection, limits, arrows: cx.env.tint, step: None });
-            VStack((calendar, time)).spacing(4.0).build(cx);
+            let all = VStack((calendar, time)).spacing(4.0).accessibility_element(AccessibilityChildBehavior::CONTAIN).accessibility_label(title);
+            cx.with_env(Env::fix_type_size, |cx| all.build(cx));
         }
         DatePickerStyle::Wheel => {
+            let title = (!cx.env.labels_hidden).then(|| Text(title));
             let wheels = DateWheels { selection, limits, components, month_only: false };
             VStack((title, wheels.frame(Frame::new().max_width(f64::INFINITY)))).alignment(HorizontalAlignment::LEADING).spacing(8.0).build(cx);
         }
@@ -129,7 +137,7 @@ component!([] Pill, |this, cx| {
         _ => Color::PRIMARY,
     };
     let label = Text(text).font(Font::BODY).foreground_style(color).line_limit(1).padding((Edge::HORIZONTAL, 12.0));
-    let label = label.frame(Frame::new().height(38)).background(Capsule().fill(Color::TERTIARY_FILL));
+    let label = label.frame(Frame::new().height(cx.env.scaled(Font::BODY).line_height.round() + 16.0)).background(Capsule().fill(Color::TERTIARY_FILL));
     let button = Button(label, move || open.set(true)).button_style(ButtonStyle::custom(|c| c.label.opacity(if c.is_pressed { 0.5 } else { 1.0 })));
     let (selection, limits, is_time) = (this.selection, this.limits, this.is_time);
     let content = PaneContent { selection, limits, is_time };
@@ -142,7 +150,12 @@ struct PaneContent {
     is_time: bool,
 }
 primitive!([] PaneContent, |this, cx| {
-    let PaneContent { selection, limits, is_time } = this;
+    cx.with_env(Env::fix_type_size, |cx| FixedPane(this).build(cx));
+});
+#[derive(Clone)]
+struct FixedPane(PaneContent);
+primitive!([] FixedPane, |this, cx| {
+    let PaneContent { selection, limits, is_time } = this.0;
     if is_time {
         let wheels = DateWheels { selection, limits, components: DatePickerComponents::HOUR_AND_MINUTE, month_only: false };
         let locale = cx.env.locale.clone();
@@ -180,9 +193,19 @@ component!([] Calendar, |this, cx| {
     let wheels = turning.get();
     let title = (
         Text(first.month_and_year(&locale)).font(Font::HEADLINE).foreground_style(if wheels { tint } else { Color::PRIMARY }),
-        Image::system(if wheels { "chevron.down" } else { "chevron.right" }).font(Font::system(13).weight(FontWeight::BOLD)).foreground_style(tint),
+        Image::system(if wheels { "chevron.down" } else { "chevron.forward" }).font(Font::system(13).weight(FontWeight::BOLD)).foreground_style(tint),
     );
-    let title = Button(HStack(title).spacing(4.0), move || with_animation(Animation::SMOOTH, || turning.toggle())).button_style(ButtonStyle::Plain);
+    let title = HStack(title).spacing(4.0).frame(Frame::new().min_height(37.67));
+    let title = Button(title, move || with_animation(Animation::SMOOTH, || turning.toggle())).button_style(ButtonStyle::Plain);
+    // The arrows are part of it for VoiceOver.
+    let turn_page = move |direction| {
+        let there = month.get().adding_months(if direction == AccessibilityAdjustmentDirection::Increment { 1 } else { -1 });
+        if there.adding_months(1) > low && there <= high {
+            month.set(there);
+        }
+    };
+    let title = title.accessibility_label(spoken("Month", &locale, &[])).accessibility_value(first.month_and_year(&locale));
+    let title = title.accessibility_hint(spoken("Double-tap to change month and year", &locale, &[])).accessibility_adjustable_action(turn_page);
     let turn = |icon: &'static str, by: i64, possible: bool| {
         let color = if possible { this.arrows } else { Color::TERTIARY };
         let label = Image::system(icon).font(Font::system(20).weight(FontWeight::SEMIBOLD)).foreground_style(color).frame(Frame::new().width(43.33).height(37.67));
@@ -190,7 +213,7 @@ component!([] Calendar, |this, cx| {
         Button(label, go).button_style(ButtonStyle::Plain).disabled(!possible)
     };
     let last = first.adding_months(1).adding_days(-1);
-    let arrows = (!wheels).then(|| HStack((turn("chevron.left", -1, first > low), turn("chevron.right", 1, last.at(23, 59) < high))).spacing(0.0));
+    let arrows = (!wheels).then(|| HStack((turn("chevron.backward", -1, first > low), turn("chevron.forward", 1, last.at(23, 59) < high))).spacing(0.0).accessibility_hidden(true));
     let header = HStack((title.padding((Edge::LEADING, 10.0)), Spacer(), arrows.padding((Edge::TRAILING, -7.0))));
     let header = header.frame(Frame::new().height(37.67)).padding(EdgeInsets(16, 0, 0, 0));
 
@@ -222,7 +245,7 @@ primitive!([] Days, |this, cx| {
     for i in 0..7 {
         // A week that starts on a Monday.
         let name = Date(2024, 1, 1).adding_days(start + i).weekday_name(&this.locale).to_uppercase();
-        cells.push(AnyView::new(Text(name).font(Font::FOOTNOTE.weight(FontWeight::SEMIBOLD)).foreground_style(Color::SECONDARY).line_limit(1)));
+        cells.push(AnyView::new(Text(name).font(Font::FOOTNOTE.weight(FontWeight::SEMIBOLD)).foreground_style(Color::SECONDARY).line_limit(1).accessibility_hidden(true)));
     }
     for i in 0..count {
         let day = this.month.adding_days(i);
@@ -248,7 +271,11 @@ primitive!([] Days, |this, cx| {
         let cell = number.frame(Frame::new().max_width(f64::INFINITY).max_height(f64::INFINITY)).background(mark);
         let (selection, now) = (this.selection.clone(), this.selected);
         let pick = move || selection.set(now.on(day.year(), day.month(), day.day()));
-        cells.push(AnyView::new(Button(cell, pick).button_style(ButtonStyle::custom(|c| c.label)).disabled(!possible)));
+        let name = day.spoken_day(&this.locale);
+        let name = if is_today { format!("{}, {name}", LocalizedStringResource("Today").resolve(&this.locale)) } else { name };
+        let chosen = if selected { AccessibilityTraits::IS_SELECTED } else { AccessibilityTraits::default() };
+        let cell = Button(cell, pick).button_style(ButtonStyle::custom(|c| c.label)).disabled(!possible);
+        cells.push(AnyView::new(cell.accessibility_label(name).accessibility_add_traits(chosen)));
     }
     let kids = cx.collect("days", |cx| {
         for (i, cell) in cells.into_iter().enumerate() {
@@ -318,6 +345,7 @@ primitive!([] DateWheels, |this, cx| {
         let today = Date::now().days();
         let text = move |i: i64| if i == today { LocalizedStringResource("Today").resolve(&names) } else { Date::from_days(i).short_day(&names) };
         wheels.push(Wheel {
+            name: "Day",
             index: now.days(),
             range: limits.0.days()..limits.1.days() + 1,
             text: Rc::new(text),
@@ -330,6 +358,7 @@ primitive!([] DateWheels, |this, cx| {
             wheels.push(match part {
                 Part::Day if month_only => continue,
                 Part::Day => Wheel {
+                    name: "Day",
                     index: i64::from(now.day()),
                     range: 1..i64::from(days_in(now.year(), now.month())) + 1,
                     text: Rc::new(|i| i.to_string()),
@@ -340,6 +369,7 @@ primitive!([] DateWheels, |this, cx| {
                 Part::Month => {
                     let names = locale.clone();
                     Wheel {
+                        name: "Month",
                         index: i64::from(now.month()),
                         range: 1..13,
                         text: Rc::new(move |i| Date(2024, i as u8, 1).month_name(&names)),
@@ -349,6 +379,7 @@ primitive!([] DateWheels, |this, cx| {
                     }
                 }
                 Part::Year => Wheel {
+                    name: "Year",
                     index: i64::from(now.year()),
                     range: i64::from(limits.0.year())..i64::from(limits.1.year()) + 1,
                     text: Rc::new(|i| i.to_string()),
@@ -366,6 +397,7 @@ primitive!([] DateWheels, |this, cx| {
         let hour = i64::from(now.hour());
         let twelve = ways.twelve_hours;
         wheels.push(Wheel {
+            name: "Hour",
             index: hour.rem_euclid(hours) + hours * ROUNDS / 2,
             range: 0..hours * ROUNDS,
             text: Rc::new(move |i| match i.rem_euclid(hours) {
@@ -378,6 +410,7 @@ primitive!([] DateWheels, |this, cx| {
             alignment: Alignment::CENTER,
         });
         wheels.push(Wheel {
+            name: "Minute",
             index: i64::from(now.minute()) + 60 * ROUNDS / 2,
             range: 0..60 * ROUNDS,
             text: Rc::new(|i| format!("{:02}", i.rem_euclid(60))),
@@ -388,6 +421,7 @@ primitive!([] DateWheels, |this, cx| {
         if twelve {
             let halves = Conventions::halves(&locale);
             wheels.push(Wheel {
+                name: "",
                 index: hour / 12,
                 range: 0..2,
                 text: Rc::new(move |i| halves[(i as usize).min(1)].clone()),

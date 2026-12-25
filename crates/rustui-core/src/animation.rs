@@ -127,6 +127,11 @@ pub struct Transition {
     pub(crate) shift: (f64, f64),
 }
 impl Transition {
+    /// Horizontal movement the other way, where the leading edge is on the right.
+    pub(crate) fn on_screen(mut self, rtl: bool) -> Self {
+        self.shift.0 *= if rtl { -1.0 } else { 1.0 };
+        self
+    }
     pub const OPACITY: Transition = Transition { opacity: 0.0, scale: 1.0, shift: (0.0, 0.0) };
     pub const IDENTITY: Transition = Transition { opacity: 1.0, scale: 1.0, shift: (0.0, 0.0) };
     pub const SCALE: Transition = Transition { opacity: 0.0, scale: 0.01, shift: (0.0, 0.0) };

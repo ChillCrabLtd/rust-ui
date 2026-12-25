@@ -371,6 +371,10 @@ const TEXT: &str = "LocalizedStringResource";
 /// The type `.name` stands for, given the callee and the argument's label.
 fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
     Some(match (callee, label) {
+        ("accessibility_label" | "accessibility_value" | "accessibility_hint", "") | ("accessibility_action", "named") => TEXT,
+        ("accessibility_element", _) => "AccessibilityChildBehavior",
+        ("accessibility_add_traits" | "accessibility_remove_traits", _) => "AccessibilityTraits",
+        ("accessibility_action", _) => "AccessibilityActionKind",
         (_, "placement") => "ToolbarItemPlacement",
         ("ToolbarSpacer", _) => "SpacerSizing",
         ("tab_bar_minimize_behavior", _) => "TabBarMinimizeBehavior",
@@ -401,6 +405,9 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         (_, "displayed_components") => "DatePickerComponents",
         ("scroll_target_behavior", _) => "ScrollTargetBehavior",
         ("container_relative_frame", "") | ("ViewThatFits", "in") => "Axis",
+        ("Text", "format") => "FormatStyle",
+        (_, "date") => "DateStyle",
+        (_, "time") => "TimeStyle",
         (_, "alignment" | "anchor" | "start_point" | "end_point") => "Alignment",
         (_, "color" | "colors") => "Color",
         (_, "edges") | ("padding" | "content_margins", _) => "Edge",
@@ -409,6 +416,7 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         (_, "weight") | ("font_weight" | "weight", _) => "FontWeight",
         ("font", _) => "Font",
         ("glass_effect" | "background", "in") => "GlassOutline",
+        ("dynamic_type_size", _) => "DynamicTypeSize",
         ("foreground_style" | "tint" | "fill" | "stroke" | "border" | "background" | "overlay", _) => "Color",
         ("multiline_text_alignment", _) => "TextAlignment",
         ("button_style", _) => "ButtonStyle",
@@ -452,6 +460,14 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             ("Image", "system_name") => {
                 let v = a.value(name, "")?;
                 return Ok(quote!(#path::system(#v)));
+            }
+            ("Image", "decorative") => {
+                let v = argument(a.value.clone(), Some("ImageResource"))?;
+                return Ok(quote!(#path::decorative(#v)));
+            }
+            ("Text", "format") => {
+                let (value, style) = (positional.remove(0), a.value(name, "")?);
+                positional.push(quote!(LocalizedStringResource::formatted(#value, #style)));
             }
             ("Tab", "role") => {
                 positional.extend([quote!("Search"), quote!("magnifyingglass")]);
@@ -530,8 +546,10 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             let label = views(body.unwrap_or_default())?;
             Ok(quote!(#path(#(#positional,)* #label)#setters))
         }
-        // The label of a slider is only read aloud.
-        ("Slider", _) => Ok(quote!(#path(#(#positional),*)#setters)),
+        ("Slider", Some(body)) => {
+            let label = views(body)?;
+            Ok(quote!(#path(#(#positional),*).label(#label)#setters))
+        }
         ("Stepper", _) if has("on_increment") => Ok(quote!(::rustui::views_api::StepperActions(#(#positional),*)#setters)),
         ("NavigationLink", body) if has("value") => {
             if let Some(body) = body {
@@ -764,6 +782,28 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let work = closure(quote!(||), quote!(async move { #body; }));
             quote!(#out.#f(#work))
         }
+        // `.dynamicTypeSize(.small ..= .xxLarge)`
+        "dynamic_type_size" if args.iter().any(|a| a.value.to_string().contains("..")) => {
+            let range = names_in(args[0].value.clone(), "DynamicTypeSize");
+            quote!(#out.#f(#range))
+        }
+        "accessibility_element" if args.is_empty() => quote!(#out.#f(AccessibilityChildBehavior::IGNORE)),
+        "accessibility_action" => {
+            let (v, run) = (values()?, action(body.unwrap_or_default(), "")?);
+            match &v[..] {
+                [] => quote!(#out.#f(AccessibilityActionKind::DEFAULT, #run)),
+                [name] if labeled => quote!(#out.accessibility_action_named(#name, #run)),
+                kind => quote!(#out.#f(#(#kind),*, #run)),
+            }
+        }
+        "accessibility_adjustable_action" => {
+            let run = action(body.unwrap_or_default(), "_")?;
+            quote!(#out.#f(#run))
+        }
+        "accessibility_focused" if args.iter().any(|a| a.label("equals")) => {
+            let v = values()?;
+            quote!(#out.accessibility_focused_equals(#(#v),*))
+        }
         "autocorrection_disabled" if args.is_empty() => quote!(#out.#f(true)),
         "focused" if args.iter().any(|a| a.label("equals")) => {
             let v = values()?;
@@ -950,6 +990,24 @@ fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStream> {
     }
 }
 
+/// Resolves every `.name` in an expression such as a range.
+fn names_in(ts: TokenStream, ty: &str) -> TokenStream {
+    let tokens: Vec<T> = ts.into_iter().collect();
+    let mut out = TokenStream::new();
+    for (i, t) in tokens.iter().enumerate() {
+        match t {
+            // The dot of a name, and not one of a range.
+            T::Punct(p) if p.as_char() == '.' && ident(tokens.get(i + 1)).is_some() => {}
+            T::Ident(name) if i > 0 && is_punct(tokens.get(i - 1), '.') => {
+                let (ty, name) = (Ident::new(ty, name.span()), Ident::new(&snake(&name.to_string()).to_uppercase(), name.span()));
+                out.extend(quote!(#ty::#name));
+            }
+            t => out.extend([t.clone()]),
+        }
+    }
+    out
+}
+
 fn is_rust_constructor(i: &Ident) -> bool {
     ["Some", "None", "Ok", "Err", "Box", "Rc", "Arc", "Vec", "String"].contains(&i.to_string().as_str())
 }
@@ -1022,7 +1080,15 @@ fn interpolate(l: &Literal, translate: bool) -> Result<TokenStream> {
     }
     if translate {
         let key = syn::LitStr::new(&key, l.span());
-        return Ok(quote!(::rustui::resource::LocalizedStringResource::interpolated(#key, ::std::vec![#(::std::format!(#specs, #values)),*])));
+        return Ok(quote!(::rustui::resource::LocalizedStringResource::interpolated(#key, {
+            #[allow(unused_imports)]
+            use ::rustui::resource::{NumberArgument, ResourceArgument, TextArgument};
+            ::std::vec![#({
+                #[allow(unused_parens)]
+                let value = &(#values);
+                (&&&::rustui::resource::Interpolated(value)).argument(::std::format!(#specs, value))
+            }),*]
+        })));
     }
     let format = syn::LitStr::new(&format, l.span());
     Ok(quote!(::std::format!(#format #(, #values)*)))

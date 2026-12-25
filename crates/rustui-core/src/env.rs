@@ -1,5 +1,6 @@
 //! Values that flow down the view tree.
 
+use crate::accessibility::AccessibilitySettings;
 use crate::editing::{FocusLink, InputTraits};
 use crate::geometry::Insets;
 use crate::resource::Locale;
@@ -32,6 +33,9 @@ pub struct Env {
     pub(crate) foreground: Option<Color>,
     pub(crate) tint: Color,
     pub(crate) scheme: ColorScheme,
+    /// What the user has chosen in the system's settings.
+    pub(crate) settings: AccessibilitySettings,
+    pub(crate) direction: LayoutDirection,
     pub(crate) locale: Locale,
     /// Pixels per point of the screen.
     pub(crate) display_scale: f64,
@@ -115,6 +119,8 @@ impl Default for Env {
             foreground: None,
             tint: Color::BLUE,
             scheme: ColorScheme::Light,
+            settings: AccessibilitySettings::default(),
+            direction: LayoutDirection::LeftToRight,
             locale: Locale("en"),
             display_scale: 1.0,
             disabled: false,
@@ -177,6 +183,8 @@ impl Env {
             tinted: self.tinted,
             open_url: self.open_url.clone(),
             scheme: self.scheme,
+            settings: self.settings,
+            direction: self.direction,
             locale: self.locale.clone(),
             display_scale: self.display_scale,
             custom: self.custom.clone(),
@@ -186,19 +194,38 @@ impl Env {
     }
     /// Whether values of this type are part of every view's environment.
     pub(crate) fn is_builtin(key: TypeId) -> bool {
-        [TypeId::of::<Locale>(), TypeId::of::<ColorScheme>(), TypeId::of::<OpenUrlAction>()].contains(&key)
+        Env::default().builtin(key).is_some()
+    }
+    fn builtin(&self, key: TypeId) -> Option<Rc<dyn Any>> {
+        fn give<T: 'static>(key: TypeId, value: T) -> Option<Rc<dyn Any>> {
+            (key == TypeId::of::<T>()).then(|| Rc::new(value) as Rc<dyn Any>)
+        }
+        let s = &self.settings;
+        give(key, self.locale.clone())
+            .or_else(|| give(key, self.scheme))
+            .or_else(|| give(key, self.open_url.clone().unwrap_or_default()))
+            .or_else(|| give(key, self.look().contrast))
+            .or_else(|| give(key, self.direction))
+            .or_else(|| give(key, s.dynamic_type_size))
+            .or_else(|| give(key, if s.bold_text { LegibilityWeight::Bold } else { LegibilityWeight::Regular }))
+            .or_else(|| give(key, Keyed::<AccessibilityReduceMotion>(s.reduce_motion)))
+            .or_else(|| give(key, Keyed::<AccessibilityReduceTransparency>(s.reduce_transparency)))
+            .or_else(|| give(key, Keyed::<AccessibilityVoiceOverEnabled>(s.voice_over)))
     }
     pub(crate) fn insert(&mut self, value: Rc<dyn Any>, key: TypeId) {
-        if let Some(locale) = value.downcast_ref::<Locale>() {
-            self.locale = locale.clone();
-            return;
-        }
-        if let Some(scheme) = value.downcast_ref::<ColorScheme>() {
-            self.scheme = *scheme;
-            return;
-        }
-        if let Some(open) = value.downcast_ref::<OpenUrlAction>() {
-            self.open_url = Some(open.clone());
+        if self.builtin(key).is_some() {
+            let get = |into: &mut bool, value: Option<&bool>| value.into_iter().for_each(|v| *into = *v);
+            let s = &mut self.settings;
+            self.locale = value.downcast_ref::<Locale>().unwrap_or(&self.locale).clone();
+            self.scheme = *value.downcast_ref().unwrap_or(&self.scheme);
+            self.open_url = value.downcast_ref::<OpenUrlAction>().cloned().or(self.open_url.take());
+            self.direction = *value.downcast_ref().unwrap_or(&self.direction);
+            s.dynamic_type_size = *value.downcast_ref().unwrap_or(&s.dynamic_type_size);
+            s.increase_contrast = value.downcast_ref().map_or(s.increase_contrast, |c: &ColorSchemeContrast| *c == ColorSchemeContrast::Increased);
+            s.bold_text = value.downcast_ref().map_or(s.bold_text, |w: &LegibilityWeight| *w == LegibilityWeight::Bold);
+            get(&mut s.reduce_motion, value.downcast_ref::<Keyed<AccessibilityReduceMotion>>().map(|k| &k.0));
+            get(&mut s.reduce_transparency, value.downcast_ref::<Keyed<AccessibilityReduceTransparency>>().map(|k| &k.0));
+            get(&mut s.voice_over, value.downcast_ref::<Keyed<AccessibilityVoiceOverEnabled>>().map(|k| &k.0));
             return;
         }
         let custom = Rc::make_mut(&mut self.custom);
@@ -207,18 +234,12 @@ impl Env {
     }
     pub(crate) fn custom<T: 'static>(&self) -> Option<Rc<T>> {
         let key = TypeId::of::<T>();
-        let builtin: Option<Rc<dyn Any>> = if key == TypeId::of::<Dismiss>() {
-            Some(Rc::new(self.dismiss.clone()))
-        } else if key == TypeId::of::<ColorScheme>() {
-            Some(Rc::new(self.scheme))
-        } else if key == TypeId::of::<Locale>() {
-            Some(Rc::new(self.locale.clone()))
+        let builtin = if key == TypeId::of::<Dismiss>() {
+            Some(Rc::new(self.dismiss.clone()) as Rc<dyn Any>)
         } else if key == TypeId::of::<EditMode>() {
-            Some(Rc::new(self.edit_mode()))
-        } else if key == TypeId::of::<OpenUrlAction>() {
-            Some(Rc::new(self.open_url.clone().unwrap_or_default()))
+            Some(Rc::new(self.edit_mode()) as Rc<dyn Any>)
         } else {
-            None
+            self.builtin(key)
         };
         let value = builtin.or_else(|| self.custom.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()))?;
         match value.downcast::<Observed<Rc<T>>>() {
@@ -230,13 +251,33 @@ impl Env {
     pub(crate) fn edit_mode(&self) -> EditMode {
         self.edit_mode.as_ref().map_or(EditMode::Inactive, Binding::get)
     }
+    /// How colours and materials look here.
+    pub(crate) fn look(&self) -> Appearance {
+        let contrast = if self.settings.increase_contrast { ColorSchemeContrast::Increased } else { ColorSchemeContrast::Standard };
+        let AccessibilitySettings { reduce_transparency, reduce_motion, .. } = self.settings;
+        Appearance { scheme: self.scheme, contrast, reduce_transparency, reduce_motion, direction: self.direction }
+    }
+    /// A font at the user's text size and weight.
+    pub(crate) fn scaled(&self, font: Font) -> Font {
+        let weight = if self.settings.bold_text { LegibilityWeight::Bold } else { LegibilityWeight::Regular };
+        font.scaled(self.settings.dynamic_type_size, weight)
+    }
+    /// Keeps the text of bars from outgrowing them.
+    pub(crate) fn limit_type_size(&mut self) {
+        let size = &mut self.settings.dynamic_type_size;
+        *size = (*size).min(DynamicTypeSize::XxxLarge);
+    }
+    /// For what stays as it is, such as a calendar.
+    pub(crate) fn fix_type_size(&mut self) {
+        self.settings.dynamic_type_size = DynamicTypeSize::Large;
+    }
     pub(crate) fn resolved_font(&self) -> Font {
         let mut font = self.font;
         if let Some(w) = self.weight {
             font.weight = w;
         }
         font.italic |= self.italic;
-        font
+        self.scaled(font)
     }
 }
 
@@ -270,6 +311,8 @@ impl PartialEq for Env {
             foreground,
             tint,
             scheme,
+            settings,
+            direction,
             locale,
             display_scale,
             disabled,
@@ -322,7 +365,7 @@ impl PartialEq for Env {
         } = self;
         self.same_containers(other)
             && (font, weight, italic, foreground, tint, scheme) == (&other.font, &other.weight, &other.italic, &other.foreground, &other.tint, &other.scheme)
-            && (locale, display_scale) == (&other.locale, &other.display_scale)
+            && (locale, display_scale, settings, direction) == (&other.locale, &other.display_scale, &other.settings, &other.direction)
             && (disabled, line_limit, text_alignment, stack, in_list)
                 == (&other.disabled, &other.line_limit, &other.text_alignment, &other.stack, &other.in_list)
             && (in_bar, in_tabs, in_sheet, backdrop, control_size) == (&other.in_bar, &other.in_tabs, &other.in_sheet, &other.backdrop, &other.control_size)
@@ -398,6 +441,28 @@ pub trait EnvironmentKey: 'static {
     type Value: Clone + PartialEq + 'static;
     fn default_value() -> Self::Value;
 }
+macro_rules! settings {
+    ($($(#[$doc:meta])* $name:ident),*) => {$(
+        $(#[$doc])*
+        pub struct $name;
+        impl EnvironmentKey for $name {
+            type Value = bool;
+            fn default_value() -> bool {
+                false
+            }
+        }
+    )*};
+}
+settings! {
+    /// Whether the user wants less movement: fade instead of moving things
+    /// around. Read it with `#[environment(AccessibilityReduceMotion)] still: bool`.
+    AccessibilityReduceMotion,
+    /// Whether the user wants no transparent backgrounds. Glass obeys it.
+    AccessibilityReduceTransparency,
+    /// Whether VoiceOver is running.
+    AccessibilityVoiceOverEnabled
+}
+
 /// The value for a key, stored by a type of its own.
 #[derive(Clone)]
 pub(crate) struct Keyed<K: EnvironmentKey>(pub K::Value);

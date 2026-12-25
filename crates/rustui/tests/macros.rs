@@ -312,3 +312,73 @@ fn text_fields_read_like_swift() {
         assert_eq!(traits(&h), Some(expected));
     }
 }
+
+#[test]
+fn accessibility_reads_like_swift() {
+    use rustui::accessibility::{AccessibilityAction, AccessibilityAdjustmentDirection as Direction};
+    #[view]
+    struct Rated {
+        #[state(3)]
+        stars: i32,
+        #[state]
+        done: String,
+        #[accessibility_focus_state]
+        heard: bool,
+        #[environment]
+        size: DynamicTypeSize,
+        #[environment(AccessibilityReduceMotion)]
+        still: bool,
+    }
+    impl View for Rated {
+        fn body(self) -> impl View {
+            ui! {
+                VStack {
+                    HStack { Text("A") Text("B") }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits([.isHeader, .isSelected])
+                        .accessibilityRemoveTraits(.isStaticText)
+                        .accessibilitySortPriority(-1)
+                    Circle()
+                        .accessibilityElement()
+                        .accessibilityLabel("Rating")
+                        .accessibilityValue("{self.stars} of 5")
+                        .accessibilityIdentifier("rating")
+                        .accessibilityFocused($heard)
+                        .accessibilityAdjustableAction { |direction| self.stars += if direction == Direction::Increment { 1 } else { -1 } }
+                        .accessibilityAction { self.done = "default" }
+                        .accessibilityAction(.escape) { self.done = "escape" }
+                        .accessibilityAction(named: "Reset") { self.done = "reset" }
+                    Text("{self.done}, {*self.size:?}, {*self.still}").accessibilityIdentifier("done").accessibilityHint("Hint")
+                    Text("Small").dynamicTypeSize(.small)
+                    Text("Limited").dynamicTypeSize(.small ..= .xxLarge)
+                    Text("Hidden").accessibilityHidden(true)
+                    Text(1234.5, format: .currency(code: "USD"))
+                    Text(1234, format: .number.grouping(false))
+                }
+            }
+        }
+    }
+    let mut h = show(Rated);
+    let tree = format!("{:?}", h.accessibility());
+    for line in [
+        "\"Rating\" [IS_BUTTON] value=\"3 of 5\" id=\"rating\" action=\"Reset\"",
+        "\", Large, false\" [IS_STATIC_TEXT] hint=\"Hint\" id=\"done\"",
+        "\"Small\" [IS_STATIC_TEXT]",
+        "\"$1,234.50\"",
+        "\"1234\"",
+        "\"A, B\" [IS_HEADER IS_SELECTED]",
+    ] {
+        assert!(tree.contains(line), "no {line} in\n{tree}");
+    }
+    assert!(!tree.contains("Hidden"));
+    let rating = h.accessibility().element("rating").unwrap().id;
+    for (action, expected) in [
+        (AccessibilityAction::Adjust(Direction::Increment), "4 of 5"),
+        (AccessibilityAction::Activate, "default,"),
+        (AccessibilityAction::Escape, "escape,"),
+        (AccessibilityAction::Custom(0), "reset,"),
+    ] {
+        h.perform(rating, action, 9.0).unwrap();
+        assert!(format!("{:?}", h.accessibility()).contains(expected), "{action:?}");
+    }
+}

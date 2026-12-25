@@ -287,7 +287,7 @@ impl View for Sheets {
                     HStack(spacing: 12) {
                         Button("Accent") {}.buttonStyle(.borderedProminent)
                         Button("Orange") {}.buttonStyle(.borderedProminent).tint(.orange)
-                        Slider(value: Binding::constant(0.6), in: 0.0..=1.0)
+                        Slider(value: Binding::constant(0.6), in: 0.0..=1.0) { Text("Level") }
                     }
                     ProgressView(value: 0.6)
                 }
@@ -647,7 +647,7 @@ impl View for Numbers {
             Form {
                 Section("Sliders and steppers", footer: if self.editing.get() { "Being dragged" } else { "At rest" }) {
                     Slider(value: $level, in: 0.0..=1.0, onEditingChanged: { |on| self.editing = on }) { Text("Level") } minimumValueLabel: { Text("0") } maximumValueLabel: { Text("100") }
-                    Slider(value: $count, in: 0..=20, step: 2)
+                    Slider(value: $count, in: 0..=20, step: 2) { Text("Even numbers") }
                     Stepper("Even numbers: {self.count}", value: $count, in: 0..=20, step: 2)
                 }
                 Section("Gauges") {
@@ -739,7 +739,7 @@ impl View for Styles {
                 Section("Progress") {
                     ProgressView(value: self.value.get()).progress_view_style(dots)
                     HStack { ProgressView(value: self.value.get()).progressViewStyle(.circular) Spacer() }
-                    Slider(value: $value, in: 0.0..=1.0)
+                    Slider(value: $value, in: 0.0..=1.0) { Text("Progress") }
                 }
             }
             .navigationTitle("Styles")
@@ -865,7 +865,7 @@ impl View for Grids {
                     }
                     .frame(width: self.width.get(), height: 40)
                     .background(RoundedRectangle(cornerRadius: 10).fill(.tertiaryFill))
-                    Slider(value: $width, in: 30.0..=340.0)
+                    Slider(value: $width, in: 30.0..=340.0) { Text("Width") }
                 }
             }
             .navigationTitle("Grids")

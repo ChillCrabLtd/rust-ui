@@ -5,15 +5,20 @@
 //! - [`views`]: built-in views and modifiers
 //! - [`editing`]: what the system's keyboard and pasteboard talk to
 //! - [`resource`]: translated strings and images shipped with the app
+//! - [`accessibility`]: what screen readers and UI tests find on screen
+//! - [`audit`]: checks a screen for what makes it hard to use
 //! - [`host`]: runs a view tree headlessly, turning input into display lists
 
+pub mod accessibility;
 pub mod animation;
+pub mod audit;
 mod built_in;
 mod component;
 pub mod date;
 pub mod editing;
 mod element;
 mod env;
+pub mod format;
 pub mod geometry;
 pub mod host;
 pub mod platform;
@@ -28,8 +33,10 @@ pub mod views;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_access;
 
 pub use element::{BindCx, BuildCx, DragValue};
-pub use env::{Dismiss, EnvironmentKey};
+pub use env::{AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey};
 pub use kurbo;
 pub use peniko;

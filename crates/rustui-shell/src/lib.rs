@@ -17,6 +17,8 @@ use rustui_core::resource::Locale;
 use rustui_core::style::ColorScheme;
 use rustui_core::task;
 use rustui_core::view::View;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use surface::Screen;
@@ -68,12 +70,14 @@ fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: im
     task::set_waker(move || {
         let _ = proxy.send_event(());
     });
-    let mut app = App::new(Host::new(root));
+    let host = Rc::new(RefCell::new(Host::new(root)));
+    let mut app = App::new(host);
     events.run_app(&mut app).expect("the event loop runs");
 }
 
 struct App {
-    host: Host,
+    /// Shared with what the system asks for in the middle of anything.
+    host: Rc<RefCell<Host>>,
     window: Option<Arc<Window>>,
     screen: Screen,
     origin: Instant,
@@ -114,7 +118,7 @@ impl Stats {
 }
 
 impl App {
-    fn new(host: Host) -> Self {
+    fn new(host: Rc<RefCell<Host>>) -> Self {
         App {
             host,
             window: None,
@@ -145,20 +149,24 @@ impl App {
         let size = physical_size(window);
         let logical = Size::new(size.width as f64 / scale, size.height as f64 / scale);
         let (safe, keyboard) = system_ui(window, size, scale);
-        self.host.resize(logical, safe);
-        self.host.set_display_scale(scale);
-        self.host.set_keyboard_height(keyboard);
+        let mut host = self.host.borrow_mut();
+        host.resize(logical, safe);
+        host.set_display_scale(scale);
+        host.set_keyboard_height(keyboard);
         // The back gesture hides Android's keyboard without telling the app.
         // Giving up focus lets the next tap on the field bring it back.
         let hidden = keyboard == 0.0 && self.keyboard_height > 0.0;
         self.keyboard_height = keyboard;
         if hidden && cfg!(target_os = "android") {
-            self.host.resign_focus();
+            host.resign_focus();
         }
         #[cfg(target_os = "ios")]
-        self.host.set_color_scheme(ios::color_scheme());
+        {
+            host.set_color_scheme(ios::color_scheme());
+            host.set_accessibility_settings(ios::accessibility::settings());
+        }
         #[cfg(target_os = "android")]
-        self.host.set_color_scheme(android_color_scheme(window));
+        host.set_color_scheme(android_color_scheme(window));
         Some((size, scale))
     }
 
@@ -166,7 +174,7 @@ impl App {
     fn update_languages(&mut self) {
         let languages = preferred_languages();
         if !languages.is_empty() {
-            self.host.set_languages(&languages);
+            self.host.borrow_mut().set_languages(&languages);
         }
     }
 
@@ -178,10 +186,12 @@ impl App {
         let started = Instant::now();
         self.last_frame = Some(started);
         let time = self.time();
-        let (scene, next) = self.host.frame(time);
+        let mut host = self.host.borrow_mut();
+        let (scene, next) = host.frame(time);
         self.next = next;
         let built = Instant::now();
         self.screen.draw(scene, scale, size.into());
+        drop(host);
         if let Some(stats) = &mut self.stats {
             stats.add(built - started, built.elapsed());
         }
@@ -190,11 +200,15 @@ impl App {
 
     fn sync_system_ui(&mut self) {
         let Some(window) = &self.window else { return };
+        // Not borrowed any more when the system asks back.
+        let field = self.host.borrow().focused_field();
         #[cfg(target_os = "ios")]
-        ios::input::sync(window, self.host.focused_field());
+        {
+            ios::input::sync(field);
+            ios::accessibility::sync(self.next != NextFrame::Now);
+        }
         #[cfg(not(target_os = "ios"))]
         {
-            let field = self.host.focused_field();
             if field.is_some() != self.keyboard_shown {
                 self.keyboard_shown = field.is_some();
                 window.set_ime_allowed(self.keyboard_shown);
@@ -205,7 +219,7 @@ impl App {
                 window.set_ime_cursor_area(LogicalPosition::new(r.x0, r.y0), LogicalSize::new(r.width(), r.height()));
             }
         }
-        let scheme = self.host.color_scheme();
+        let scheme = self.host.borrow_mut().color_scheme();
         if self.scheme_shown.replace(scheme) != Some(scheme) {
             #[cfg(target_os = "ios")]
             {
@@ -236,11 +250,11 @@ impl App {
         }
         let time = self.time();
         if matches!(event.logical_key, Key::Named(NamedKey::BrowserBack | NamedKey::GoBack | NamedKey::Escape)) {
-            if !self.host.go_back(time) && cfg!(target_os = "android") {
+            if !self.host.borrow_mut().go_back(time) && cfg!(target_os = "android") {
                 event_loop.exit();
             }
         } else if let Some(e) = text_event(&event, self.modifiers) {
-            self.host.text_event(e, time);
+            self.host.borrow_mut().text_event(e, time);
         }
     }
 
@@ -354,9 +368,12 @@ impl ApplicationHandler for App {
             let attributes = if cfg!(any(target_os = "ios", target_os = "android")) { Window::default_attributes() } else { attributes };
             let window = Arc::new(event_loop.create_window(attributes).expect("the system can open a window"));
             #[cfg(target_os = "ios")]
-            ios::attach_to_scene(&window);
+            {
+                ios::attach_to_scene(&window);
+                ios::accessibility::attach(&window, self.host.clone(), self.origin);
+            }
             if let Some(theme) = window.theme() {
-                self.host.set_color_scheme(scheme_from(theme));
+                self.host.borrow_mut().set_color_scheme(scheme_from(theme));
             }
             self.window = Some(window);
         }
@@ -373,7 +390,7 @@ impl ApplicationHandler for App {
     }
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
-        self.host.pointer_cancel();
+        self.host.borrow_mut().pointer_cancel();
         self.touch = None;
         if cfg!(target_os = "android") {
             // The native window is about to be destroyed.
@@ -398,47 +415,47 @@ impl ApplicationHandler for App {
                 self.update_languages();
                 self.next = NextFrame::Now;
             }
-            WindowEvent::ThemeChanged(theme) => self.host.set_color_scheme(scheme_from(theme)),
+            WindowEvent::ThemeChanged(theme) => self.host.borrow_mut().set_color_scheme(scheme_from(theme)),
             WindowEvent::Touch(t) => {
                 let at = self.to_points(t.location);
                 match t.phase {
                     TouchPhase::Started if self.touch.is_none() => {
                         self.touch = Some(t.id);
-                        self.host.pointer_down(at, time);
+                        self.host.borrow_mut().pointer_down(at, time);
                     }
-                    TouchPhase::Moved if self.touch == Some(t.id) => self.host.pointer_move(at, time),
+                    TouchPhase::Moved if self.touch == Some(t.id) => self.host.borrow_mut().pointer_move(at, time),
                     TouchPhase::Ended if self.touch == Some(t.id) => {
                         self.touch = None;
-                        self.host.pointer_up(at, time);
+                        self.host.borrow_mut().pointer_up(at, time);
                     }
                     TouchPhase::Cancelled if self.touch == Some(t.id) => {
                         self.touch = None;
-                        self.host.pointer_cancel();
+                        self.host.borrow_mut().pointer_cancel();
                     }
                     _ => {}
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = self.to_points(position);
-                self.host.pointer_move(self.cursor, time);
+                self.host.borrow_mut().pointer_move(self.cursor, time);
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
-                ElementState::Pressed => self.host.pointer_down(self.cursor, time),
-                ElementState::Released => self.host.pointer_up(self.cursor, time),
+                ElementState::Pressed => self.host.borrow_mut().pointer_down(self.cursor, time),
+                ElementState::Released => self.host.borrow_mut().pointer_up(self.cursor, time),
             },
             WindowEvent::MouseWheel { delta, .. } => {
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => Vec2::new(f64::from(x), f64::from(y)) * 20.0,
                     MouseScrollDelta::PixelDelta(p) => self.to_points(p).to_vec2(),
                 };
-                self.host.wheel(self.cursor, delta, time);
+                self.host.borrow_mut().wheel(self.cursor, delta, time);
             }
             WindowEvent::KeyboardInput { event, .. } => self.key(event_loop, event),
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
-            WindowEvent::Ime(Ime::Commit(text)) => self.host.text_event(TextEvent::Insert(text), time),
+            WindowEvent::Ime(Ime::Commit(text)) => self.host.borrow_mut().text_event(TextEvent::Insert(text), time),
             WindowEvent::Ime(Ime::Preedit(text, selected)) => {
                 let (start, end) = selected.unwrap_or((text.len(), text.len()));
-                self.host.text_event(TextEvent::Compose(text, start..end), time);
+                self.host.borrow_mut().text_event(TextEvent::Compose(text, start..end), time);
             }
             _ => {}
         }
@@ -455,7 +472,7 @@ impl ApplicationHandler for App {
         let now = Instant::now();
         let earliest = self.last_frame.map_or(now, |t| t + self.frame_interval());
         let due = match self.next {
-            _ if self.host.needs_frame() => earliest,
+            _ if self.host.borrow_mut().needs_frame() => earliest,
             NextFrame::Now => earliest,
             NextFrame::At(t) => (self.origin + Duration::from_secs_f64(t.max(0.0))).max(earliest),
             NextFrame::Idle => return event_loop.set_control_flow(ControlFlow::Wait),

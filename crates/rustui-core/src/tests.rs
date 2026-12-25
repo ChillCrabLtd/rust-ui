@@ -131,6 +131,12 @@ fn frames_align_their_content() {
 }
 
 #[test]
+fn a_minimum_holds_when_nothing_is_offered() {
+    let l = layout(|| ScrollView(fixed(20.0, 20.0).frame(Frame::new().min_height(44)).background(Rectangle())));
+    assert_eq!(l[1].height(), 44.0);
+}
+
+#[test]
 fn overlay_does_not_affect_the_size_of_what_it_covers() {
     let l = layout(|| VStack((fixed(50.0, 50.0).overlay(fixed(200.0, 200.0)), fixed(50.0, 50.0))).spacing(0));
     expect(l[0], 125.0, 250.0, 50.0, 50.0);
