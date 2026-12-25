@@ -269,6 +269,11 @@ pub fn Divider() -> Divider {
     Divider {}
 }
 primitive!([] Divider, |_this, cx| {
+    if let crate::env::Rows::Menu(_) = cx.env.rows {
+        use super::{Shape, ViewExt};
+        let line = super::Rectangle().fill(Color::SEPARATOR).frame(super::Frame::new().height(1)).padding((Edge::HORIZONTAL, 24.0));
+        return line.frame(super::Frame::new().height(22)).build(cx);
+    }
     let vertical = cx.env.stack == Some(Axis::Horizontal);
     let color = Color::SEPARATOR.resolve(cx.env.scheme);
     cx.push(DividerEl { vertical, color }, vec![]);

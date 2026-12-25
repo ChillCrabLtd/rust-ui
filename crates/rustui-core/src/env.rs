@@ -4,6 +4,15 @@ use crate::style::*;
 use std::any::{Any, TypeId};
 use std::rc::Rc;
 
+/// How buttons look in a list of choices, and how to close that list.
+#[derive(Clone, Default)]
+pub(crate) enum Rows {
+    #[default]
+    None,
+    Menu(Rc<dyn Fn()>),
+    Dialog(Rc<dyn Fn()>),
+}
+
 #[derive(Clone)]
 pub struct Env {
     pub(crate) font: Font,
@@ -20,15 +29,21 @@ pub struct Env {
     pub(crate) in_list: bool,
     /// Inside a navigation bar, whose items are larger and not tinted.
     pub(crate) in_bar: bool,
+    /// Above a tab bar, which leaves no screen edge below.
+    pub(crate) in_tabs: bool,
     /// Inside a sheet, whose bars leave room for the grabber.
     pub(crate) in_sheet: bool,
     /// The page's background, which bars let through.
     pub(crate) backdrop: Color,
+    /// Set inside menus and dialogs, whose buttons are rows.
+    pub(crate) rows: Rows,
     pub(crate) control_size: ControlSize,
     pub(crate) button_style: crate::views::ButtonStyle,
     pub(crate) picker_style: crate::views::PickerStyle,
     pub(crate) nav: Option<crate::views::NavContext>,
     pub(crate) tab_items: Option<crate::views::TabItems>,
+    /// The tab bar that folds as this content scrolls.
+    pub(crate) folding: Option<Rc<crate::views::Folding>>,
     pub(crate) dismiss: Dismiss,
     pub(crate) custom: Rc<Vec<(TypeId, Rc<dyn Any>)>>,
 }
@@ -48,13 +63,16 @@ impl Default for Env {
             stack: None,
             in_list: false,
             in_bar: false,
+            in_tabs: false,
             in_sheet: false,
             backdrop: Color::SYSTEM_BACKGROUND,
+            rows: Rows::None,
             control_size: ControlSize::Regular,
             button_style: Default::default(),
             picker_style: Default::default(),
             nav: None,
             tab_items: None,
+            folding: None,
             dismiss: Dismiss(None),
             custom: Rc::default(),
         }

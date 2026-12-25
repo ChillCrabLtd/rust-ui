@@ -11,12 +11,20 @@ Các số này lấy từ app SwiftUI chạy trên simulator iPhone 18 Pro (402 
 | Thanh điều hướng | Cao 54, không có nền. Tiêu đề lớn thêm 52, chữ 34 Bold, cách trái 16 |
 | Nút trên thanh | Kính cao 44, cách mép 16; nút quay lại là hình tròn 44 chỉ có mũi tên |
 | Nội dung cuộn dưới thanh | Mờ (σ ≈ 12) và nhạt đi, cắt thẳng ở đáy thanh; chỉ hiện khi tiêu đề lớn đã thu lại |
-| Tab bar | Viên thuốc cao 62, cách đáy và hai bên 21. Mỗi tab cách nhau 86, vùng chọn 94 × 54; hẹp hơn thì co lại |
+| Tab bar | Viên thuốc cao 62, cách đáy và hai bên 21. Tới 3 tab: mỗi tab cách nhau 86, vùng chọn 94 × 54. Từ 4 tab: trải hết bề ngang, vùng chọn phủ lên nhau 13,33 |
+| Vùng chọn khi để yên | Sáng: 1,133·c − 0,203; tối: 0,84·c − 0,063, với `c` là màu của thanh |
+| Tab bar thu nhỏ | Nút tròn 48 cách mép và đáy 28, chỉ còn icon. Tab tìm kiếm thành nút tròn riêng bên phải |
+| Phụ kiện của tab bar | Viên thuốc cao 48, trên thanh 8; khi thanh thu nhỏ thì nằm giữa hai nút, cách mỗi nút 14 |
+| Thanh đáy, ô tìm kiếm | Cao 48, cách mép và đáy 28. Khi có bàn phím: cách mép và bàn phím 8, thêm nút đóng tròn cách 12; thanh điều hướng ẩn đi |
+| Lề trang | 16, hoặc 20 khi màn hình rộng từ 414 |
 | Mục trong tab bar | Icon khoảng 28, chữ 10 Medium, đang chọn thì Semibold và có màu nhấn |
 | Sheet lửng | Cách mép 8, bo liên tục 38, kính mờ hoàn toàn, thanh kéo 57,6 × 3,8 |
 | Sheet lớn | Bắt đầu từ đáy thanh trạng thái, nền đặc, bo trên 38 |
 | Alert | Rộng 320, bo 34, chữ căn trái, nút cao 48 cách nhau 8 |
 | Lớp tối phía sau | Đen 20% |
+| Menu | Rộng 250, bo 34, đệm trên dưới 10. Hàng cao 42; tâm icon cách trái 40, chữ cách trái 64. Vạch chia cao 22, thụt 24. Che đúng chỗ nút đã mở nó |
+| Popover, hộp xác nhận | Mũi tên rộng 26, cao 13, chạm vào view gốc; không có lớp tối. Hộp xác nhận rộng 240, nút xếp dọc |
+| Context menu | View được giữ phóng 1,15 lần, menu cách nó 19,5 |
 
 ## Danh sách
 
@@ -41,6 +49,21 @@ Các số này lấy từ app SwiftUI chạy trên simulator iPhone 18 Pro (402 
 
 Núm và vùng chọn là hình đặc khi để yên, thành thấu kính trong suốt khi chạm vào.
 
+## Thấu kính khi giữ ngón tay
+
+Đo trên iPhone 18 Pro Max khi UI test giữ ngón tay trên tab bar, nền là sọc, dải màu và các mức xám. Khoảng cách tính bằng pt và như nhau với mọi cỡ thấu kính.
+
+| Mục | Số đo |
+|---|---|
+| Kích thước | Tab bar: vùng chọn + 10,3 × 8,9 mỗi phía. Picker: + 11,8 × 8,2. Núm toggle và slider: + 10,4 × 7,1. Luôn là viên thuốc tròn |
+| Mục bên trong | Phóng 1,2 lần quanh tâm thấu kính, màu nhấn; bên ngoài giữ màu thường, ranh giới đúng ở viền |
+| Cả thanh | Rộng thêm 15, sáng thêm khoảng 6% |
+| Khúc xạ | Hình lấy từ phía ngoài: `4,6·exp(−(d/16)^1,6)`, bằng 0 khi `d` dưới 1. Ở 1,2 pt ngoài cùng, hình gập ngược vào trong |
+| Tán sắc | 7 mẫu dọc theo viền, cách nhau 2 pt. Đỏ 1‑2‑3 về một phía, lam 1‑2‑3 về phía kia, lục 1‑2‑3‑2‑1 ở giữa; nhạt dần tới 13 pt. Núm toggle và slider không tán sắc, và sáng thêm 9% |
+| Bóng | Trong và ngoài đều thấp hơn viền 7, đậm nhất 6% |
+| Nhấn tab khác | Thấu kính bay tới ngay khi chạm, lò xo 0,28 giây không nảy; chỉ chọn khi nhấc tay |
+| Khi chạy | Rộng thêm 9, thấp đi 6. Khi dừng thì cao thêm 10 đến 15 và hẹp lại, khoảng 0,6 giây mới hết |
+
 ## Kính
 
 Y là độ sáng của nền phía sau (0 đến 1), chroma là phần màu còn lại sau khi trừ Y.
@@ -52,7 +75,7 @@ Y là độ sáng của nền phía sau (0 đến 1), chroma là phần màu cò
 | Trong (`clear`) | 0,126 + 0,95·Y + 1,06·chroma |
 | Nhuộm màu, sáng | màu nhuộm × (0,81 + 0,19·Y) |
 
-- **Mờ:** kính thường trộn 32% hình nét với 68% hình mờ σ ≈ 12. Miếng cao từ 120 trở lên có phần nét mờ hơn (σ ≈ 3,5). Sheet và alert không còn phần nét.
+- **Mờ:** hình mờ σ ≈ 12, cộng 54% phần nét **sáng hơn** nó (kính sáng) hoặc 50% phần nét **tối hơn** nó (kính tối). Phần nét giữ nguyên độ sắc. Miếng cao từ 120 trở lên có phần nét mờ hơn (σ ≈ 3,5). Sheet và alert không còn phần nét.
 - **Khúc xạ:** hình bị kéo vào trong ở viền, `A·(1 − d/w)^2,4` với `d` là khoảng cách tới viền, `A` bằng nửa chiều cao (tối đa 50), `w` bằng 0,65 nửa chiều cao (tối đa 19).
 - **Viền:** sáng ở mép trên và dưới, đường tối mảnh ở hai bên.
 - **Bóng:** ở mép dưới, từ 1,2% (miếng cao 62) tới 8% (miếng cao 200).

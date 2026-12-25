@@ -8,7 +8,6 @@ use crate::geometry::*;
 use crate::style::*;
 use crate::view::{Dynamic, Never, View, primitive};
 
-const MARGIN: f64 = 16.0;
 const INSET: f64 = 20.0;
 const ROW_HEIGHT: f64 = 54.0;
 const CORNER: f64 = 26.0;
@@ -183,7 +182,8 @@ struct SectionEl {
 }
 impl SectionEl {
     fn frames(&self, n: &Node, width: f64, cx: &mut LayoutCx) -> (Vec<(Point, Proposal)>, f64) {
-        let inner = (width - 2.0 * MARGIN).max(0.0);
+        let margin = super::navigation::page_margin(width);
+        let inner = (width - 2.0 * margin).max(0.0);
         let text = Proposal::new((inner - 2.0 * INSET).max(0.0), None);
         let mut y = 0.0;
         let last = n.children.len().wrapping_sub(1);
@@ -191,15 +191,15 @@ impl SectionEl {
         for (i, c) in n.children.iter().enumerate() {
             if self.has_header && i == 0 {
                 let height = c.measure(text, cx).height;
-                out.push((Point::new(MARGIN + INSET, (HEADER - height) / 2.0), text));
+                out.push((Point::new(margin + INSET, (HEADER - height) / 2.0), text));
                 y += HEADER;
             } else if self.has_footer && i == last {
                 let height = c.measure(text, cx).height;
-                out.push((Point::new(MARGIN + INSET, y + 9.0), text));
+                out.push((Point::new(margin + INSET, y + 9.0), text));
                 y += height + 15.0;
             } else {
                 let p = Proposal::new(inner, None);
-                out.push((Point::new(MARGIN, y), p));
+                out.push((Point::new(margin, y), p));
                 y += c.measure(p, cx).height;
             }
         }

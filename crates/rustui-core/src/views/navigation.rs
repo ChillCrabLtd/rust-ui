@@ -16,7 +16,12 @@ use std::rc::Rc;
 /// Height of the bar; its items are shorter and sit at the top of it.
 const BAR: f64 = 54.0;
 const ITEM: f64 = 44.0;
-const MARGIN: f64 = 16.0;
+/// Space beside the content of a page; wide phones have more.
+pub(crate) fn page_margin(width: f64) -> f64 {
+    if width >= 414.0 { 20.0 } else { 16.0 }
+}
+/// Space above the bar's items in a sheet.
+const SHEET_LEAD: f64 = 16.0;
 const LARGE: f64 = 52.0;
 const PUSH: Animation = Animation::spring(0.42, 1.0);
 
@@ -38,6 +43,7 @@ pub(crate) struct NavInfo {
     pub title: RefCell<String>,
     pub inline: Cell<bool>,
     pub toolbar: RefCell<Option<AnyView>>,
+    pub search: RefCell<Option<Search>>,
     /// Offset of the page's scroll view.
     pub scroll: Cell<f64>,
     /// What the page scrolls over.
@@ -122,6 +128,7 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
     let info: Rc<NavInfo> = (*cx.local(|| Rc::new(NavInfo::default()))).clone();
     info.title.take();
     info.toolbar.take();
+    info.search.take();
     info.inline.set(false);
     info.scroll.set(0.0);
     let context = NavContext { info: info.clone(), controller: controller.clone() };
@@ -130,7 +137,10 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
     let dismiss = if back { Dismiss(Some(Rc::new(move || popper.pop()))) } else { cx.env.dismiss.clone() };
     let mut children = cx.with_env(|e| (e.nav, e.dismiss) = (Some(inside), dismiss), |cx| cx.collect("content", |cx| super::VStack(content).build(cx)));
     let title = info.title.borrow().clone();
-    let large = !info.inline.get() && !title.is_empty();
+    let searching = cx.scope("searching", |cx| cx.state(false));
+    let search = info.search.take();
+    let hidden = search.is_some() && searching.get();
+    let large = !info.inline.get() && !title.is_empty() && !hidden;
     info.large.set(if large { LARGE } else { 0.0 });
     let mut part = |cx: &mut BuildCx, key: &str, v: AnyView| children.append(&mut cx.collect(key, |cx| v.build(cx)));
     let heading = |v: Text| AnyView::new(v.line_limit(1).foreground_style(Color::PRIMARY).allows_hit_testing(false));
@@ -145,98 +155,57 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
     part(cx, "back", AnyView::new(ZStack(button)));
     let items = info.toolbar.take();
     let scheme = cx.env.scheme;
-    let touch = (*cx.local(|| Rc::new(Touch::default()))).clone();
     let items = cx.with_env(
         |e| (e.nav, e.in_bar, e.stack, e.font) = (Some(context), true, Some(Axis::Horizontal), Font::BODY),
         |cx| cx.collect("toolbar", |cx| items.build(cx)),
     );
-    let id = cx.id.child("toolbar");
-    children.push(Node::new(id, ToolbarEl { look: Look::new(Glass::REGULAR, scheme), touch }, items));
+    let (mut leading, mut trailing, mut bottom, mut principal) = (vec![], vec![], vec![], vec![]);
+    for item in items {
+        let to = match item.bar_slot().unwrap_or_default().placement {
+            ToolbarItemPlacement::TopBarLeading => &mut leading,
+            ToolbarItemPlacement::BottomBar => &mut bottom,
+            ToolbarItemPlacement::Principal => &mut principal,
+            _ => &mut trailing,
+        };
+        to.push(item);
+    }
+    if let Some(search) = search {
+        let mut field = cx.collect("search", |cx| super::toolbar::search_field(search, searching.binding()).build(cx));
+        if hidden { bottom = field } else { bottom.append(&mut field) }
+    }
+    let has_bottom = !bottom.is_empty();
+    if let Some(node) = principal.into_iter().next() {
+        children[1] = node;
+    }
+    for (key, items, height) in [("toolbar", trailing, ITEM), ("leading", leading, ITEM), ("bottom", bottom, BOTTOM)] {
+        let touch = cx.scope(key, |cx| (*cx.local(|| Rc::new(Touch::default()))).clone());
+        children.push(Node::new(cx.id.child(key), ToolbarEl { look: Look::new(Glass::REGULAR, scheme), touch, height }, items));
+    }
     let backdrop = cx.env.backdrop.resolve(scheme);
     info.backdrop.set(backdrop);
-    let el = PageEl { info, large, lead: if cx.env.in_sheet { MARGIN } else { 0.0 }, background: backdrop, bleed: Cell::new(Insets::ZERO) };
+    let el = PageEl {
+        info,
+        large,
+        hidden,
+        has_bottom,
+        in_tabs: cx.env.in_tabs,
+        lead: if cx.env.in_sheet { SHEET_LEAD } else { 0.0 },
+        background: backdrop,
+        bleed: Cell::new(Insets::ZERO),
+    };
     cx.id = cx.id.child("el");
     Node::new(cx.id, el, children)
 }
 
-/// The items at the trailing end of a bar. Those next to each other share a
-/// piece of glass, except the ones that bring their own.
-struct ToolbarEl {
-    look: Look,
-    touch: Rc<Touch>,
-}
-impl ToolbarEl {
-    /// Frames of the items and of the glass behind them.
-    fn frames(&self, n: &Node, cx: &mut LayoutCx) -> (Vec<Rect>, Size) {
-        let p = Proposal::new(None, ITEM);
-        let mut x = 0.0;
-        let mut out = Vec::with_capacity(n.children.len());
-        for (i, c) in n.children.iter().enumerate() {
-            let s = c.measure(p, cx);
-            let own = c.wears_glass();
-            // Icons sit closer to the rim than words do.
-            let side = if own {
-                0.0
-            } else if s.width <= 30.0 {
-                11.0
-            } else {
-                16.0
-            };
-            x += if i > 0 { 8.0 } else { 0.0 };
-            let width = if own { s.width } else { (s.width + 2.0 * side).max(ITEM) };
-            out.push(Rect::from_origin_size((x + (width - s.width) / 2.0, (ITEM - s.height) / 2.0), s));
-            x += width;
-        }
-        (out, Size::new(x, ITEM))
-    }
-    /// Runs of items that share glass, as rectangles.
-    fn platters(&self, n: &Node, width: f64) -> Vec<Rect> {
-        let mut out: Vec<Rect> = Vec::new();
-        let mut joined = false;
-        for (i, c) in n.children.iter().enumerate() {
-            if c.wears_glass() {
-                joined = false;
-                continue;
-            }
-            let middle = |a: &Node, b: &Node| (a.frame.x1 + b.frame.x0) / 2.0;
-            let start = if i == 0 { 0.0 } else { middle(&n.children[i - 1], c) };
-            let end = n.children.get(i + 1).map_or(width, |next| middle(c, next));
-            match out.last_mut().filter(|_| joined) {
-                Some(r) => r.x1 = end,
-                None => out.push(Rect::new(start, 0.0, end, ITEM)),
-            }
-            joined = true;
-        }
-        out
-    }
-}
-impl Element for ToolbarEl {
-    fn measure(&self, n: &Node, _: Proposal, cx: &mut LayoutCx) -> Size {
-        self.frames(n, cx).1
-    }
-    fn place(&self, n: &mut Node, _: Size, _: Proposal, cx: &mut LayoutCx) {
-        let (frames, _) = self.frames(n, cx);
-        for (c, f) in n.children.iter_mut().zip(frames) {
-            c.place(f.origin(), Proposal::new(None, ITEM), cx);
-        }
-    }
-    fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        let lift = self.touch.step(cx);
-        for r in self.platters(n, cx.size.width) {
-            let at = self.touch.location();
-            cx.glass(self.look, r, ITEM / 2.0, r.contains(at).then_some((lift, at)));
-        }
-        n.paint_children(cx);
-    }
-    fn gesture(&self, n: &Node) -> Option<Gesture> {
-        (!n.children.is_empty()).then(|| self.touch.gesture())
-    }
-}
-
-/// Children: content, inline title, large title, back button, toolbar.
+/// Children: content, inline title, large title, back button, then the items
+/// at the trailing, leading and bottom edges.
 struct PageEl {
     info: Rc<NavInfo>,
     large: bool,
+    /// Whether a search has taken the place of the navigation bar.
+    hidden: bool,
+    has_bottom: bool,
+    in_tabs: bool,
     /// Space above the bar's items.
     lead: f64,
     bleed: Cell<Insets>,
@@ -249,31 +218,42 @@ impl Element for PageEl {
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
         self.bleed.set(cx.overflow(size, Edge::ALL));
         let top = self.lead;
-        let bar = top + BAR + if self.large { LARGE } else { 0.0 };
-        let [content, inline, large, back, toolbar] = &mut n.children[..] else { return };
-        let safe = Rect { y0: cx.origin.y + bar, ..cx.safe };
+        let bar = if self.hidden { 0.0 } else { top + BAR + if self.large { LARGE } else { 0.0 } };
+        let [content, inline, large, back, toolbar, leading, bottom] = &mut n.children[..] else { return };
+        let margin = page_margin(size.width);
+        // Below: at the edge of the screen, on the keyboard, or on a tab bar.
+        let inset = if self.in_tabs { 0.0 } else { self.bleed.get().y1 - cx.keyboard };
+        let typing = cx.keyboard > 0.0;
+        let (side, low) = if typing || inset <= 20.0 { (if typing { 8.0 } else { margin }, size.height - 8.0) } else { (28.0, size.height + inset - 28.0) };
+        let end = if self.has_bottom { (low - BOTTOM - 8.0).min(size.height) } else { size.height };
+        let p = Proposal::new(size.width - 2.0 * side, BOTTOM);
+        bottom.place(Point::new(side, low - BOTTOM), p, cx);
+        let safe = Rect { y0: cx.origin.y + bar, y1: if self.has_bottom { cx.origin.y + end } else { cx.safe.y1 }, ..cx.safe };
         cx.with_safe(safe, |cx| {
-            let area = Size::new(size.width, (size.height - bar).max(0.0));
+            let area = Size::new(size.width, (end - bar).max(0.0));
             let p = Proposal::exact(area);
             let s = content.measure(p, cx);
             content.place(Alignment::CENTER.offset(area, s) + Vec2::new(0.0, bar), p, cx);
         });
         let p = Proposal::new(None, ITEM);
         let tools = toolbar.measure(p, cx);
-        toolbar.place(Point::new(size.width - MARGIN - tools.width, top), p, cx);
+        toolbar.place(Point::new(size.width - margin - tools.width, top), p, cx);
         let button = back.measure(p, cx);
-        back.place(Point::new(MARGIN, top), p, cx);
+        back.place(Point::new(margin, top), p, cx);
+        let lead = margin + if button.width > 0.0 { button.width + 12.0 } else { 0.0 };
+        let leads = leading.measure(p, cx);
+        leading.place(Point::new(lead, top), p, cx);
         // Centred, unless the items leave no room for that.
-        let side = tools.width.max(button.width) + MARGIN + 8.0;
+        let side = (tools.width + margin).max(lead + leads.width) + 8.0;
         let q = Proposal::new((size.width - 2.0 * side).max(size.width * 0.3), None);
         let s = inline.measure(q, cx);
         inline.place(Point::new((size.width - s.width) / 2.0, top + (ITEM - s.height) / 2.0), q, cx);
-        let q = Proposal::new(size.width - 2.0 * MARGIN, None);
+        let q = Proposal::new(size.width - 2.0 * margin, None);
         let s = large.measure(q, cx);
-        large.place(Point::new(MARGIN, top + BAR + (LARGE - s.height) / 2.0), q, cx);
+        large.place(Point::new(margin, top + BAR + (LARGE - s.height) / 2.0), q, cx);
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        let [content, inline, large, back, toolbar] = &n.children[..] else { return };
+        let [content, inline, large, back, toolbar, leading, bottom] = &n.children[..] else { return };
         let o = self.bleed.get();
         cx.fill_rect(Rect::new(-o.x0, -o.y0, cx.size.width + o.x1, cx.size.height + o.y1), self.background);
         content.paint(cx);
@@ -294,16 +274,23 @@ impl Element for PageEl {
             cx.with_transform(Affine::translate((0.0, -scroll)), |cx| faded(cx, large, 1.0 - shown));
         }
         // Content under the bar blurs, once there is some.
-        let covered = ((scroll - room) / 8.0).clamp(0.0, 1.0);
+        let covered = if self.hidden { 0.0 } else { ((scroll - room) / 8.0).clamp(0.0, 1.0) };
         if covered > 0.0 {
             let rect = Rect::new(-o.x0, -o.y0, cx.size.width + o.x1, self.lead + BAR);
             cx.push_opacity(covered);
             cx.scene.ops.push(DrawOp::ScrollEdge { rect, color: self.info.backdrop.get(), transform: cx.transform });
             cx.pop();
         }
-        faded(cx, inline, shown);
-        back.paint(cx);
-        toolbar.paint(cx);
+        if !self.hidden {
+            faded(cx, inline, shown);
+            back.paint(cx);
+            leading.paint(cx);
+            toolbar.paint(cx);
+        }
+        bottom.paint(cx);
+    }
+    fn child_visible(&self, _: &Node, index: usize) -> bool {
+        !self.hidden || index == 0 || index == 6
     }
     fn is_opaque(&self) -> bool {
         true

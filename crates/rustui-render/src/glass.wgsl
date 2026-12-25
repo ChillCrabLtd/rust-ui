@@ -23,14 +23,17 @@ struct Layer {
     count: f32,
     // Merging distance, clarity, refraction, shadow.
     look: vec4f,
-    // Opacity, tone, which sharp texture to use, unused.
+    // Opacity, tone, which sharp texture to use, added light.
     more: vec4f,
+    // Centre and half size of the selection mark.
+    mark: vec4f,
+    mark_opacity: f32,
     shapes: array<Shape, 8>,
 }
 
 @group(0) @binding(0) var<uniform> layer: Layer;
 @group(1) @binding(0) var smooth_sampler: sampler;
-@group(1) @binding(1) var half_blur: texture_2d<f32>;
+@group(1) @binding(1) var full_picture: texture_2d<f32>;
 @group(1) @binding(2) var quarter_blur: texture_2d<f32>;
 @group(1) @binding(3) var soft_blur: texture_2d<f32>;
 @group(1) @binding(4) var wide_blur: texture_2d<f32>;
@@ -58,7 +61,10 @@ fn shape_distance(s: Shape, p_px: vec2f) -> f32 {
     let n = s.corner.y;
     // Exponents above 2 give iOS's continuous corners.
     let reach = pow(pow(outside.x, n) + pow(outside.y, n), 1.0 / n);
-    return reach + min(max(q.x, q.y), 0.0) - s.corner.x;
+    // A capsule's straight edges start to curve a little before its ends.
+    let bend = (abs(p.x) - s.half_size.x + s.corner.x) / (0.35 * s.corner.x);
+    let eased = select(0.0, 0.011 * s.corner.x * exp(-bend * bend), n < 2.01 && s.half_size.x > 1.4 * s.half_size.y);
+    return reach + min(max(q.x, q.y), 0.0) - s.corner.x + eased;
 }
 
 fn merged_distance(p_px: vec2f) -> f32 {
@@ -111,9 +117,6 @@ fn toned(c: vec3f) -> vec3f {
     if tone < 1.5 {
         return (0.1255 + y - 0.4 * y * y + (1.3 - 0.4 * y) * chroma) * (1.0 - 0.145 * large);
     }
-    if tone > 2.5 {
-        return 0.09 + 0.91 * c;
-    }
     return 0.1255 + 0.953 * y + 1.058 * chroma;
 }
 
@@ -154,7 +157,10 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
     var shade = layer.look.w * fall * fall * (3.0 - 2.0 * fall) * 0.5;
     let hairline = clamp(1.0 - abs(d_px - 0.5), 0.0, 1.0);
     let side = normal.x * normal.x;
-    shade = max(shade, hairline * mix(select(0.13, 0.0, dark), 0.4, side * sqrt(side)) * min(layer.look.w * 100.0, 1.0));
+    // It takes away the same amount of light from any page.
+    let page = luminance(textureSampleLevel(full_picture, smooth_sampler, at.xy / layer.target_size, 0.0).rgb);
+    let line = min(0.13 / max(page, 0.1), 0.4);
+    shade = max(shade, hairline * mix(select(line, 0.0, dark), 0.4, side * sqrt(side)) * min(layer.look.w * 100.0, 1.0));
     if cover <= 0.0 {
         return vec4f(0.0, 0.0, 0.0, shade * layer.more.x);
     }
@@ -165,23 +171,36 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let bend = min(f.thickness, 50.0) * layer.look.z * pow(max(1.0 - depth / max(reach, 0.01), 0.0), 2.4);
     let uv = (p - normal * bend * px) / layer.target_size;
     let level = layer.more.z;
-    var sharp = mix(textureSampleLevel(half_blur, smooth_sampler, uv, 0.0), textureSampleLevel(quarter_blur, smooth_sampler, uv, 0.0), min(level, 1.0));
+    var sharp = mix(textureSampleLevel(full_picture, smooth_sampler, uv, 0.0), textureSampleLevel(quarter_blur, smooth_sampler, uv, 0.0), min(level, 1.0));
     sharp = mix(sharp, textureSampleLevel(soft_blur, smooth_sampler, uv, 0.0), max(level - 1.0, 0.0));
     // The wide blur bends less, so the rim picks up colour from outside.
     let near = (p - normal * bend * 0.35 * px) / layer.target_size;
     let wide = textureSampleLevel(wide_blur, smooth_sampler, near, 0.0);
-    let behind = mix(wide.rgb, sharp.rgb, layer.look.y);
+    let detail = (sharp.rgb - wide.rgb) * layer.look.y;
+    var behind = wide.rgb + detail;
+    // Light glass keeps only what is lighter than its surroundings, and dark
+    // glass only what is darker.
+    if layer.more.y < 0.5 {
+        behind = wide.rgb + max(detail, vec3f(0.0)) * 1.69;
+    } else if dark {
+        behind = wide.rgb + min(detail, vec3f(0.0)) * 1.56;
+    }
 
     var color = clamp(toned(behind), vec3f(0.0), vec3f(1.0));
     color = tinted(color, behind, f.tint);
+    if layer.mark_opacity > 0.0 {
+        let s = layer.shapes[0];
+        let q = s.inverse.xy * p.x + s.inverse.zw * p.y + s.offset - layer.mark.xy;
+        let past = length(vec2f(max(abs(q.x) - layer.mark.z + layer.mark.w, 0.0), q.y)) - layer.mark.w;
+        let marked = select(1.133 * color - 0.203, 0.84 * color - 0.063, dark);
+        color = mix(color, max(marked, vec3f(0.0)), clamp(0.5 - past * px, 0.0, 1.0) * layer.mark_opacity);
+    }
     // Light falls from above and bounces off the lower rim.
-    // A lens is lit all around.
-    let lens = layer.more.y > 2.5;
-    let facing = select(normal.y * normal.y, 1.0, lens);
-    let clear = select(select(0.55, 1.0, layer.more.y > 1.5), 1.6, lens);
+    let facing = normal.y * normal.y;
+    let clear = select(0.55, 1.0, layer.more.y > 1.5);
     let rim = 0.13 * clear * exp(-depth / 2.0) + 0.16 * clear * exp(-depth * 1.8);
     color += facing * rim;
-    color = mix(color, vec3f(1.0), f.glow * 0.35);
+    color = mix(color + layer.more.w, vec3f(1.0), f.glow * 0.35);
     color = clamp(color, vec3f(0.0), vec3f(1.0));
 
     let alpha = cover + shade * (1.0 - cover);

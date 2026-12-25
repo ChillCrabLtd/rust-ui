@@ -340,6 +340,9 @@ fn arguments(ts: TokenStream) -> Vec<Arg> {
 /// The type `.name` stands for, given the callee and the argument's label.
 fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
     Some(match (callee, label) {
+        (_, "placement") => "ToolbarItemPlacement",
+        ("ToolbarSpacer", _) => "SpacerSizing",
+        ("tab_bar_minimize_behavior", _) => "TabBarMinimizeBehavior",
         ("VStack", "alignment") => "HorizontalAlignment",
         ("HStack", "alignment") => "VerticalAlignment",
         (_, "alignment" | "anchor" | "start_point" | "end_point") => "Alignment",
@@ -349,10 +352,10 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("frame", _) | (_, "width" | "height") => "f64",
         (_, "weight") | ("font_weight" | "weight", _) => "FontWeight",
         ("font", _) => "Font",
+        ("glass_effect" | "background", "in") => "GlassOutline",
         ("foreground_style" | "tint" | "fill" | "stroke" | "border" | "background" | "overlay", _) => "Color",
         ("multiline_text_alignment", _) => "TextAlignment",
         ("button_style", _) => "ButtonStyle",
-        ("glass_effect", "in") => "GlassOutline",
         ("glass_effect", _) => "Glass",
         ("control_size", _) => "ControlSize",
         ("picker_style", _) => "PickerStyle",
@@ -369,7 +372,8 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
 
 /// Labels that are set with a method after construction.
 fn is_setter(callee: &str, label: &str) -> bool {
-    matches!(label, "alignment" | "spacing" | "min_length" | "shows_indicators" | "step" | "footer") || (callee == "TabView" && label == "selection")
+    matches!(label, "alignment" | "spacing" | "min_length" | "shows_indicators" | "step" | "footer" | "placement")
+        || (callee == "TabView" && label == "selection")
 }
 
 fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, trailing: Option<Group>, label: Option<Group>) -> Result<TokenStream> {
@@ -383,7 +387,10 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, trailing: Option<G
             let v = a.value(name, "")?;
             return Ok(quote!(#path::system(#v)));
         }
-        if name == "Button" && l == "role" {
+        if name == "Tab" && l == "role" {
+            positional.extend([quote!("Search"), quote!("magnifyingglass")]);
+            setters.extend(quote!(.searches()));
+        } else if name == "Button" && l == "role" {
             let role = a.value.to_string();
             if role.contains("destructive") {
                 setters.extend(quote!(.destructive()));
@@ -406,7 +413,23 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, trailing: Option<G
         return Ok(quote!(#path(#v)));
     }
     let body = trailing.map(|g| g.stream());
+    if name == "Button" && positional.len() == 2 {
+        // A title and a system image.
+        let (title, icon) = (positional.remove(0), positional.remove(0));
+        positional.push(quote!(::rustui::views_api::Label(#title, #icon)));
+    }
     match (name, body) {
+        ("Menu", Some(body)) => {
+            if let Some(l) = label {
+                positional.insert(0, views(l.stream())?);
+            }
+            if positional.len() == 2 {
+                let (title, icon) = (positional.remove(0), positional.remove(0));
+                positional.push(quote!(::rustui::views_api::Label(#title, #icon)));
+            }
+            let content = views(body)?;
+            Ok(quote!(#path(#(#positional,)* #content)#setters))
+        }
         ("Button", Some(body)) => {
             if let Some(l) = label {
                 positional.insert(0, views(l.stream())?);
@@ -461,12 +484,20 @@ fn postfix(p: &mut Parser, mut out: TokenStream) -> Result<TokenStream> {
             continue;
         }
         let args = args.map(|g| arguments(g.stream())).unwrap_or_default();
-        out = modifier(out, &renamed(&name), args, trailing)?;
+        // `{ actions } message: { text }`.
+        let message = match (p.word("message"), p.look(2)) {
+            (true, Some(T::Group(g))) if trailing.is_some() && is_punct(p.look(1), ':') && g.delimiter() == Delimiter::Brace => {
+                p.at += 2;
+                p.group(Delimiter::Brace)
+            }
+            _ => None,
+        };
+        out = modifier(out, &renamed(&name), args, trailing, message)?;
     }
     Ok(out)
 }
 
-fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>) -> Result<TokenStream> {
+fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>, message: Option<Group>) -> Result<TokenStream> {
     let name = f.to_string();
     let body = trailing.map(|g| g.stream());
     let values = || args.iter().map(|a| a.value(&name, "")).collect::<Result<Vec<_>>>();
@@ -489,11 +520,25 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
                 many => quote!(#out.#f((#(#many),*))),
             }
         }
+        "alert" | "confirmation_dialog" if body.is_some() => {
+            let shown = args.iter().filter(|a| !a.label("title_visibility")).map(|a| a.value(&name, "")).collect::<Result<Vec<_>>>()?;
+            let actions = views(body.unwrap_or_default())?;
+            let message = views(message.map(|g| g.stream()).unwrap_or_default())?;
+            let f = if name == "alert" { format_ident!("alert_with") } else { f.clone() };
+            quote!(#out.#f(#(#shown,)* #actions, #message))
+        }
         "glass_effect" => {
             let pick = |outline: bool| args.iter().find(|a| a.label("in") == outline).map(|a| a.value(&name, "")).transpose();
             let glass = pick(false)?.unwrap_or(quote!(Glass::REGULAR));
             let outline = pick(true)?.unwrap_or(quote!(GlassOutline::CAPSULE));
             quote!(#out.#f(#glass, #outline))
+        }
+        "background" if args.iter().any(|a| a.label("in")) => {
+            let pick = |shape: bool| args.iter().find(|a| a.label("in") == shape).map(|a| a.value(&name, if shape { "in" } else { "" })).transpose();
+            let (Some(fill), Some(shape)) = (pick(false)?, pick(true)?) else {
+                return Err(Error::new(f.span(), "`.background(in:)` needs a colour and a shape"));
+            };
+            quote!(#out.#f(::rustui::views_api::Shape::fill(#shape, #fill)))
         }
         "background" | "overlay" => {
             let content = match body {
@@ -524,6 +569,16 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
         "aspect_ratio" if args.len() == 1 && labeled => {
             let fill = args[0].value.to_string().contains("fill");
             if fill { quote!(#out.scaled_to_fill()) } else { quote!(#out.scaled_to_fit()) }
+        }
+        "tab_view_bottom_accessory" if !args.is_empty() => {
+            let (enabled, accessory) = (args[0].value(&name, "")?, views(body.unwrap_or_default())?);
+            quote!(#out.tab_view_bottom_accessory_if(#enabled, #accessory))
+        }
+        "searchable" => {
+            let pick = |l: &str| args.iter().find(|a| a.label(l)).map(|a| a.value(&name, "")).transpose();
+            let text = pick("text")?.ok_or_else(|| Error::new(f.span(), "`.searchable` needs `text: $text`"))?;
+            let prompt = pick("prompt")?.unwrap_or(quote!("Search"));
+            quote!(#out.#f(#text, #prompt))
         }
         "on_tap_gesture" if args.iter().any(|a| a.label("count")) => {
             let double = args[0].value.to_string() == "2";

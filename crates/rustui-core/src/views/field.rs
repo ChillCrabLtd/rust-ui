@@ -17,10 +17,13 @@ pub struct TextField {
     secure: bool,
     bordered: bool,
     on_submit: Option<Rc<dyn Fn()>>,
+    on_focus: Option<Rc<dyn Fn()>>,
+    /// Taller than its text, so that it is easier to hit.
+    height: Option<f64>,
 }
 #[allow(non_snake_case)]
 pub fn TextField(placeholder: impl ToString, text: impl Into<Binding<String>>) -> TextField {
-    TextField { placeholder: placeholder.to_string(), text: text.into(), secure: false, bordered: false, on_submit: None }
+    TextField { placeholder: placeholder.to_string(), text: text.into(), secure: false, bordered: false, on_submit: None, on_focus: None, height: None }
 }
 /// A text field that hides what is typed.
 #[allow(non_snake_case)]
@@ -31,6 +34,15 @@ impl TextField {
     /// Draws the rounded iOS border.
     pub fn rounded_border(mut self) -> Self {
         self.bordered = true;
+        self
+    }
+    pub(crate) fn height(mut self, height: f64) -> Self {
+        self.height = Some(height);
+        self
+    }
+    /// Runs when a tap puts the caret in the field.
+    pub(crate) fn on_focus(mut self, action: impl Fn() + 'static) -> Self {
+        self.on_focus = Some(Rc::new(action));
         self
     }
     /// Runs when return is pressed.
@@ -128,6 +140,8 @@ primitive!([] TextField, |this, cx| {
         text,
         shown,
         secure: this.secure,
+        on_focus: this.on_focus,
+        height: this.height,
         focused: focus() == Some(id),
         tint: env.tint.resolve(env.scheme),
         border: this.bordered.then(|| (Color::SEPARATOR.resolve(env.scheme), Color::SYSTEM_BACKGROUND.resolve(env.scheme))),
@@ -143,13 +157,19 @@ struct FieldEl {
     /// What is drawn: the text, or bullets.
     shown: String,
     secure: bool,
+    on_focus: Option<Rc<dyn Fn()>>,
+    height: Option<f64>,
     focused: bool,
     tint: [f32; 4],
     border: Option<([f32; 4], [f32; 4])>,
 }
 impl FieldEl {
     fn inset(&self) -> (f64, f64) {
-        if self.border.is_some() { (8.0, 6.0) } else { (0.0, 0.0) }
+        match self.height {
+            Some(h) => (0.0, (h - self.font.line_height) / 2.0),
+            None if self.border.is_some() => (8.0, 6.0),
+            None => (0.0, 0.0),
+        }
     }
     fn spans(&self) -> [ShapedSpan; 1] {
         [ShapedSpan { text: self.shown.clone(), font: self.font }]
@@ -210,7 +230,7 @@ impl Element for FieldEl {
     fn gesture(&self, _: &Node) -> Option<Gesture> {
         let (id, editor, spans) = (self.id, self.editor.clone(), self.spans());
         let (secure, len) = (self.secure, self.text.len());
-        let inset = self.inset().0;
+        let (inset, on_focus) = (self.inset().0, self.on_focus.clone());
         Some(Gesture {
             tap: Some(Rc::new(move |p| {
                 let x = p.x - inset + editor.scroll.get();
@@ -220,6 +240,9 @@ impl Element for FieldEl {
                 editor.caret.set(if secure { len } else { at });
                 editor.touched.set(now());
                 set_focus(Some(id));
+                if let Some(f) = &on_focus {
+                    f();
+                }
                 invalidate();
             })),
             tap_count: 1,

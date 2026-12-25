@@ -115,11 +115,11 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 ### Điều hướng và trình bày
 
 - [ ] **5.1** `NavigationPath` và `.navigationDestination(for:)`: mở trang từ code, quay về gốc, deep link
-- [ ] **5.2** `.fullScreenCover`, `.popover`, `.confirmationDialog`
+- [~] **5.2** `.fullScreenCover`, `.popover`, `.confirmationDialog`. Đã có `.popover` và `.confirmationDialog`
 - [ ] **5.3** `.sheet(item:)`; nhiều mức cao và kéo giữa các mức. Hiện mỗi sheet chỉ có một mức
-- [ ] **5.4** `Menu` và `.contextMenu` có xem trước
-- [~] **5.5** Toolbar theo vị trí (trái, phải, đáy, trên bàn phím), `ToolbarSpacer`. Hiện chỉ có bên phải; các nút cạnh nhau đã dùng chung một miếng kính
-- [ ] **5.6** `.searchable` với gợi ý
+- [~] **5.4** `Menu` và `.contextMenu` có xem trước. Đã có cả hai, view được giữ nổi lên phía trên. Còn menu lồng nhau, `Picker` trong menu, xem trước tùy chỉnh và kéo ngón tay để chọn
+- [~] **5.5** Toolbar theo vị trí (trái, phải, giữa, đáy, trên bàn phím), `ToolbarSpacer`. Đã có tất cả trừ vị trí trên bàn phím
+- [~] **5.6** `.searchable` với gợi ý. Đã có ô tìm kiếm ở đáy, nổi lên trên bàn phím; chưa có gợi ý và phạm vi tìm
 - [ ] **5.7** Tab: huy hiệu số, kiểu vuốt trang (`.page`), ẩn tab bar, chạm lại để về đầu trang
 - [ ] **5.8** `NavigationSplitView` cho iPad và máy gập
 - [ ] **5.9** Toast và banner trong app
@@ -173,9 +173,9 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 - [ ] **6.15** Màu dải rộng Display P3
 - [ ] **6.16** So từng cử chỉ và animation với SwiftUI thật trên máy, chỉnh thông số cho khớp
 - [x] **6.17** Liquid Glass: `glassEffect`, `GlassEffectContainer`, nút `.glass`/`.glassProminent`, kính cho tab bar, thanh điều hướng, sheet, alert, thấu kính khi kéo toggle, slider, picker và tab
-- [ ] **6.18** Chữ và icon trên kính tự đổi sáng/tối theo nội dung phía sau
-- [ ] **6.19** `glassEffectID`: kính biến hình từ nút này sang nút, menu hoặc sheet khác
-- [ ] **6.20** Tab bar thu nhỏ khi cuộn, tab tìm kiếm tách riêng, phụ kiện phía trên tab bar
+- [x] **6.18** Chữ và icon trên kính tự đổi sáng/tối theo nội dung phía sau: không cần làm. Đã thử trên iOS 27.3, tab bar và nút trên thanh giữ nguyên màu chữ khi nền phía sau chuyển từ trắng sang đen
+- [~] **6.19** `glassEffectID`: kính biến hình từ nút này sang nút, menu hoặc sheet khác. Đã có: menu và popover chảy ra từ nút, kính mới trong `GlassEffectContainer` tách ra từ miếng gần nhất. Còn ghép cặp theo id và sheet
+- [x] **6.20** Tab bar thu nhỏ khi cuộn, tab tìm kiếm tách riêng, phụ kiện phía trên tab bar
 - [ ] **6.21** Nút trên thanh điều hướng đứng yên và biến hình khi chuyển trang. Hiện chúng trượt theo trang
 - [ ] **6.22** Màu nhấn chuyển sang xám khi có sheet hoặc alert ở trên
 - [ ] **6.23** `scrollEdgeEffectStyle`: mép mềm hoặc cứng, và mép dưới

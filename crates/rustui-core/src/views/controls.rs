@@ -4,6 +4,7 @@ use super::shapes::solid;
 use super::*;
 use crate::animation::Animation;
 use crate::element::*;
+use crate::env::Rows;
 use crate::geometry::*;
 use crate::state::{Binding, invalidate};
 use crate::style::*;
@@ -76,6 +77,21 @@ primitive!([L: View] Button<L>, |this, cx| {
     let prominent = if this.destructive { Color::RED } else { env.tint };
     let is_pressed = pressed.get();
     let (state, action) = (pressed, this.action);
+    if let Rows::Menu(close) | Rows::Dialog(close) = &env.rows {
+        let color = match (env.disabled, this.destructive) {
+            (true, _) => Color::TERTIARY,
+            (_, true) => Color::RED,
+            _ => Color::PRIMARY,
+        };
+        let close = close.clone();
+        let tap = move |_| {
+            close();
+            action();
+        };
+        let press = move |down| state.set(down);
+        let gesture = Gesture { tap: Some(Rc::new(tap)), tap_count: 1, press: Some(Rc::new(press)), ..Gesture::default() };
+        return super::popups::row(AnyView::new(this.label), &env.rows, is_pressed, color).element(GestureEl(gesture)).build(cx);
+    }
     let gesture = Gesture {
         tap: Some(Rc::new(move |_| action())),
         tap_count: 1,
@@ -420,14 +436,14 @@ impl Element for SegmentsEl {
             return n.paint_children(cx);
         }
         let (at, lift) = self.slide.step(cx);
+        let give = self.slide.give(cx, w, 28.0);
         let pill = Rect::new(w * at + 2.0, 2.0, w * (at + 1.0) - 2.0, 30.0);
         marker(cx, pill, lift, self.pill);
-        n.paint_children(cx);
-        lens(cx, pill, lift, Vec2::new(5.0, 5.0));
+        labels(cx, pill, (Vec2::new(11.8, 8.2) + give) * lift, lift, 0.0, &n.children, &n.children);
     }
     fn gesture(&self, n: &Node) -> Option<Gesture> {
         let w = self.cell(n.frame.width());
-        Some(self.choice.gesture(&self.slide, move |x| x / w - 0.5))
+        Some(self.choice.gesture(&self.slide, false, move |x| x / w - 0.5))
     }
 }
 

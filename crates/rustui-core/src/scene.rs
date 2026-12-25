@@ -49,6 +49,11 @@ pub enum DrawOp {
     Pop,
     /// Liquid Glass over everything drawn so far.
     Glass(Rc<GlassLayer>),
+    /// A lens over everything drawn so far. `content` is seen only through it.
+    Lens {
+        lens: Lens,
+        content: Rc<Vec<DrawOp>>,
+    },
     /// Blurs what is under a bar and washes it out.
     ScrollEdge {
         rect: Rect,
@@ -56,6 +61,30 @@ pub enum DrawOp {
         color: [f32; 4],
         transform: Affine,
     },
+}
+
+impl DrawOp {
+    /// The same drawing somewhere else in the window.
+    pub(crate) fn transformed(&self, by: Affine) -> DrawOp {
+        let mut op = self.clone();
+        match &mut op {
+            DrawOp::Fill { transform, .. }
+            | DrawOp::FillRect { transform, .. }
+            | DrawOp::Stroke { transform, .. }
+            | DrawOp::Glyphs { transform, .. }
+            | DrawOp::Shadow { transform, .. }
+            | DrawOp::Image { transform, .. }
+            | DrawOp::PushClip { transform, .. }
+            | DrawOp::ScrollEdge { transform, .. } => *transform = by * *transform,
+            DrawOp::Glass(layer) => Rc::make_mut(layer).shapes.iter_mut().for_each(|s| s.transform = by * s.transform),
+            DrawOp::Lens { lens, content } => {
+                lens.transform = by * lens.transform;
+                *content = Rc::new(content.iter().map(|op| op.transformed(by)).collect());
+            }
+            DrawOp::PushOpacity(_) | DrawOp::Pop => {}
+        }
+        op
+    }
 }
 
 /// How glass changes the colours behind it. Measured from iOS 27.
@@ -66,8 +95,25 @@ pub enum GlassTone {
     Dark,
     /// Barely changes them, in either appearance.
     Clear,
-    /// Only bends them, like the lens over a control being dragged.
-    Lens,
+}
+
+/// A drop of clear glass over a control that a finger is moving.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lens {
+    /// A capsule.
+    pub rect: Rect,
+    /// Placement in the window. Scales must be the same on both axes.
+    pub transform: Affine,
+    /// From 0, which shows nothing, to 1.
+    pub strength: f32,
+    /// Whether the rim splits light into colours. Small knobs do not.
+    pub prism: bool,
+}
+impl Lens {
+    /// The window area the lens and its shadow draw in.
+    pub fn bounds(&self) -> Rect {
+        self.transform.transform_rect_bbox(self.rect).inflate(20.0, 24.0)
+    }
 }
 
 /// One or more pieces of glass that flow into each other when close.
@@ -84,6 +130,11 @@ pub struct GlassLayer {
     pub refraction: f32,
     /// Opacity of the shadow, from 0 to 1.
     pub shadow: f32,
+    /// Added brightness while the control is touched, from 0 to 1.
+    pub light: f32,
+    /// A darker capsule that marks a selection, in the first shape's
+    /// coordinates, and how visible it is.
+    pub mark: Option<(Rect, f32)>,
     pub opacity: f32,
 }
 impl GlassLayer {

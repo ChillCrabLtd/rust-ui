@@ -3,7 +3,7 @@
 use crate::gpu::Gpu;
 use bytemuck::{Pod, Zeroable};
 use rustui_core::geometry::{Affine, Rect};
-use rustui_core::scene::{GlassLayer, GlassTone};
+use rustui_core::scene::{GlassLayer, GlassTone, Lens};
 use wgpu::TextureUsages as Usage;
 
 /// Colour format of the blurred copies.
@@ -33,7 +33,25 @@ struct LayerUniform {
     count: f32,
     look: [f32; 4],
     more: [f32; 4],
+    /// Centre and half size of the selection mark.
+    mark: [f32; 4],
+    mark_opacity: f32,
+    unused: [f32; 3],
     shapes: [ShapeUniform; GlassLayer::MAX_SHAPES],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct LensUniform {
+    bounds: [f32; 4],
+    target_size: [f32; 2],
+    opacity: f32,
+    strength: f32,
+    inverse: [f32; 4],
+    offset: [f32; 2],
+    half_size: [f32; 2],
+    prism: f32,
+    unused: [f32; 3],
 }
 
 /// What a glass pass draws. Areas are in points.
@@ -66,14 +84,11 @@ impl Placed<'_> {
 /// Which of the less blurred copies glass shows: 0 is the sharpest, 2 the
 /// softest. Larger panes scatter more light.
 fn sharpness(l: &GlassLayer) -> f32 {
-    match l.tone {
-        GlassTone::Lens => return 0.0,
-        GlassTone::Clear => return 1.0,
-        _ => {}
+    if l.tone == GlassTone::Clear {
+        return 1.0;
     }
     let half = l.shapes.iter().map(|s| s.rect.width().min(s.rect.height()) / 2.0).fold(0.0, f64::max);
-    // Even small ones soften thin strokes, such as text.
-    ((half - 31.0) / 14.0).clamp(0.8, 2.0) as f32
+    ((half - 31.0) / 14.0).clamp(0.0, 2.0) as f32
 }
 
 struct Copies {
@@ -84,6 +99,8 @@ struct Copies {
     steps: Vec<Step>,
     uniforms: wgpu::BindGroup,
     results: wgpu::BindGroup,
+    /// The picture as lenses see it, and what they read; made when first needed.
+    lens: Option<(wgpu::TextureView, wgpu::BindGroup)>,
 }
 struct Step {
     pass: Pass,
@@ -97,6 +114,7 @@ struct Step {
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Pass {
+    Copy,
     Halve,
     Gauss,
 }
@@ -107,11 +125,14 @@ pub struct Glass {
     uniform_layout: wgpu::BindGroupLayout,
     source_layout: wgpu::BindGroupLayout,
     result_layout: wgpu::BindGroupLayout,
+    keep: wgpu::RenderPipeline,
     halve: wgpu::RenderPipeline,
     gauss: wgpu::RenderPipeline,
     copy: wgpu::RenderPipeline,
     glass: wgpu::RenderPipeline,
     edge: wgpu::RenderPipeline,
+    lens: wgpu::RenderPipeline,
+    format: wgpu::TextureFormat,
     layers: wgpu::Buffer,
     layer_binding: wgpu::BindGroup,
     data: Vec<u8>,
@@ -125,6 +146,7 @@ impl Glass {
             device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) })
         };
         let (blur, glass) = (shader("blur", include_str!("blur.wgsl")), shader("glass", include_str!("glass.wgsl")));
+        let lens = shader("lens", include_str!("lens.wgsl"));
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("uniforms"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -188,11 +210,14 @@ impl Glass {
         });
         let (layers, layer_binding) = layer_buffer(gpu, &uniform_layout, 16);
         Glass {
+            keep: pipeline(&blur, "screen", "copy", &source_layout, COPY, None, false),
             halve: pipeline(&blur, "screen", "halve", &source_layout, COPY, None, false),
             gauss: pipeline(&blur, "screen", "gauss", &source_layout, COPY, None, false),
             copy: pipeline(&blur, "screen", "copy", &source_layout, format, None, false),
             glass: pipeline(&glass, "pane", "glass", &result_layout, format, over, true),
             edge: pipeline(&glass, "pane", "scroll_edge", &result_layout, format, over, true),
+            lens: pipeline(&lens, "pane", "magnify", &source_layout, format, over, true),
+            format,
             gpu: gpu.clone(),
             sampler,
             uniform_layout,
@@ -237,21 +262,8 @@ impl Glass {
         if visible.is_empty() {
             return;
         }
-        let soft = visible.iter().any(|(p, _)| p.soft());
-        let picture = self.source(target);
-        for (i, step) in copies.steps.iter().enumerate().filter(|(_, s)| soft || !s.soft) {
-            let mut pass = begin(encoder, &step.to, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
-            pass.set_pipeline(if step.pass == Pass::Halve { &self.halve } else { &self.gauss });
-            pass.set_bind_group(0, &copies.uniforms, &[i as u32 * 256]);
-            pass.set_bind_group(1, step.from.as_ref().unwrap_or(&picture), &[]);
-            for (_, r) in &visible {
-                let texture = step.to.texture();
-                let area = r.inflate(MARGIN * scale, MARGIN * scale).intersect(window).scale_from_origin(1.0 / f64::from(step.shrink));
-                if scissor(&mut pass, area, texture.width(), texture.height()) {
-                    pass.draw(0..3, 0..1);
-                }
-            }
-        }
+        let areas: Vec<Rect> = visible.iter().map(|(_, r)| *r).collect();
+        self.blur(encoder, copies, target, &areas, visible.iter().any(|(p, _)| p.soft()));
         let mut pass = begin(encoder, target, wgpu::LoadOp::Load);
         pass.set_bind_group(1, &copies.results, &[]);
         for (p, r) in visible {
@@ -262,6 +274,90 @@ impl Glass {
             pass.set_bind_group(0, &self.layer_binding, &[offset]);
             if scissor(&mut pass, r, width, height) {
                 pass.draw(0..4, 0..1);
+            }
+        }
+    }
+
+    /// Draws a lens over the picture in `target`. `inside` draws what is seen
+    /// only through the lens.
+    pub fn draw_lens(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        (lens, clip, opacity): (&Lens, Rect, f32),
+        inside: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView),
+    ) {
+        let Some(copies) = &self.copies else { return };
+        let (size, scale) = (copies.size, copies.scale);
+        let window = Rect::new(0.0, 0.0, size.0.into(), size.1.into());
+        let area = lens.bounds().intersect(clip).scale_from_origin(scale).intersect(window);
+        if area.area() <= 0.0 || opacity <= 0.0 || lens.strength <= 0.0 {
+            return;
+        }
+        if copies.lens.is_none() {
+            let texture = self.gpu.texture("through the lens", size, self.format, Usage::RENDER_ATTACHMENT | Usage::TEXTURE_BINDING);
+            let view = texture.create_view(&Default::default());
+            let binding = self.source(&view);
+            if let Some(copies) = &mut self.copies {
+                copies.lens = Some((view, binding));
+            }
+        }
+        let Some(copies) = &self.copies else { return };
+        let Some((view, binding)) = &copies.lens else { return };
+        {
+            let mut pass = begin(encoder, view, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
+            pass.set_pipeline(&self.copy);
+            pass.set_bind_group(0, &self.layer_binding, &[0]);
+            pass.set_bind_group(1, &self.source(target), &[]);
+            if scissor(&mut pass, area.inflate(MARGIN * scale, MARGIN * scale).intersect(window), size.0, size.1) {
+                pass.draw(0..3, 0..1);
+            }
+        }
+        inside(encoder, view);
+        let c = (Affine::scale(scale) * lens.transform * Affine::translate(lens.rect.center().to_vec2())).inverse().as_coeffs().map(|v| v as f32);
+        let uniform = LensUniform {
+            bounds: [area.x0 as f32, area.y0 as f32, area.x1 as f32, area.y1 as f32],
+            target_size: [size.0 as f32, size.1 as f32],
+            opacity,
+            strength: lens.strength,
+            inverse: [c[0], c[1], c[2], c[3]],
+            offset: [c[4], c[5]],
+            half_size: [lens.rect.width() as f32 / 2.0, lens.rect.height() as f32 / 2.0],
+            prism: f32::from(u8::from(lens.prism)),
+            unused: [0.0; 3],
+        };
+        let offset = self.data.len() as u32;
+        self.data.extend_from_slice(bytemuck::bytes_of(&uniform));
+        self.data.resize(self.data.len().next_multiple_of(SLOT as usize), 0);
+        let mut pass = begin(encoder, target, wgpu::LoadOp::Load);
+        pass.set_pipeline(&self.lens);
+        pass.set_bind_group(0, &self.layer_binding, &[offset]);
+        pass.set_bind_group(1, binding, &[]);
+        if scissor(&mut pass, area, size.0, size.1) {
+            pass.draw(0..4, 0..1);
+        }
+    }
+
+    /// Makes the blurred copies of `areas` of a picture, given in pixels.
+    fn blur(&self, encoder: &mut wgpu::CommandEncoder, copies: &Copies, target: &wgpu::TextureView, areas: &[Rect], soft: bool) {
+        let window = Rect::new(0.0, 0.0, copies.size.0.into(), copies.size.1.into());
+        let scale = copies.scale;
+        let picture = self.source(target);
+        for (i, step) in copies.steps.iter().enumerate().filter(|(_, s)| soft || !s.soft) {
+            let mut pass = begin(encoder, &step.to, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
+            pass.set_pipeline(match step.pass {
+                Pass::Copy => &self.keep,
+                Pass::Halve => &self.halve,
+                Pass::Gauss => &self.gauss,
+            });
+            pass.set_bind_group(0, &copies.uniforms, &[i as u32 * 256]);
+            pass.set_bind_group(1, step.from.as_ref().unwrap_or(&picture), &[]);
+            for r in areas {
+                let texture = step.to.texture();
+                let area = r.inflate(MARGIN * scale, MARGIN * scale).intersect(window).scale_from_origin(1.0 / f64::from(step.shrink));
+                if scissor(&mut pass, area, texture.width(), texture.height()) {
+                    pass.draw(0..3, 0..1);
+                }
             }
         }
     }
@@ -291,7 +387,7 @@ impl Glass {
             let size = (size.0.div_ceil(shrink), size.1.div_ceil(shrink));
             self.gpu.texture(label, size, COPY, Usage::RENDER_ATTACHMENT | Usage::TEXTURE_BINDING).create_view(&Default::default())
         };
-        let (half, quarter, eighth) = (view("half", 2), view("quarter", 4), view("eighth", 8));
+        let (full, half, quarter, eighth) = (view("full", 1), view("half", 2), view("quarter", 4), view("eighth", 8));
         let (soft, soft_across, wide_across) = (view("soft", 4), view("soft across", 4), view("wide across", 8));
         // Standard deviations, in points, of the two wide blurs.
         let (soft_sigma, wide_sigma) = (3.4 * scale / 4.0, 12.0 * scale / 8.0);
@@ -304,6 +400,7 @@ impl Glass {
             uniforms.push(u);
             steps.push(Step { pass, shrink, to: to.clone(), from: from.map(|v| self.source(v)), soft });
         };
+        step(Pass::Copy, 1, None, &full, (1.0, 1.0), 1.0, false);
         step(Pass::Halve, 2, None, &half, (1.0, 1.0), 1.0, false);
         step(Pass::Halve, 4, Some(&half), &quarter, (1.0, 1.0), 1.0, false);
         step(Pass::Gauss, 4, Some(&quarter), &soft_across, (1.0, 0.0), soft_sigma, true);
@@ -320,18 +417,23 @@ impl Glass {
             mapped_at_creation: false,
         });
         self.gpu.queue.write_buffer(&buffer, 0, bytes);
-        let views = [&half, &quarter, &soft, &eighth];
-        let sampler = wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Sampler(&self.sampler) };
-        let textures = views.iter().zip(1..).map(|(v, binding)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) });
-        let entries: Vec<_> = std::iter::once(sampler).chain(textures).collect();
         Copies {
             size,
             scale,
             steps,
             uniforms: uniform_binding(&self.gpu, &self.uniform_layout, &buffer, 16),
-            results: device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("blurred"), layout: &self.result_layout, entries: &entries }),
+            results: results(&self.gpu, &self.result_layout, &self.sampler, [&full, &quarter, &soft, &eighth]),
+            lens: None,
         }
     }
+}
+
+/// Binds the textures that glass reads, from sharp to blurred.
+fn results(gpu: &Gpu, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler, views: [&wgpu::TextureView; 4]) -> wgpu::BindGroup {
+    let sampler = wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Sampler(sampler) };
+    let textures = views.into_iter().zip(1..).map(|(v, binding)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) });
+    let entries: Vec<_> = std::iter::once(sampler).chain(textures).collect();
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("blurred"), layout, entries: &entries })
 }
 
 fn layer_buffer(gpu: &Gpu, layout: &wgpu::BindGroupLayout, count: u64) -> (wgpu::Buffer, wgpu::BindGroup) {
@@ -394,7 +496,12 @@ fn uniform(p: &Placed, area: Rect, size: (u32, u32), scale: f64) -> LayerUniform
             let shapes = &l.shapes[..l.shapes.len().min(GlassLayer::MAX_SHAPES)];
             u.count = shapes.len() as f32;
             u.look = [l.blend as f32, l.clarity, l.refraction, l.shadow];
-            u.more = [p.opacity * l.opacity, l.tone as u8 as f32, sharpness(l), 0.0];
+            u.more = [p.opacity * l.opacity, l.tone as u8 as f32, sharpness(l), l.light];
+            if let (Some((r, opacity)), Some(s)) = (l.mark, shapes.first()) {
+                let c = r.center() - s.rect.center();
+                u.mark = [c.x as f32, c.y as f32, r.width() as f32 / 2.0, r.height() as f32 / 2.0];
+                u.mark_opacity = opacity;
+            }
             for (to, s) in u.shapes.iter_mut().zip(shapes) {
                 let half = (s.rect.width() / 2.0, s.rect.height() / 2.0);
                 let shortest = half.0.min(half.1).max(0.01);

@@ -299,6 +299,9 @@ impl Node {
         self.el.first_baseline(self, size, cx)
     }
 
+    pub(crate) fn bar_slot(&self) -> Option<crate::views::Slot> {
+        self.el.bar_slot()
+    }
     pub(crate) fn wears_glass(&self) -> bool {
         self.el.wears_glass() || matches!(&self.children[..], [first, ..] if self.el.is_modifier() && first.wears_glass())
     }
@@ -521,6 +524,10 @@ pub(crate) trait Element: 'static {
     /// Whether the view is a piece of glass of its own, which bars leave alone.
     fn wears_glass(&self) -> bool {
         false
+    }
+    /// Where a toolbar puts the view.
+    fn bar_slot(&self) -> Option<crate::views::Slot> {
+        None
     }
     fn is_spacer(&self) -> bool {
         false

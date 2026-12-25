@@ -33,9 +33,10 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
     // Scrolling content behaves like a stack along the other axis.
     let kids = cx.with_env(|e| e.stack = Some(this.axis), |cx| cx.collect("s", |cx| super::VStack(this.content).build(cx)));
     let bar = cx.env.nav.as_ref().filter(|_| this.axis == Axis::Vertical).map(|n| n.info.clone());
+    let folding = cx.env.folding.clone().filter(|_| this.axis == Axis::Vertical);
     let dark = cx.env.scheme == crate::style::ColorScheme::Dark;
     let backdrop = cx.env.backdrop.resolve(cx.env.scheme);
-    cx.push(ScrollEl { axis: this.axis, state, indicators: this.indicators, bar, dark, backdrop }, kids);
+    cx.push(ScrollEl { axis: this.axis, state, indicators: this.indicators, bar, folding, dark, backdrop }, kids);
 });
 
 /// Position and momentum along one axis, in points.
@@ -162,6 +163,8 @@ pub(crate) struct ScrollEl {
     indicators: bool,
     /// The navigation bar that reacts to this view's position.
     bar: Option<Rc<super::NavInfo>>,
+    /// The tab bar that folds as this view scrolls down.
+    folding: Option<Rc<super::Folding>>,
     dark: bool,
     /// The page's background.
     backdrop: [f32; 4],
@@ -223,6 +226,9 @@ impl Element for ScrollEl {
         if let Some(bar) = &self.bar {
             bar.scroll.set(offset);
             bar.backdrop.set(self.backdrop);
+        }
+        if let Some(f) = &self.folding {
+            f.scrolled(offset, self.state.max.get());
         }
         let (top, bottom) = self.state.insets.get();
         let clip = Rect::new(0.0, -top, cx.size.width, cx.size.height + bottom);

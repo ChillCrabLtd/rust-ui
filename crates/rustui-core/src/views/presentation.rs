@@ -4,7 +4,7 @@ use super::shapes::{smooth_rect, solid};
 use super::*;
 use crate::animation::Animation;
 use crate::element::{set_focus, *};
-use crate::env::Dismiss;
+use crate::env::{Dismiss, Rows};
 use crate::geometry::*;
 use crate::state::{Binding, invalidate, request_repaint};
 use crate::style::*;
@@ -37,7 +37,7 @@ const FLOAT: f64 = 8.0;
 
 const OPEN: Animation = Animation::spring(0.45, 1.0);
 
-struct Presented {
+pub(crate) struct Presented {
     shown: Cell<bool>,
     progress: Cell<Tween>,
     /// Distance the sheet has been pulled down.
@@ -50,7 +50,7 @@ impl Default for Presented {
 }
 impl Presented {
     /// Follows the binding; returns whether anything is still on screen.
-    fn sync(&self, wanted: bool, animation: Animation) -> bool {
+    pub fn sync(&self, wanted: bool, animation: Animation) -> bool {
         if self.shown.replace(wanted) != wanted {
             let mut t = self.progress.get();
             t.retarget(if wanted { 1.0 } else { 0.0 }, animation);
@@ -60,7 +60,10 @@ impl Presented {
         }
         wanted || self.progress.get().value().1
     }
-    fn step(&self, cx: &mut PaintCx) -> f64 {
+    pub fn is_open(&self) -> bool {
+        self.shown.get() || self.progress.get().value().1
+    }
+    pub fn step(&self, cx: &mut PaintCx) -> f64 {
         let (p, moving) = self.progress.get().value();
         cx.animating |= moving;
         if !moving && !self.shown.get() {
@@ -235,49 +238,68 @@ impl AlertButton {
     pub fn destructive(title: impl ToString, action: impl Fn() + 'static) -> Self {
         AlertButton { destructive: true, ..Self::new(title, action) }
     }
+    pub(crate) fn view(self) -> AnyView {
+        let action = self.action;
+        let button = Button(self.title, move || action());
+        AnyView::new(if self.destructive { button.destructive() } else { button })
+    }
 }
 
-pub(crate) struct AlertContent {
-    pub title: String,
-    pub message: String,
-    pub buttons: Vec<AlertButton>,
+/// The title, message and buttons of an alert or dialog.
+pub(crate) fn dialog(title: String, message: impl View, actions: impl View, stacked: bool) -> impl View {
+    let message = VStack(message).font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY);
+    let heading = VStack((Text(title).font(Font::HEADLINE), message)).alignment(HorizontalAlignment::LEADING).spacing(7.0);
+    let heading = heading.frame(Frame::new().max_width(f64::INFINITY).alignment(Alignment::LEADING)).padding((Edge::HORIZONTAL, 14.0));
+    VStack((heading, Actions { content: actions, stacked })).spacing(19.0).padding(16.0).padding((Edge::TOP, 7.7))
 }
 
-pub(crate) fn build_alert(cx: &mut BuildCx, binding: Binding<bool>, mut alert: AlertContent) {
+/// Two buttons share a line unless `stacked`; more get a line each.
+struct Actions<C> {
+    content: C,
+    stacked: bool,
+}
+primitive!([C: View] Actions<C>, |this, cx| {
+    let kids = cx.collect("actions", |cx| this.content.build(cx));
+    cx.push(ActionsEl { across: kids.len() == 2 && !this.stacked }, kids);
+});
+struct ActionsEl {
+    across: bool,
+}
+impl ActionsEl {
+    const GAP: f64 = 8.0;
+    fn cell(&self, n: &Node, width: f64) -> Proposal {
+        let count = if self.across { n.children.len() as f64 } else { 1.0 };
+        Proposal::new((width - Self::GAP * (count - 1.0)) / count, None)
+    }
+}
+impl Element for ActionsEl {
+    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
+        let width = p.width.unwrap_or(208.0);
+        let q = self.cell(n, width);
+        let heights = n.children.iter().map(|c| c.measure(q, cx).height);
+        let gaps = Self::GAP * n.children.len().saturating_sub(1) as f64;
+        Size::new(width, if self.across { heights.fold(0.0, f64::max) } else { heights.sum::<f64>() + gaps })
+    }
+    fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
+        let q = self.cell(n, size.width);
+        let mut at = Point::ZERO;
+        for c in &mut n.children {
+            let s = c.measure(q, cx);
+            c.place(at, q, cx);
+            if self.across { at.x += s.width + Self::GAP } else { at.y += s.height + Self::GAP }
+        }
+    }
+}
+
+pub(crate) fn build_alert(cx: &mut BuildCx, binding: Binding<bool>, title: String, actions: impl View, message: impl View) {
     let state = cx.local(Presented::default);
     if !state.sync(binding.get(), Animation::ease_out(0.2)) {
         return;
     }
-    if alert.buttons.is_empty() {
-        alert.buttons.push(AlertButton::cancel("OK"));
-    }
-    let side_by_side = alert.buttons.len() == 2;
-    let buttons: Vec<AnyView> = alert
-        .buttons
-        .into_iter()
-        .map(|b| {
-            let (binding, action) = (binding.clone(), b.action);
-            let color = if b.destructive { Color::RED } else { Color::PRIMARY };
-            let label = Text(b.title).font_weight(FontWeight::MEDIUM).foreground_style(color).line_limit(1);
-            let style = ButtonStyle::custom(|c| {
-                let fill = if c.is_pressed { Color::FILL.opacity(1.8) } else { Color::FILL };
-                c.label.background(Capsule().fill(fill))
-            });
-            let action = move || {
-                binding.set(false);
-                action();
-            };
-            AnyView::new(Button(label.frame(Frame::new().max_width(f64::INFINITY).height(48)), action).button_style(style))
-        })
-        .collect();
-    let message = (!alert.message.is_empty()).then(|| Text(alert.message).font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY));
-    let heading = VStack((Text(alert.title).font(Font::HEADLINE), message)).alignment(HorizontalAlignment::LEADING).spacing(7.0);
-    let heading = heading.frame(Frame::new().max_width(f64::INFINITY).alignment(Alignment::LEADING)).padding((Edge::HORIZONTAL, 14.0));
-    let row = if side_by_side { AnyView::new(HStack(buttons).spacing(8.0)) } else { AnyView::new(VStack(buttons).spacing(8.0)) };
-    let panel = VStack((heading, row)).spacing(19.0).padding(16.0).padding((Edge::TOP, 7.7)).frame(Frame::new().width(320));
-    let panel = GlassPanel(panel);
-    let env = Rc::new(cx.env.detached(Dismiss(None)));
-    let outer = std::mem::replace(&mut cx.env, env);
+    let panel = GlassPanel(dialog(title, message, actions, false).frame(Frame::new().width(320)));
+    let mut env = cx.env.detached(Dismiss(None));
+    env.rows = Rows::Dialog(Rc::new(move || binding.set(false)));
+    let outer = std::mem::replace(&mut cx.env, Rc::new(env));
     let kids = cx.collect("alert", |cx| panel.build(cx));
     cx.env = outer;
     let node = Node::new(cx.id, AlertEl(state), kids);
@@ -308,7 +330,8 @@ impl Element for AlertEl {
         for c in &mut n.children {
             let p = Proposal::exact(size);
             let s = c.measure(p, cx);
-            c.place(Alignment::CENTER.offset(size, s), p, cx);
+            let area = cx.safe;
+            c.place(area.origin() + Alignment::CENTER.offset(area.size(), s).to_vec2(), p, cx);
         }
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {

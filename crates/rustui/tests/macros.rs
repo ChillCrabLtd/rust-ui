@@ -4,7 +4,7 @@ use rustui::Snapshot;
 use rustui::geometry::Point;
 use rustui::host::{Host, NextFrame};
 use rustui::prelude::*;
-use rustui::scene::{DrawOp, Scene};
+use rustui::scene::DrawOp;
 
 fn show<V: View>(root: impl Fn() -> V + 'static) -> Host {
     let mut h = Snapshot::default().host(root);
@@ -17,11 +17,9 @@ fn settle(h: &mut Host, from: f64) {
         t += 1.0 / 60.0;
     }
 }
-fn ops(scene: &Scene) -> Vec<String> {
+fn ops(ops: &[DrawOp]) -> Vec<String> {
     let c = |c: &[f32; 4]| c.map(|v| (v * 255.0).round() as u8);
-    scene
-        .ops
-        .iter()
+    ops.iter()
         .map(|op| match op {
             DrawOp::Fill { path, brush, transform } => format!("fill {:?} {brush:?} {transform:?}", path.elements()),
             DrawOp::FillRect { rect, color, transform } => format!("rect {rect:?} {:?} {transform:?}", c(color)),
@@ -32,6 +30,7 @@ fn ops(scene: &Scene) -> Vec<String> {
             DrawOp::PushClip { path, transform } => format!("clip {:?} {transform:?}", path.elements()),
             DrawOp::PushOpacity(a) => format!("opacity {a}"),
             DrawOp::Pop => "pop".into(),
+            DrawOp::Lens { lens, content } => format!("{lens:?} {:?}", self::ops(content)),
             DrawOp::Glass(layer) => format!("{layer:?}"),
             DrawOp::ScrollEdge { rect, transform, .. } => format!("scroll edge {rect:?} {transform:?}"),
         })
@@ -40,7 +39,7 @@ fn ops(scene: &Scene) -> Vec<String> {
 #[track_caller]
 fn same<A: View, B: View>(a: impl Fn() -> A + 'static, b: impl Fn() -> B + 'static) {
     let (mut a, mut b) = (show(a), show(b));
-    let (a, b) = (ops(a.frame(9.0).0), ops(b.frame(9.0).0));
+    let (a, b) = (ops(&a.frame(9.0).0.ops), ops(&b.frame(9.0).0.ops));
     assert!(a.len() > 1, "nothing was drawn");
     assert_eq!(a, b);
 }
@@ -223,8 +222,8 @@ fn property_wrappers_connect_actions_to_text() {
     press(&mut h, 75.0);
     press(&mut h, 133.0);
     assert_eq!(total.get(), 59);
-    let drawn = ops(h.frame(99.0).0);
-    let text = |s: &'static str| ops(show(move || Text(s)).frame(1.0).0).into_iter().find(|o| o.starts_with("text")).map(|o| o.matches("Glyph").count());
+    let drawn = ops(&h.frame(99.0).0.ops);
+    let text = |s: &'static str| ops(&show(move || Text(s)).frame(1.0).0.ops).into_iter().find(|o| o.starts_with("text")).map(|o| o.matches("Glyph").count());
     let longest = drawn.iter().filter(|o| o.starts_with("text")).map(|o| o.matches("Glyph").count()).max();
     assert_eq!(longest, text("T/T/29/true"));
 }
@@ -232,4 +231,29 @@ fn property_wrappers_connect_actions_to_text() {
 #[test]
 fn braces_can_be_escaped() {
     same(|| ui! { Text("{{x}} {1 + 1}") }, || Text("{x} 2"));
+}
+
+#[test]
+fn menus_and_dialogs_read_like_swift() {
+    let open = State::new(false);
+    same(
+        move || {
+            ui! {
+                VStack {
+                    Menu("More") { Button("Copy", systemImage: "doc.on.doc") {} }
+                    Text("Ask").padding(4).background(.yellow, in: .rect(cornerRadius: 8))
+                        .confirmationDialog("Sure?", isPresented: open, titleVisibility: .visible) {
+                            Button("Delete", role: .destructive) {}
+                        } message: {
+                            Text("Really?")
+                        }
+                }
+            }
+        },
+        move || {
+            let ask = Text("Ask").padding(4).background(GlassOutline::rect(8).fill(Color::YELLOW));
+            let ask = ask.confirmation_dialog("Sure?", open, Button("Delete", || {}).destructive(), Text("Really?"));
+            VStack((Menu("More", Button(Label("Copy", "doc.on.doc"), || {})), ask))
+        },
+    );
 }

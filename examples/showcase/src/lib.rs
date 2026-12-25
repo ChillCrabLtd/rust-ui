@@ -1,5 +1,8 @@
 //! A tour of rustui, and the app used to check it on devices.
 
+mod glass;
+
+use glass::{GlassTour, SearchScreen};
 use rustui::prelude::*;
 
 rustui::app!(Showcase());
@@ -10,6 +13,9 @@ pub struct Showcase {
     tab: usize,
     #[state(false)]
     dark: bool,
+    /// Whether something plays above the tab bar.
+    #[state(false)]
+    player: bool,
 }
 
 impl View for Showcase {
@@ -19,9 +25,36 @@ impl View for Showcase {
                 HomeScreen().tabItem("Home", systemImage: "house.fill")
                 ControlsScreen().tabItem("Controls", systemImage: "square.grid.2x2")
                 AnimationScreen().tabItem("Motion", systemImage: "bolt.fill")
-                SettingsScreen($dark).tabItem("Settings", systemImage: "gearshape")
+                SettingsScreen($dark, $player).tabItem("Settings", systemImage: "gearshape")
+                Tab(role: .search) { NavigationStack { SearchScreen() } }
             }
+            .tabBarMinimizeBehavior(.onScrollDown)
+            .tabViewBottomAccessory(isEnabled: self.player.get()) { NowPlaying() }
             .preferredColorScheme(self.dark.get().then_some(ColorScheme::Dark))
+        }
+    }
+}
+
+/// Sits above the tab bar, and beside it once that has folded.
+#[view]
+struct NowPlaying {
+    #[state(true)]
+    playing: bool,
+}
+
+impl View for NowPlaying {
+    fn body(self) -> impl View {
+        ui! {
+            HStack(spacing: 12) {
+                Image(systemName: "music.note").foregroundStyle(.pink)
+                Text("Now playing").font(.subheadline.weight(.semibold)).lineLimit(1)
+                Spacer()
+                Button { self.playing.toggle() } label: {
+                    Image(systemName: if self.playing.get() { "pause.fill" } else { "play.fill" })
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 18)
         }
     }
 }
@@ -74,7 +107,7 @@ impl View for HomeScreen {
                 .navigationTitle("RustUI")
                 .toolbar {
                     NavigationLink(Image(systemName: "bell")) { Text("Nothing new.").navigationTitle("Inbox") }
-                    NavigationLink(Image(systemName: "sparkles")) { GlassScreen() }
+                    NavigationLink(Image(systemName: "sparkles")) { GlassTour() }
                 }
             }
         }
@@ -232,52 +265,6 @@ impl View for LayoutDemo {
                 }
             }
             .padding(20)
-        }
-    }
-}
-
-// Liquid Glass
-
-#[view]
-struct GlassScreen {
-    #[state(false)]
-    apart: bool,
-}
-
-impl View for GlassScreen {
-    fn body(self) -> impl View {
-        let gap = if self.apart.get() { 72.0 } else { 8.0 };
-        ui! {
-            ZStack {
-                Backdrop()
-                VStack(spacing: 22) {
-                    Text("Regular glass").font(.title2).padding().glassEffect(.regular.interactive())
-                    Text("Clear glass").font(.title2).padding().glassEffect(.clear.interactive())
-                    Text("Tinted glass").font(.title2).padding().glassEffect(.regular.tint(.blue).interactive())
-                    Text("A card of glass").font(.title2).frame(width: 300, height: 120).glassEffect(.regular, in: .rect(cornerRadius: 28))
-                    GlassEffectContainer(spacing: 40) {
-                        HStack(spacing: gap) {
-                            Image(systemName: "pencil").frame(width: 64, height: 64).glassEffect()
-                            Image(systemName: "trash").frame(width: 64, height: 64).glassEffect()
-                        }
-                    }
-                    .onTapGesture { withAnimation(.bouncy) { self.apart.toggle() } }
-                    HStack {
-                        Button("Glass") {}.buttonStyle(.glass)
-                        Button("Prominent") {}.buttonStyle(.glassProminent)
-                    }
-                    HStack {
-                        Button("Bordered") {}.buttonStyle(.bordered)
-                        Button("Bordered P") {}.buttonStyle(.borderedProminent)
-                    }
-                    HStack {
-                        Button("Large") {}.buttonStyle(.glass).controlSize(.large)
-                        Button("Small") {}.buttonStyle(.glass).controlSize(.small)
-                    }
-                }
-            }
-            .navigationTitle("Liquid Glass")
-            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }
@@ -467,6 +454,8 @@ impl View for AnimationScreen {
 struct SettingsScreen {
     #[binding]
     dark: bool,
+    #[binding]
+    player: bool,
     #[state(false)]
     notifications: bool,
 }
@@ -491,9 +480,11 @@ impl View for SettingsScreen {
                     }
                     Section("Appearance") {
                         Toggle(isOn: $dark) { SettingLabel("Always dark", "moon.fill", Color::INDIGO) }
+                        Toggle(isOn: $player) { SettingLabel("Player above the tab bar", "play.fill", Color::PINK) }
                         Toggle(isOn: $notifications) { SettingLabel("Notifications", "bell.fill", Color::RED) }
                     }
                     Section("More") {
+                        NavigationLink(SettingLabel("Liquid Glass", "sparkles", Color::TEAL)) { GlassTour() }
                         NavigationLink(SettingLabel("Icons", "star.fill", Color::ORANGE)) { IconGallery() }
                         NavigationLink(SettingLabel("Privacy", "lock.fill", Color::BLUE)) {
                             Text("Nothing leaves this device.").navigationTitle("Privacy")

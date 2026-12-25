@@ -474,7 +474,7 @@ fn a_toggle_follows_the_finger_and_decides_when_it_lifts() {
     };
     drag(&mut h, 15.0, 1.0);
     // The lens is centred between the ends: 239 + 2 + 15 + half of 37.
-    let lens = glass(&mut h, 1.6)[0].shapes[0].rect.center().x;
+    let lens = lenses(&mut h, 1.6)[0].rect.center().x;
     assert!((lens - 35.5).abs() < 0.5, "{lens}");
     assert!(!on.get());
     h.pointer_up(Point::new(270.0, 300.0), 1.7);
@@ -488,7 +488,7 @@ fn a_toggle_follows_the_finger_and_decides_when_it_lifts() {
         t += 1.0 / 60.0;
         assert!(t < 8.0, "the knob must settle");
     }
-    assert!(glass(&mut h, t).is_empty(), "at rest the knob is not glass");
+    assert!(lenses(&mut h, t).is_empty(), "at rest the knob is not glass");
 }
 
 #[test]
@@ -729,6 +729,37 @@ fn glass(h: &mut Host, t: f64) -> Vec<Rc<GlassLayer>> {
     layers.collect()
 }
 
+fn lenses(h: &mut Host, t: f64) -> Vec<crate::scene::Lens> {
+    let lens = |op: &DrawOp| if let DrawOp::Lens { lens, .. } = op { Some(*lens) } else { None };
+    h.frame(t).0.ops.iter().filter_map(lens).collect()
+}
+
+#[test]
+fn the_lens_of_a_tab_bar_flies_to_the_finger_and_back() {
+    let tab = State::new(0usize);
+    let mut h = host(move || TabView((Text("A").tab_item("A", "star"), Text("B").tab_item("B", "star"))).selection(tab));
+    h.frame(0.5);
+    assert!(lenses(&mut h, 0.6).is_empty());
+    let bar = glass(&mut h, 0.6)[0].shapes[0].clone();
+    let at = |x: f64| bar.transform * Point::new(x, bar.rect.center().y);
+    let settle = |h: &mut Host, from: f64| {
+        (0..60).for_each(|i| {
+            h.frame(from + f64::from(i) / 60.0);
+        })
+    };
+    h.pointer_down(at(bar.rect.x1 - 40.0), 1.0);
+    settle(&mut h, 1.0);
+    assert!(lenses(&mut h, 2.0)[0].rect.center().x > bar.rect.center().x, "it does not wait for the finger to lift");
+    assert_eq!(tab.get(), 0);
+    h.pointer_cancel();
+    settle(&mut h, 2.0);
+    settle(&mut h, 3.0);
+    assert!(lenses(&mut h, 4.0).is_empty(), "it settles back");
+    h.pointer_down(at(bar.rect.x1 - 40.0), 5.0);
+    h.pointer_up(at(bar.rect.x1 - 40.0), 5.1);
+    assert_eq!(tab.get(), 1);
+}
+
 #[test]
 fn a_container_draws_its_glass_as_one_layer_below_the_content() {
     let piece = || Text("A").padding(20.0).glass_effect(Glass::REGULAR, Capsule());
@@ -824,4 +855,153 @@ fn background_work_reports_back_on_the_main_thread() {
         assert!(t < 10.0, "the result never arrived");
     }
     assert_eq!(result.get(), 42);
+}
+
+#[test]
+fn a_menu_opens_from_its_button_and_runs_what_is_chosen() {
+    let chosen = State::new(0);
+    let mut h = host(move || {
+        let items = (Button(Label("One", "star"), move || chosen.set(1)), Divider(), Button("Two", move || chosen.set(2)).destructive());
+        VStack((Menu("Open", items), Spacer()))
+    });
+    h.frame(0.1);
+    let at = leaves(&h)[0].center();
+    tap(&mut h, at.x, at.y, 0.2);
+    h.frame(1.5);
+    assert_eq!(glass(&mut h, 1.5).len(), 1);
+    let pane = glass(&mut h, 1.5)[0].shapes[0].rect;
+    assert_eq!((pane.width(), pane.height()), (250.0, 10.0 + 42.0 + 22.0 + 42.0 + 10.0));
+    tap(&mut h, pane.center().x, pane.y1 - 30.0, 2.0);
+    assert_eq!(chosen.get(), 2);
+    h.frame(2.1);
+    h.frame(4.0);
+    assert!(glass(&mut h, 4.1).is_empty(), "choosing closes the menu");
+}
+
+#[test]
+fn a_tap_outside_closes_a_popover_without_reaching_the_screen() {
+    let (open, taps) = (State::new(false), State::new(0));
+    let mut h = host(move || {
+        let label = Text("Here").popover(open, Text("Pane").padding(20.0));
+        VStack((label, Spacer(), Button("Below", move || taps.set(taps.get() + 1))))
+    });
+    h.frame(0.1);
+    open.set(true);
+    h.frame(0.2);
+    h.frame(1.5);
+    let layer = glass(&mut h, 1.5)[0].clone();
+    assert_eq!(layer.shapes.len(), 2, "the pane and its arrow");
+    tap(&mut h, 150.0, 590.0, 2.0);
+    assert_eq!((open.get(), taps.get()), (false, 0));
+}
+
+#[test]
+fn a_context_menu_lifts_the_view_that_is_held() {
+    let mut h = host(|| VStack((Spacer(), Text("Hold").padding(10.0).context_menu(Button("Copy", || {})), Spacer())));
+    h.frame(0.1);
+    h.pointer_down(Point::new(150.0, 300.0), 1.0);
+    h.frame(1.6);
+    h.pointer_up(Point::new(150.0, 300.0), 1.7);
+    h.frame(3.0);
+    let scale = |op: &DrawOp| if let DrawOp::Glyphs { transform, .. } = op { Some(transform.as_coeffs()[0]) } else { None };
+    let scales: Vec<f64> = h.frame(3.0).0.ops.iter().filter_map(scale).collect();
+    assert!(scales.iter().any(|s| (s - 1.15).abs() < 0.01), "{scales:?}");
+    assert_eq!(glass(&mut h, 3.1).len(), 1);
+}
+
+#[test]
+fn toolbar_items_go_to_their_places() {
+    let mut h = host(|| {
+        let item = |s: &'static str, p: ToolbarItemPlacement| ToolbarItem(Text(s)).placement(p);
+        let items = (
+            item("L", ToolbarItemPlacement::TopBarLeading),
+            item("T", ToolbarItemPlacement::TopBarTrailing),
+            item("B", ToolbarItemPlacement::BottomBar),
+            ToolbarSpacer(SpacerSizing::Flexible).placement(ToolbarItemPlacement::BottomBar),
+            item("C", ToolbarItemPlacement::BottomBar),
+        );
+        NavigationStack(Color::BLUE.toolbar(items))
+    });
+    h.frame(1.0);
+    let panes: Vec<Rect> = glass(&mut h, 1.0).iter().map(|l| l.shapes[0].transform.transform_rect_bbox(l.shapes[0].rect)).collect();
+    let find = |x: f64, y: f64| panes.iter().any(|r| (r.center().x - x).abs() < 40.0 && (r.center().y - y).abs() < 30.0);
+    assert_eq!(panes.len(), 4, "{panes:?}");
+    assert!(find(40.0, 22.0) && find(260.0, 22.0) && find(40.0, 568.0) && find(260.0, 568.0), "{panes:?}");
+}
+
+#[test]
+fn a_search_replaces_the_bar_until_it_ends() {
+    let text = State::new(String::new());
+    let mut h = host(move || NavigationStack(Color::BLUE.navigation_title("Title").searchable(text, "Find")));
+    h.frame(0.5);
+    let field = glass(&mut h, 0.5)[0].shapes[0].clone();
+    let at = field.transform * field.rect.center();
+    // Near the edge of the glass, not on the text.
+    tap(&mut h, at.x, at.y + 18.0, 1.0);
+    h.set_keyboard_height(200.0);
+    h.frame(1.1);
+    h.frame(3.0);
+    assert!(h.wants_keyboard());
+    let panes = glass(&mut h, 3.0);
+    assert_eq!(panes.len(), 2, "the field and the button that ends the search");
+    let bottom = panes.iter().map(|l| l.shapes[0].transform.transform_rect_bbox(l.shapes[0].rect).y1).fold(0.0, f64::max);
+    assert!((bottom - 392.0).abs() < 1.0, "it sits on the keyboard: {bottom}");
+    text.set(String::from("abc"));
+    h.frame(3.1);
+    let end = panes[1].shapes[0].transform * panes[1].shapes[0].rect.center();
+    tap(&mut h, end.x, end.y, 3.2);
+    assert!(text.get().is_empty() && !h.wants_keyboard());
+}
+
+#[test]
+fn a_tab_bar_folds_on_the_way_down_and_opens_on_the_way_up() {
+    let mut h = host(|| {
+        let page = || ScrollView(Color::BLUE.frame(Frame::new().height(5000)));
+        TabView((Tab("A", "star", page()), Tab("B", "star", page()), Tab("Search", "magnifyingglass", page()).searches()))
+            .tab_bar_minimize_behavior(TabBarMinimizeBehavior::OnScrollDown)
+    });
+    let settle = |h: &mut Host, t: f64| {
+        (0..90).for_each(|i| {
+            h.frame(t + f64::from(i) / 60.0);
+        })
+    };
+    settle(&mut h, 0.0);
+    assert_eq!(glass(&mut h, 1.5)[0].shapes.len(), 1);
+    h.wheel(Point::new(150.0, 200.0), Vec2::new(0.0, -200.0), 2.0);
+    settle(&mut h, 2.0);
+    let layer = glass(&mut h, 3.5)[0].clone();
+    assert_eq!(layer.shapes.iter().map(|s| s.rect.width()).collect::<Vec<_>>(), [48.0, 48.0]);
+    h.wheel(Point::new(150.0, 200.0), Vec2::new(0.0, 60.0), 4.0);
+    settle(&mut h, 4.0);
+    assert_eq!(glass(&mut h, 5.5)[0].shapes.len(), 1);
+}
+
+#[test]
+fn glass_that_appears_flows_out_of_its_neighbour() {
+    let more = State::new(false);
+    let mut h = host(move || {
+        let piece = || Color::CLEAR.frame(Frame::new().width(60).height(60)).glass_effect(Glass::REGULAR, Capsule());
+        GlassEffectContainer(HStack((piece(), more.get().then(piece))).spacing(20)).spacing(30)
+    });
+    h.frame(0.5);
+    crate::state::with_animation(Animation::linear(1.0), || more.set(true));
+    h.frame(1.0);
+    let apart = |h: &mut Host, t: f64| {
+        let l = glass(h, t)[0].clone();
+        let x: Vec<f64> = l.shapes.iter().map(|s| (s.transform * s.rect.center()).x).collect();
+        x[1] - x[0]
+    };
+    assert!(apart(&mut h, 1.05) < 15.0);
+    assert!((apart(&mut h, 1.5) - 40.0).abs() < 6.0);
+    assert!((apart(&mut h, 2.5) - 80.0).abs() < 0.1);
+}
+
+#[test]
+fn a_bottom_bar_stays_above_the_tab_bar() {
+    let page = || NavigationStack(Color::BLUE.toolbar(ToolbarItem(Text("X")).placement(ToolbarItemPlacement::BottomBar)));
+    let mut h = host_with(Insets::new(0.0, 40.0, 0.0, 34.0), move || TabView((Tab("A", "star", page()), Tab("B", "star", page()))));
+    h.frame(1.0);
+    let frames: Vec<Rect> = glass(&mut h, 1.0).iter().map(|l| l.shapes[0].transform.transform_rect_bbox(l.shapes[0].rect)).collect();
+    let (item, bar) = (frames[0], frames[1]);
+    assert!((item.height() - 48.0).abs() < 0.1 && item.y1 <= bar.y0 - 7.9, "{frames:?}");
 }

@@ -44,7 +44,7 @@ fn main() {
     let dir = std::env::args().nth(1).expect("usage: snapshots <directory>");
     let dir = Path::new(&dir);
     std::fs::create_dir_all(dir).expect("the output directory can be created");
-    let tab = |i: usize| (74.0 + 84.7 * i as f64, 815.0);
+    let tab = |i: usize| (65.5 + 67.7 * i as f64, 815.0);
 
     let mut d = Device::new(ColorScheme::Light);
     d.save(dir, "home");
@@ -57,6 +57,8 @@ fn main() {
     for (scheme, name) in [(ColorScheme::Light, "glass"), (ColorScheme::Dark, "glass-dark")] {
         let mut d = Device::new(scheme);
         d.tap(363.0, 84.0);
+        d.wait(1.0);
+        d.tap(200.0, 195.0);
         d.wait(1.0);
         d.save(dir, name);
         // A finger on the middle pane, then on the tab bar.

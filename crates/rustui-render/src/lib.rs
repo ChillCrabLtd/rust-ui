@@ -13,11 +13,12 @@ pub use wgpu;
 use glass::{Glass, Pane, Placed};
 use rustui_core::geometry::{Affine, Insets, Rect, Size};
 use rustui_core::host::Host;
-use rustui_core::scene::{DrawOp, Scene};
+use rustui_core::scene::{DrawOp, Lens, Scene};
 use rustui_core::style::ColorScheme;
 use rustui_core::view::View;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::mem::ManuallyDrop;
 use vello_gpu::color::{AlphaColor, Srgb};
 use vello_gpu::kurbo::{Cap, Join, Stroke};
 use vello_gpu::peniko::{Brush, Extend, ImageData, ImageQuality, ImageSampler};
@@ -33,6 +34,8 @@ pub struct Renderer {
     /// What is below the glass being gathered, and what is above it.
     below: Canvas,
     above: Canvas,
+    /// What is seen only through a lens.
+    inside: Canvas,
     glass: Glass,
     /// Stands in for targets that shaders cannot read.
     picture: Option<wgpu::Texture>,
@@ -58,6 +61,7 @@ impl Renderer {
             resources,
             below: Canvas::new(1, 1),
             above: Canvas::new(1, 1),
+            inside: Canvas::new(1, 1),
             picture: None,
             images: HashMap::new(),
             bindings: TextureBindings::new(),
@@ -72,14 +76,14 @@ impl Renderer {
         let (Ok(w), Ok(h)) = (u16::try_from(size.0), u16::try_from(size.1)) else { return };
         if self.size != size {
             self.size = size;
-            (self.below, self.above) = (Canvas::new(w, h), Canvas::new(w, h));
+            (self.below, self.above, self.inside) = (Canvas::new(w, h), Canvas::new(w, h), Canvas::new(w, h));
             self.picture = None;
         }
         self.frame += 1;
-        self.upload_images(scene);
+        self.upload_images(&scene.ops);
 
         let target = target.create_view(&Default::default());
-        let panes = scene.ops.iter().filter(|op| matches!(op, DrawOp::Glass(_) | DrawOp::ScrollEdge { .. })).count();
+        let panes = scene.ops.iter().filter(|op| matches!(op, DrawOp::Glass(_) | DrawOp::Lens { .. } | DrawOp::ScrollEdge { .. })).count();
         self.glass.begin(panes, size, scale);
         let direct = panes == 0 || target.texture().usage().contains(Usage::TEXTURE_BINDING);
         let picture = if direct {
@@ -100,6 +104,20 @@ impl Renderer {
             let clip = open.last().map_or(window, |o| o.clip);
             let pane = match op {
                 DrawOp::Glass(layer) => Pane::Glass(layer),
+                DrawOp::Lens { lens, content } => {
+                    // Everything below has to be in the picture first.
+                    if !waiting.is_empty() {
+                        self.flush(&mut encoder, &picture, &mut first, &waiting);
+                        waiting.clear();
+                        std::mem::swap(&mut self.below, &mut self.above);
+                    }
+                    self.below.end(&open);
+                    self.flush(&mut encoder, &picture, &mut first, &[]);
+                    let opacity = open.last().map_or(1.0, |o| o.opacity);
+                    self.draw_lens(&mut encoder, &picture, (lens, clip, opacity), content, scale);
+                    self.below.begin(&open, scale);
+                    continue;
+                }
                 DrawOp::ScrollEdge { rect, color, transform } => Pane::Edge { rect: transform.transform_rect_bbox(*rect), color: *color },
                 DrawOp::PushClip { path, transform } => {
                     let area = transform.transform_rect_bbox(path.control_box());
@@ -181,8 +199,38 @@ impl Renderer {
         }
     }
 
-    fn upload_images(&mut self, scene: &Scene) {
-        for op in &scene.ops {
+    fn draw_lens(&mut self, encoder: &mut wgpu::CommandEncoder, picture: &wgpu::TextureView, placed: (&Lens, Rect, f32), content: &[DrawOp], scale: f64) {
+        self.inside.begin(&[], scale);
+        let clip = Rect::new(0.0, 0.0, f64::from(self.size.0) / scale, f64::from(self.size.1) / scale);
+        let mut layers = Vec::new();
+        for op in content {
+            match op {
+                DrawOp::PushClip { .. } | DrawOp::PushOpacity(_) => {
+                    self.inside.push(op, scale);
+                    layers.push(op);
+                }
+                DrawOp::Pop => layers.pop().into_iter().for_each(|o| self.inside.pop(o)),
+                _ => self.inside.draw(op, scale, clip, &mut self.resources, &self.images),
+            }
+        }
+        let (vello, resources, inside, bindings) = (&mut self.vello, &mut self.resources, &self.inside, &self.bindings);
+        self.glass.draw_lens(encoder, picture, placed, |encoder, view| {
+            if !inside.drawn.is_empty() {
+                let mut options = vello_gpu::RenderOptions::default();
+                options.target_init = TargetInit::SrcOver;
+                let target = vello_gpu::RenderTarget { view, depth_view: None };
+                if let Err(e) = vello.render(&inside.scene, resources, encoder, target, bindings, options) {
+                    eprintln!("rustui: part of a frame was not drawn: {e}");
+                }
+            }
+        });
+    }
+
+    fn upload_images(&mut self, ops: &[DrawOp]) {
+        for op in ops {
+            if let DrawOp::Lens { content, .. } = op {
+                self.upload_images(content);
+            }
             let DrawOp::Image { image, .. } = op else { continue };
             let id = image.data.id();
             let (gpu, frame, bindings) = (&self.gpu, self.frame, &mut self.bindings);
@@ -392,14 +440,15 @@ impl Snapshot {
     /// If the computer has no GPU, not even one in software.
     pub fn pixels(&self, host: &mut Host, time: f64) -> (u32, u32, Vec<u8>) {
         thread_local! {
-            static RENDERER: RefCell<Option<Renderer>> = const { RefCell::new(None) };
+            // Never dropped: when the thread ends, what wgpu needs for that is gone.
+            static RENDERER: RefCell<Option<ManuallyDrop<Renderer>>> = const { RefCell::new(None) };
         }
         let gpu = Gpu::headless();
         let size = ((self.size.width * self.scale) as u32, (self.size.height * self.scale) as u32);
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let target = gpu.texture("snapshot", size, format, Usage::RENDER_ATTACHMENT | Usage::TEXTURE_BINDING | Usage::COPY_SRC);
         let (scene, _) = host.frame(time);
-        RENDERER.with_borrow_mut(|r| r.get_or_insert_with(|| Renderer::new(gpu, format)).render(scene, self.scale, &target));
+        RENDERER.with_borrow_mut(|r| r.get_or_insert_with(|| ManuallyDrop::new(Renderer::new(gpu, format))).render(scene, self.scale, &target));
         (size.0, size.1, read(gpu, &target))
     }
 

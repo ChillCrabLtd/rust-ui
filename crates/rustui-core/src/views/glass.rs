@@ -6,7 +6,7 @@ use super::*;
 use crate::animation::Animation;
 use crate::element::*;
 use crate::geometry::*;
-use crate::scene::{DrawOp, GlassLayer, GlassShape, GlassTone};
+use crate::scene::{self, DrawOp, GlassLayer, GlassShape, GlassTone};
 use crate::state::{Binding, invalidate, request_repaint};
 use crate::style::*;
 use crate::view::{View, primitive};
@@ -52,6 +52,14 @@ impl GlassOutline {
         Self::Rect(corner_radius.into())
     }
 }
+impl Shape for GlassOutline {
+    fn path(&self, rect: Rect) -> BezPath {
+        match *self {
+            Self::Capsule => Capsule().path(rect),
+            Self::Rect(r) => RoundedRectangle(r).path(rect),
+        }
+    }
+}
 impl From<Capsule> for GlassOutline {
     fn from(_: Capsule) -> Self {
         Self::Capsule
@@ -76,6 +84,10 @@ pub(crate) struct Look {
     pub clarity: f32,
     pub refraction: f32,
     pub shadow: bool,
+    /// Added brightness while touched.
+    pub light: f32,
+    /// Marks the selected item of a bar.
+    pub mark: Option<(Rect, f32)>,
     pub tint: [f32; 4],
 }
 impl Look {
@@ -86,7 +98,7 @@ impl Look {
             (_, ColorScheme::Dark) => GlassTone::Dark,
         };
         let tint = glass.tint.map_or([0.0; 4], |t| t.resolve(scheme));
-        Look { tone, clarity: if glass.clear { 1.0 } else { 0.32 }, refraction: 1.0, shadow: true, tint }
+        Look { tone, clarity: if glass.clear { 1.0 } else { 0.32 }, refraction: 1.0, shadow: true, light: 0.0, mark: None, tint }
     }
     /// Sheets and alerts, which show no detail of what is behind them.
     pub fn frosted(scheme: ColorScheme) -> Self {
@@ -98,8 +110,8 @@ impl Look {
 pub(crate) enum Gathering {
     /// Every piece is drawn where it is.
     Off,
-    /// Pieces are collected instead of drawn.
-    On(Vec<(Look, GlassShape)>),
+    /// Pieces are collected instead of drawn, with how far each has appeared.
+    On(Vec<(Look, GlassShape, f64)>),
     /// Pieces were drawn already.
     Done,
 }
@@ -113,21 +125,17 @@ impl PaintCx<'_> {
         match &mut self.gathering {
             Gathering::Off => self.push_glass(look, vec![shape], 0.0),
             Gathering::On(pieces) => {
-                // Pieces that fade shrink into their neighbours instead.
-                let (scale, c) = (self.alpha.max(0.01), rect.center().to_vec2());
-                let transform = shape.transform * Affine::translate(c) * Affine::scale(scale) * Affine::translate(-c);
-                pieces.push((look, GlassShape { transform, ..shape }));
+                pieces.push((look, shape, self.alpha));
             }
             Gathering::Done => {}
         }
     }
 
-    fn push_glass(&mut self, look: Look, shapes: Vec<GlassShape>, blend: f64) {
+    pub(crate) fn push_glass(&mut self, look: Look, shapes: Vec<GlassShape>, blend: f64) {
         let height = shapes.iter().map(|s| s.rect.width().min(s.rect.height())).fold(0.0, f64::max);
         // Larger panes float higher.
         let mix = |t: f64, a: f64, b: f64| a + (b - a) * t.clamp(0.0, 1.0);
         let shadow = if height < 120.0 { mix((height - 62.0) / 58.0, 0.012, 0.055) } else { mix((height - 120.0) / 80.0, 0.055, 0.08) };
-        let shadow = if look.tone == GlassTone::Lens { 0.09 } else { shadow };
         let layer = GlassLayer {
             shapes,
             blend,
@@ -135,6 +143,8 @@ impl PaintCx<'_> {
             clarity: look.clarity,
             refraction: look.refraction,
             shadow: if look.shadow { shadow as f32 } else { 0.0 },
+            light: look.light,
+            mark: look.mark,
             opacity: 1.0,
         };
         self.scene.ops.push(DrawOp::Glass(Rc::new(layer)));
@@ -165,6 +175,19 @@ primitive!([C: View] GlassEffectContainer<C>, |this, cx| {
 struct ContainerEl {
     spacing: f64,
 }
+/// Moves pieces that are appearing or going away out of, or into, the nearest
+/// piece that stays.
+fn emerge(pieces: &mut [(Look, GlassShape, f64)]) {
+    let center = |s: &GlassShape| s.transform * s.rect.center();
+    let settled: Vec<Point> = pieces.iter().filter(|p| p.2 >= 1.0).map(|p| center(&p.1)).collect();
+    for (_, shape, shown) in pieces.iter_mut().filter(|p| p.2 < 1.0) {
+        let from = center(shape);
+        let to = settled.iter().min_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from))).copied().unwrap_or(from);
+        let (scale, c) = (shown.max(0.01), shape.rect.center().to_vec2());
+        shape.transform =
+            Affine::translate((to - from) * (1.0 - *shown)) * shape.transform * Affine::translate(c) * Affine::scale(scale) * Affine::translate(-c);
+    }
+}
 impl Element for ContainerEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         if !matches!(cx.gathering, Gathering::Off) {
@@ -178,9 +201,10 @@ impl Element for ContainerEl {
         n.paint_children(cx);
         cx.scene.ops.truncate(mark);
         cx.alpha = alpha;
-        let Gathering::On(pieces) = std::mem::replace(&mut cx.gathering, Gathering::Done) else { return };
+        let Gathering::On(mut pieces) = std::mem::replace(&mut cx.gathering, Gathering::Done) else { return };
+        emerge(&mut pieces);
         for group in pieces.chunks(GlassLayer::MAX_SHAPES) {
-            let shapes = group.iter().map(|(_, s)| s.clone()).collect();
+            let shapes = group.iter().map(|(_, s, _)| s.clone()).collect();
             cx.push_glass(group[0].0, shapes, self.spacing * 0.8);
         }
         n.paint_children(cx);
@@ -298,26 +322,55 @@ pub(crate) fn marker(cx: &mut PaintCx, rect: Rect, lift: f64, color: [f32; 4]) {
     }
 }
 
-/// A drop of clear glass that magnifies what a finger is moving over.
-pub(crate) fn lens(cx: &mut PaintCx, rect: Rect, lift: f64, grow: Vec2) {
-    if lift <= 0.01 {
-        return;
-    }
-    let r = rect.inflate(grow.x * lift, grow.y * lift);
-    let look = Look { tone: GlassTone::Lens, refraction: 0.3, ..Look::new(Glass::CLEAR, ColorScheme::Light) };
-    cx.push_opacity((lift * 1.5).min(1.0));
-    cx.glass(look, r, r.height() / 2.0, None);
+/// A drop of clear glass over what a finger is moving. `content` is painted
+/// only for the lens, and hides nothing outside it.
+pub(crate) fn lens(cx: &mut PaintCx, rect: Rect, lift: f64, prism: bool, content: impl FnOnce(&mut PaintCx)) {
+    let below = std::mem::take(&mut cx.scene.ops);
+    content(cx);
+    let content = Rc::new(std::mem::replace(&mut cx.scene.ops, below));
+    let lens = scene::Lens { rect, transform: cx.transform, strength: lift.clamp(0.0, 1.0) as f32, prism };
+    cx.scene.ops.push(DrawOp::Lens { lens, content });
+}
+
+/// Paints everywhere except in a capsule.
+fn outside(cx: &mut PaintCx, capsule: Rect, paint: impl FnOnce(&mut PaintCx)) {
+    // The hole is wound the other way than what surrounds it.
+    let mut path = cx.bounds().inflate(1000.0, 1000.0).to_path(0.1);
+    path.extend(capsule.to_rounded_rect(capsule.height() / 2.0).to_path(0.05).reverse_subpaths());
+    cx.push_clip(path);
+    paint(cx);
     cx.pop();
+}
+
+/// Labels under a [`marker`] or lens that marks the selected one. They change
+/// colour exactly at its edge, and grow by `magnify` inside the lens, which
+/// reaches `grow` beyond the pill.
+pub(crate) fn labels(cx: &mut PaintCx, pill: Rect, grow: Vec2, lift: f64, magnify: f64, plain: &[Node], selected: &[Node]) {
+    let paint = |cx: &mut PaintCx, nodes: &[Node]| nodes.iter().for_each(|n| n.paint(cx));
+    let r = pill.inflate(grow.x, grow.y);
+    if lift <= 0.01 {
+        outside(cx, r, |cx| paint(cx, plain));
+        cx.push_clip(r.to_rounded_rect(r.height() / 2.0).to_path(0.05));
+        paint(cx, selected);
+        return cx.pop();
+    }
+    let c = pill.center().to_vec2();
+    lens(cx, r, lift, true, |cx| {
+        cx.with_transform(Affine::translate(c) * Affine::scale(1.0 + magnify * lift) * Affine::translate(-c), |cx| paint(cx, selected));
+    });
+    outside(cx, r, |cx| paint(cx, plain));
 }
 
 /// The white thumb of toggles and sliders.
 pub(crate) fn knob(cx: &mut PaintCx, rect: Rect, lift: f64) {
     let fade = (1.0 - lift.clamp(0.0, 1.0)) as f32;
-    let grow = Vec2::new(9.0, 7.0);
+    let grow = Vec2::new(10.4, 7.1);
     let r = rect.inflate(grow.x * lift, grow.y * lift);
     cx.shadow(r + Vec2::new(0.0, 1.0), r.height() / 2.0, 4.0, [0.0, 0.0, 0.0, 0.12 * fade]);
     marker(cx, r, lift, [1.0; 4]);
-    lens(cx, rect, lift, grow);
+    if lift > 0.01 {
+        lens(cx, r, lift, false, |_| {});
+    }
 }
 
 /// A marker that slides between positions, and can be dragged between them, as
@@ -329,6 +382,39 @@ pub(crate) struct Slide {
     /// A finger is dragging the marker, or resting on it.
     held: Cell<bool>,
     pressed: Cell<bool>,
+    wobble: Cell<Wobble>,
+}
+/// How the lens gives when it moves: flat and wide at speed, then tall and
+/// narrow for a moment after it stops.
+#[derive(Clone, Copy, Default)]
+struct Wobble {
+    /// 1 at full speed; negative when tall.
+    stretch: f64,
+    change: f64,
+    speed: f64,
+    position: f64,
+    time: f64,
+}
+impl Wobble {
+    /// Moves on to `time`, with the marker at `position` in points.
+    fn step(&mut self, position: f64, time: f64) {
+        let dt = time - self.time;
+        if !(0.0..0.1).contains(&dt) {
+            return *self = Wobble { position, time, ..Wobble::default() };
+        }
+        if dt < 1e-4 {
+            return;
+        }
+        let speed = ((position - self.position).abs() / dt / 400.0).min(1.25);
+        self.change += 36.0 * (speed - self.speed).min(0.0);
+        let steps = (dt * 240.0).ceil();
+        let (h, w) = (dt / steps, 10.5);
+        for _ in 0..steps as u32 {
+            self.change += h * (w * w * (speed.min(1.0) - self.stretch) - 1.2 * w * self.change);
+            self.stretch += h * self.change;
+        }
+        (self.speed, self.position, self.time) = (speed, position, time);
+    }
 }
 impl Slide {
     /// Heads for `position`, unless a finger is holding the marker.
@@ -348,7 +434,7 @@ impl Slide {
         let mut t = self.lift.get();
         let to = if up { 1.0 } else { 0.0 };
         if t.to != to {
-            t.retarget(to, if up { Animation::spring(0.22, 0.9) } else { Animation::spring(0.4, 0.75) });
+            t.retarget(to, if up { Animation::spring(0.22, 0.9) } else { Animation::spring(0.3, 0.8) });
             self.lift.set(t);
         }
         request_repaint();
@@ -360,6 +446,29 @@ impl Slide {
         t.retarget(position, Animation::spring(0.12, 1.0));
         self.at.set(Some(t));
         self.raise(true);
+    }
+    /// Sends the marker to the finger at once, as in tab bars.
+    pub fn fly_to(&self, position: f64) {
+        self.held.set(true);
+        let mut t = self.at.get().unwrap_or(Tween::at(position));
+        if t.to != position {
+            t.retarget(position, Animation::spring(0.28, 1.0));
+            self.at.set(Some(t));
+        }
+        self.raise(true);
+    }
+    /// How much a lens of `height`, whose positions are `step` points apart,
+    /// grows sideways and upwards because it moves.
+    pub fn give(&self, cx: &mut PaintCx, step: f64, height: f64) -> Vec2 {
+        let mut w = self.wobble.get();
+        w.step(self.position() * step, now());
+        if w.stretch.abs() < 0.004 && w.change.abs() < 0.05 {
+            (w.stretch, w.change) = (0.0, 0.0);
+        } else {
+            cx.animating = true;
+        }
+        self.wobble.set(w);
+        Vec2::new(4.5, -3.0) * (w.stretch * height / 54.0)
     }
     pub fn release(&self) {
         self.held.set(false);
@@ -400,8 +509,9 @@ impl Choice {
         Choice { count, choose: Rc::new(move |i| selection.set(i)) }
     }
     /// Tapping or dragging across `count` cells. `position` turns a place into
-    /// a fractional index.
-    pub fn gesture(&self, slide: &Rc<Slide>, position: impl Fn(f64) -> f64 + 'static) -> Gesture {
+    /// a fractional index. With `flies`, the marker comes to a finger that
+    /// lands on another cell instead of waiting for it to lift.
+    pub fn gesture(&self, slide: &Rc<Slide>, flies: bool, position: impl Fn(f64) -> f64 + 'static) -> Gesture {
         let last = self.count.saturating_sub(1) as f64;
         let position = Rc::new(move |x: f64| position(x).clamp(0.0, last));
         let (tapped, dragged) = (self.choose.clone(), self.choose.clone());
@@ -409,6 +519,17 @@ impl Choice {
         let (a2, a3, pressed) = (a.clone(), a.clone(), slide.clone());
         Gesture {
             track: Some(Rc::new(move |p| match p {
+                Some(p) if flies => {
+                    if !pressed.pressed.replace(true) {
+                        pressed.fly_to(a3(p.x).round());
+                    }
+                }
+                None if flies => {
+                    pressed.pressed.set(false);
+                    pressed.release();
+                    // Goes back unless lifting the finger chose something.
+                    invalidate();
+                }
                 Some(p) => {
                     if (a3(p.x) - pressed.position()).abs() < 0.5 {
                         pressed.press(true);

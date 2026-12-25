@@ -14,9 +14,6 @@ impl View for Counter {
         ui! {
             VStack(spacing: 12) {
                 Text("{self.title}: {self.count}").font(.title.bold())
-                if self.count > 5 {
-                    Text("That's plenty").foregroundStyle(.secondary)
-                }
                 Button("Add one") {
                     withAnimation(.snappy) { self.count += 1 }
                 }

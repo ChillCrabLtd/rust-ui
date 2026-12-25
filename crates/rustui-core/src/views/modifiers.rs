@@ -770,7 +770,17 @@ pub trait ViewExt: View {
         let scheme = scheme.into();
         self.hook(move |cx| cx.store.preferred_scheme = scheme)
     }
-    /// Places `items` at the trailing end of the navigation bar.
+    /// Adds a search field to the page, at the bottom of the screen.
+    fn searchable(self, text: impl Into<Binding<String>>, prompt: impl ToString) -> impl View {
+        let search = toolbar::Search { text: text.into(), prompt: prompt.to_string() };
+        self.hook(move |cx| {
+            if let Some(nav) = &cx.env.nav {
+                *nav.info.search.borrow_mut() = Some(search);
+            }
+        })
+    }
+    /// Fills the page's bars. Items go to the trailing end of the navigation
+    /// bar unless a [`ToolbarItem`] says otherwise.
     fn toolbar(self, items: impl View) -> impl View {
         self.hook(move |cx| {
             if let Some(nav) = &cx.env.nav {
@@ -783,7 +793,7 @@ pub trait ViewExt: View {
         let (title, icon) = (title.to_string(), system_image.into());
         self.hook(move |cx| {
             if let Some(items) = &cx.env.tab_items {
-                items.0.borrow_mut().push((title, icon));
+                items.0.borrow_mut().push(TabItem { title, icon, searches: false });
             }
         })
     }
@@ -800,11 +810,33 @@ pub trait ViewExt: View {
             }
         })
     }
+    /// Shows a modal alert with buttons made by `actions`. Any of them closes it.
+    fn alert_with(self, title: impl ToString, is_presented: impl Into<Binding<bool>>, actions: impl View, message: impl View) -> impl View {
+        let (title, binding) = (title.to_string(), is_presented.into());
+        self.hook(move |cx| presentation::build_alert(cx, binding, title, actions, message))
+    }
+    /// Asks before doing something that matters, next to the view that asks.
+    /// Any button closes the dialog; so does a tap outside it.
+    fn confirmation_dialog(self, title: impl ToString, is_presented: impl Into<Binding<bool>>, actions: impl View, message: impl View) -> impl View {
+        popups::confirmation_dialog(self, title.to_string(), is_presented.into(), actions, message)
+    }
+    /// Shows `content` in a pane that points at this view.
+    fn popover(self, is_presented: impl Into<Binding<bool>>, content: impl View) -> impl View {
+        popups::popover(self, is_presented.into(), content)
+    }
+    /// Shows a menu when this view is held.
+    fn context_menu(self, items: impl View) -> impl View {
+        popups::context_menu(self, items)
+    }
     /// Shows a modal alert. Any button closes it.
     fn alert(self, title: impl ToString, is_presented: impl Into<Binding<bool>>, message: impl ToString, buttons: impl Into<Vec<AlertButton>>) -> impl View {
-        let alert = presentation::AlertContent { title: title.to_string(), message: message.to_string(), buttons: buttons.into() };
-        let binding = is_presented.into();
-        self.hook(move |cx| presentation::build_alert(cx, binding, alert))
+        let mut buttons: Vec<AlertButton> = buttons.into();
+        if buttons.is_empty() {
+            buttons.push(AlertButton::cancel("OK"));
+        }
+        let message = message.to_string();
+        let message = (!message.is_empty()).then(|| Text(message));
+        self.alert_with(title, is_presented, buttons.into_iter().map(AlertButton::view).collect::<Vec<_>>(), message)
     }
 }
 impl<V: View> ViewExt for V {}

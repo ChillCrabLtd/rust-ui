@@ -196,7 +196,7 @@ icons! {
     "star": STAR, "";
     "star.fill": "", STAR;
     "house": HOUSE, "";
-    "house.fill": "M3 11.5L12 4L21 11.5", "M12 5L19 10.8V20.3H14.2V14.5H9.8V20.3H5V10.8Z";
+    "house.fill": "M1.6 11.9L11.2 3.7Q12 3 12.8 3.7L22.4 11.9", "M17.3 3.6H19.4Q20 3.6 20 4.2V8.6L17.3 6.3ZM12 6.3L19.6 12.8V20.4Q19.6 22.3 17.7 22.3H14.6V15.4Q14.6 14.6 13.8 14.6H10.2Q9.4 14.6 9.4 15.4V22.3H6.3Q4.4 22.3 4.4 20.4V12.8Z";
     "bell": "M12 3.5C8.7 3.5 6.7 5.9 6.7 9.2C6.7 13.8 4.5 15.2 4.5 17H19.5C19.5 15.2 17.3 13.8 17.3 9.2C17.3 5.9 15.3 3.5 12 3.5ZM10 20C10.8 20.9 13.2 20.9 14 20", "";
     "bell.fill": "M10 20C10.8 20.9 13.2 20.9 14 20", BELL;
     "person": PERSON, "";
@@ -217,7 +217,7 @@ icons! {
     "photo": "M3.5 5H20.5V19H3.5ZM3.8 16.5L9 11.5L13 15.5L15.5 13L20.2 17.5M16.5 9V9.01", "";
     "play.fill": "", PLAY;
     "pause.fill": "", "M7 5H10.2V19H7ZM13.8 5H17V19H13.8Z";
-    "bolt.fill": "", "M13.5 2.5L5 13.5H11L10 21.5L19 10H12.8Z";
+    "bolt.fill": "", "M14.2 0.8Q15.3 0 15 1.4L13.1 9.4H19Q20.2 9.4 19.4 10.4L10 23.1Q9 24 9.3 22.7L11.2 14.1H5.1Q3.9 14.1 4.7 13.1Z";
     "cart": CART, "M10 19A1.5 1.5 0 1 1 7 19A1.5 1.5 0 1 1 10 19ZM18.5 19A1.5 1.5 0 1 1 15.5 19A1.5 1.5 0 1 1 18.5 19Z";
     "folder": FOLDER, "";
     "folder.fill": "", FOLDER;
@@ -226,8 +226,13 @@ icons! {
     "message": BUBBLE, "";
     "message.fill": "", BUBBLE;
     "wifi": "M3 9.8C8 5 16 5 21 9.8M6 13.2C9.4 10 14.6 10 18 13.2M9 16.5C10.8 15 13.2 15 15 16.5M12 19.4V19.41", "";
-    "square.grid.2x2": "M4 4H10.2V10.2H4ZM13.8 4H20V10.2H13.8ZM4 13.8H10.2V20H4ZM13.8 13.8H20V20H13.8Z", "";
-    "square.grid.2x2.fill": "", "M5.7 4H8.7Q10.4 4 10.4 5.7V8.7Q10.4 10.4 8.7 10.4H5.7Q4 10.4 4 8.7V5.7Q4 4 5.7 4ZM15.3 4H18.3Q20 4 20 5.7V8.7Q20 10.4 18.3 10.4H15.3Q13.6 10.4 13.6 8.7V5.7Q13.6 4 15.3 4ZM5.7 13.6H8.7Q10.4 13.6 10.4 15.3V18.3Q10.4 20 8.7 20H5.7Q4 20 4 18.3V15.3Q4 13.6 5.7 13.6ZM15.3 13.6H18.3Q20 13.6 20 15.3V18.3Q20 20 18.3 20H15.3Q13.6 20 13.6 18.3V15.3Q13.6 13.6 15.3 13.6Z";
+    "square.grid.2x2": "M3.7 2.3H8.8Q10.2 2.3 10.2 3.7V8.8Q10.2 10.2 8.8 10.2H3.7Q2.3 10.2 2.3 8.8V3.7Q2.3 2.3 3.7 2.3ZM15.2 2.3H20.3Q21.7 2.3 21.7 3.7V8.8Q21.7 10.2 20.3 10.2H15.2Q13.8 10.2 13.8 8.8V3.7Q13.8 2.3 15.2 2.3ZM3.7 13.8H8.8Q10.2 13.8 10.2 15.2V20.3Q10.2 21.7 8.8 21.7H3.7Q2.3 21.7 2.3 20.3V15.2Q2.3 13.8 3.7 13.8ZM15.2 13.8H20.3Q21.7 13.8 21.7 15.2V20.3Q21.7 21.7 20.3 21.7H15.2Q13.8 21.7 13.8 20.3V15.2Q13.8 13.8 15.2 13.8Z", "";
+    "square.grid.2x2.fill": "", "M3.5 1.6H9Q10.9 1.6 10.9 3.5V9Q10.9 10.9 9 10.9H3.5Q1.6 10.9 1.6 9V3.5Q1.6 1.6 3.5 1.6ZM15 1.6H20.5Q22.4 1.6 22.4 3.5V9Q22.4 10.9 20.5 10.9H15Q13.1 10.9 13.1 9V3.5Q13.1 1.6 15 1.6ZM3.5 13.1H9Q10.9 13.1 10.9 15V20.5Q10.9 22.4 9 22.4H3.5Q1.6 22.4 1.6 20.5V15Q1.6 13.1 3.5 13.1ZM15 13.1H20.5Q22.4 13.1 22.4 15V20.5Q22.4 22.4 20.5 22.4H15Q13.1 22.4 13.1 20.5V15Q13.1 13.1 15 13.1Z";
+    "doc.on.doc": "M9 7.5V4.2Q9 3 10.2 3H14.5L19.5 8V15.8Q19.5 17 18.3 17H15M14.3 3.3V8.2H19.2M4.5 8.7Q4.5 7.5 5.7 7.5H10L15 12.5V19.8Q15 21 13.8 21H5.7Q4.5 21 4.5 19.8ZM9.8 7.8V12.7H14.7", "";
+    "line.3.horizontal": "M4 6.5H20M4 12H20M4 17.5H20", "";
+    "square.and.pencil": "M12.5 4.5H6.5Q4 4.5 4 7V17.5Q4 20 6.5 20H17Q19.5 20 19.5 17.5V11.5M9.8 14.2L10.6 11.4L18.8 3.2L20.8 5.2L12.6 13.4Z", "";
+    "music.note": "M9.2 18V4.8L18.2 3V15.8", "M9.9 18A3.1 2.6 0 1 1 3.7 18A3.1 2.6 0 1 1 9.9 18ZM18.9 15.8A3.1 2.6 0 1 1 12.7 15.8A3.1 2.6 0 1 1 18.9 15.8Z";
+    "person.2.fill": "", "M12 8.2A3.2 3.4 0 1 1 5.6 8.2A3.2 3.4 0 1 1 12 8.2ZM1.6 19C1.6 15.6 4.6 13.4 8.8 13.4C10.3 13.4 11.6 13.7 12.7 14.2C11 15.4 10.1 17.1 10.1 19ZM19.9 7.6A3.4 3.7 0 1 1 13.1 7.6A3.4 3.7 0 1 1 19.9 7.6ZM11.3 19C11.3 15.4 13.6 13 16.8 13C20 13 22.6 15.4 22.6 19Z";
     "calendar": "M4 5.5H20V20H4ZM4 10H20M8 3.5V7M16 3.5V7", "";
     "clock": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 6.8V12L15.5 14", "";
     "square.and.arrow.up": "M12 15V3.5M7.8 7.5L12 3.5L16.2 7.5M8 10.5H5V20.5H19V10.5H16", "";
@@ -236,8 +241,26 @@ icons! {
 /// An icon next to a title.
 #[allow(non_snake_case)]
 pub fn Label(title: impl crate::view::IntoLabel, system_image: impl Into<String>) -> impl View {
-    super::HStack((Image::system(system_image), title.into_label())).spacing(8.0)
+    LabelView { title: title.into_label(), icon: system_image.into() }
 }
+struct LabelView<T> {
+    title: T,
+    icon: String,
+}
+primitive!([T: View] LabelView<T>, |this, cx| {
+    let icon = Image::system(this.icon);
+    match cx.env.rows {
+        // Icons share a column.
+        crate::env::Rows::Menu(_) => super::HStack((super::ViewExt::frame(icon, super::Frame::new().width(24)), this.title)).spacing(12.0).build(cx),
+        // Bars have room for icons only.
+        _ if cx.env.in_bar => {
+            // Alone on its glass, an icon makes a circle.
+            let tight = matches!(cx.env.button_style, super::ButtonStyle::Glass | super::ButtonStyle::GlassProminent);
+            super::ViewExt::padding(icon, (Edge::HORIZONTAL, if tight { -8.0 } else { 0.0 })).build(cx)
+        }
+        _ => super::HStack((icon, this.title)).spacing(8.0).build(cx),
+    }
+});
 
 #[cfg(test)]
 mod tests {
