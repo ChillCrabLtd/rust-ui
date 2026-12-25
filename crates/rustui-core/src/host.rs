@@ -12,7 +12,7 @@ use crate::task;
 use crate::text::TextSystem;
 use crate::view::{AnyView, View};
 use crate::views;
-use std::cell::{RefCell, RefMut};
+use std::cell::{Cell, RefCell, RefMut};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -59,7 +59,7 @@ const DOUBLE_TAP: f64 = 0.3;
 
 /// A window's worth of user interface.
 pub struct Host {
-    root: Box<dyn Fn() -> AnyView>,
+    root: Rc<dyn Fn() -> AnyView>,
     store: Store,
     tree: Option<Node>,
     window: Size,
@@ -72,14 +72,23 @@ pub struct Host {
     pointer: Option<Pointer>,
     last_tap: Option<(f64, Id)>,
     scene: Scene,
+    /// The count of calls to [`state::invalidate`] that has been dealt with.
+    invalidations: u64,
+    /// The window or a setting of the system changed.
+    changed: bool,
+    always_everything: bool,
 }
 
 impl Host {
     pub fn new<V: View>(root: impl Fn() -> V + 'static) -> Self {
-        state::invalidate();
+        thread_local! {
+            static HOSTS: Cell<u32> = const { Cell::new(0) };
+        }
+        HOSTS.set(HOSTS.get() + 1);
+        state::request_repaint();
         Host {
-            root: Box::new(move || AnyView::new(root())),
-            store: Store::default(),
+            root: Rc::new(move || AnyView::new(root())),
+            store: Store::new(HOSTS.get()),
             tree: None,
             window: Size::ZERO,
             insets: Insets::ZERO,
@@ -91,27 +100,37 @@ impl Host {
             pointer: None,
             last_tap: None,
             scene: Scene::default(),
+            invalidations: state::invalidations(),
+            changed: true,
+            always_everything: false,
         }
+    }
+
+    /// Runs every body for every update, as if nothing could be reused. The
+    /// result must look the same; tests compare the two.
+    #[doc(hidden)]
+    pub fn reuse_nothing(&mut self) {
+        self.always_everything = true;
     }
 
     /// Sets the window's size in points and the areas covered by system UI.
     pub fn resize(&mut self, window: Size, safe_area: Insets) {
         if (self.window, self.insets) != (window, safe_area) {
             (self.window, self.insets) = (window, safe_area);
-            state::invalidate();
+            self.changed = true;
         }
     }
     /// Height of the on-screen keyboard; content moves out of its way.
     pub fn set_keyboard_height(&mut self, height: f64) {
         if self.keyboard != height {
             self.keyboard = height;
-            state::invalidate();
+            self.changed = true;
         }
     }
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
         if self.system_scheme != scheme {
             self.system_scheme = scheme;
-            state::invalidate();
+            self.changed = true;
         }
     }
     /// Sets the user's languages, best first. The app is shown in the first one
@@ -120,7 +139,7 @@ impl Host {
         let locale = Locale::choose(preferred);
         if self.locale != locale {
             self.locale = locale;
-            state::invalidate();
+            self.changed = true;
         }
     }
     /// Sets how many pixels the screen has per point, which decides the version
@@ -128,7 +147,7 @@ impl Host {
     pub fn set_display_scale(&mut self, scale: f64) {
         if self.display_scale != scale {
             self.display_scale = scale;
-            state::invalidate();
+            self.changed = true;
         }
     }
     /// The appearance in use, which the app may have overridden.
@@ -141,26 +160,59 @@ impl Host {
     }
     /// Whether anything has changed since the last frame.
     pub fn needs_frame(&self) -> bool {
-        state::needs_frame() || task::pending()
+        self.needs_update() || state::wants_repaint() || task::pending()
+    }
+    fn needs_update(&self) -> bool {
+        self.tree.is_none() || self.changed || self.invalidations != state::invalidations() || state::is_marked(self.store.host)
     }
 
     /// Produces the frame for `time`, in seconds from any fixed origin.
     pub fn frame(&mut self, time: f64) -> (&Scene, NextFrame) {
         set_now(time);
+        task::check_timers();
         task::drain();
         self.check_long_press();
-        // Lifecycle callbacks may write state; settle before showing anything,
-        // but do not hang on views that never stop changing.
-        for _ in 0..8 {
-            if !state::take_dirty() && self.tree.is_some() {
+        let (mut animating, mut wake) = (false, None);
+        // Painting can find that rows came into view that have to be built.
+        for _ in 0..3 {
+            self.settle();
+            state::take_repaint();
+            let incomplete;
+            (animating, wake, incomplete) = self.paint();
+            if !incomplete {
                 break;
             }
-            self.rebuild();
+        }
+        self.store.drop_finished_ghosts();
+        // Scrolling moves views without an update.
+        self.store.noticed.take().into_iter().for_each(|f| f());
+        for at in [self.long_press_due(), task::check_timers()].into_iter().flatten() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        let next = if animating || self.needs_frame() { NextFrame::Now } else { wake.map_or(NextFrame::Idle, NextFrame::At) };
+        (&self.scene, next)
+    }
+
+    /// Updates until nothing changes any more. Lifecycle callbacks may write
+    /// state, but views that never stop changing must not hang the app.
+    fn settle(&mut self) {
+        for _ in 0..8 {
+            if !self.needs_update() {
+                break;
+            }
+            self.update();
             for f in std::mem::take(&mut self.store.callbacks) {
                 f();
             }
+            self.store.release();
         }
-        state::take_repaint();
+        // A change that nothing on screen depends on animates nothing later.
+        state::take_transaction();
+    }
+
+    /// Fills the scene. Returns whether something is moving, when something
+    /// will change by itself, and whether something visible is missing.
+    fn paint(&mut self) -> (bool, Option<f64>, bool) {
         self.scene.ops.clear();
         let mut text = measuring_text();
         let mut cx = PaintCx::new(&self.store, &mut text, &mut self.scene, self.window);
@@ -169,53 +221,71 @@ impl Host {
             tree.paint(&mut cx);
         }
         cx.paint_ghosts();
-        let (animating, mut wake) = (cx.animating, cx.wake);
-        drop(text);
-        self.store.drop_finished_ghosts();
-        if let Some(at) = self.long_press_due() {
-            wake = Some(wake.map_or(at, |w| w.min(at)));
-        }
-        let next = if animating || self.needs_frame() { NextFrame::Now } else { wake.map_or(NextFrame::Idle, NextFrame::At) };
-        (&self.scene, next)
+        (cx.animating, cx.wake, cx.incomplete)
     }
 
-    fn rebuild(&mut self) {
+    /// Brings the tree up to date with everything that changed.
+    fn update(&mut self) {
         let animation = state::take_transaction();
-        let mut tree = self.build();
-        let wanted = self.store.preferred_scheme.unwrap_or(self.system_scheme);
-        if wanted != self.scheme {
-            self.scheme = wanted;
-            tree = self.build();
+        let invalidations = state::invalidations();
+        self.store.everything = self.always_everything || self.invalidations != invalidations;
+        (self.invalidations, self.changed) = (invalidations, false);
+        self.store.updates += 1;
+        state::begin_build();
+        let mut tree = self.tree.take().unwrap_or_else(|| Node::new(Id::ROOT, RootEl { screens: 1 }, vec![]));
+        // Layout builds some views, and learns the size of others by doing so.
+        for _ in 0..4 {
+            self.store.presented = tree.children.split_off(tree.children.len().min(1));
+            self.build(&mut tree);
+            self.layout(&mut tree);
+            self.store.everything = false;
+            if !state::is_marked(self.store.host) {
+                break;
+            }
         }
-        self.store.sweep();
+        if focus().is_some_and(|f| f.host == self.store.host && !self.store.text_handlers.contains_key(&f.id)) {
+            set_focus(None);
+        }
         state::end_build();
-        let old = self.tree.take();
-        self.store.diff(old, &tree, animation);
+        self.store.diff(&tree, animation);
         self.tree = Some(tree);
     }
 
-    fn build(&mut self) -> Node {
-        state::begin_build();
-        self.store.begin();
+    fn build(&mut self, tree: &mut Node) {
+        // The content decides the appearance, which decides how to build it.
+        for _ in 0..2 {
+            let env = Rc::new(Env { scheme: self.scheme, locale: self.locale.clone(), display_scale: self.display_scale, ..Env::default() });
+            if tree.children.is_empty() {
+                let root = |root: Rc<dyn Fn() -> AnyView>, cx: &mut BuildCx| cx.scope("root", |cx| views::VStack(root()).build(cx));
+                tree.children = self.store.build_root(self.root.clone(), root, env);
+            } else if self.store.everything || !self.store.is_root_env(&env) {
+                self.store.set_root_env(env);
+            }
+            self.store.refresh(tree);
+            let wanted = self.store.schemes.last().and_then(|s| s.1).unwrap_or(self.system_scheme);
+            if wanted == self.scheme {
+                break;
+            }
+            self.scheme = wanted;
+        }
+    }
+
+    fn layout(&mut self, tree: &mut Node) {
         let mut text = measuring_text();
-        let env = Rc::new(Env { scheme: self.scheme, locale: self.locale.clone(), display_scale: self.display_scale, ..Env::default() });
-        let mut cx = BuildCx { store: &mut self.store, id: Id::ROOT, env, out: Vec::new() };
-        let mut children = cx.collect("root", |cx| views::VStack((self.root)()).build(cx));
-        let screens = children.len();
-        children.append(&mut self.store.overlays);
-        let mut tree = Node::new(Id::ROOT, RootEl { screens }, children);
         let full = Rect::from_origin_size(Point::ZERO, self.window);
         let bottom = self.insets.y1.max(self.keyboard);
         let safe = Rect::new(self.insets.x0, self.insets.y0, full.x1 - self.insets.x1, full.y1 - bottom);
         let mut cx = LayoutCx { store: &mut self.store, text: &mut text, origin: Point::ZERO, safe, full, keyboard: bottom - self.insets.y1 };
+        tree.forget_layout();
         tree.place(Point::ZERO, Proposal::exact(self.window), &mut cx);
         // Views built during layout can present too.
-        let late = std::mem::take(&mut cx.store.overlays);
-        for mut o in late {
+        while !cx.store.presented.is_empty() {
+            let mut o = cx.store.presented.remove(0);
+            // Popups follow what they point at, wherever it went.
+            o.forget_layout();
             o.place(Point::ZERO, Proposal::exact(self.window), &mut cx);
             tree.children.push(o);
         }
-        tree
     }
 
     // Input
@@ -333,7 +403,7 @@ impl Host {
     /// Delivers keyboard input to the focused text field, if there is one.
     pub fn text_event(&mut self, event: TextEvent, time: f64) {
         set_now(time);
-        if let Some(f) = focus().and_then(|id| self.store.text_handlers.get(&id).cloned()) {
+        if let Some(f) = focus().and_then(|field| self.store.text_handlers.get(&field.id).cloned()) {
             f(event);
         }
     }
@@ -374,6 +444,12 @@ impl Host {
     #[cfg(test)]
     pub(crate) fn tree(&self) -> &Node {
         self.tree.as_ref().expect("a frame has been produced")
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        state::unmark_all(self.store.host);
     }
 }
 

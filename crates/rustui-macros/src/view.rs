@@ -1,12 +1,14 @@
 use proc_macro2::TokenStream;
-use quote::quote;
+use quote::{ToTokens, quote};
 use syn::{Expr, Fields, ItemStruct, Result, Type, spanned::Spanned};
 
 enum Kind {
     Plain,
     State(Option<Box<Expr>>),
+    StateObject(Option<Box<Expr>>),
     Binding,
-    Environment,
+    /// With the key, for values that have one.
+    Environment(Option<syn::Path>),
 }
 
 pub fn expand(item: TokenStream) -> Result<TokenStream> {
@@ -19,8 +21,12 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
     let mut fields = Vec::new();
     let mut params = Vec::new();
     let mut conversions = Vec::new();
+    let mut states = Vec::new();
     let mut values = Vec::new();
     let mut binds = Vec::new();
+    // State is not an input: it belongs to the view, whatever the parent does.
+    let mut inputs = Vec::new();
+    let names: Vec<syn::Ident> = named.iter().filter_map(|f| f.ident.clone()).collect();
     for mut f in named {
         let kind = take_kind(&mut f)?;
         let (name, ty) = (f.ident.clone().expect("fields are named"), f.ty.clone());
@@ -29,16 +35,19 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
                 params.push(quote!(#name: impl ::core::convert::Into<#ty>));
                 conversions.push(quote!(let #name: #ty = #name.into();));
                 values.push(quote!(#name));
+                inputs.push(same(&name));
             }
             Kind::Plain => {
                 params.push(quote!(#name: #ty));
                 values.push(quote!(#name));
+                inputs.push(same(&name));
             }
             Kind::Binding => {
                 f.ty = syn::parse_quote!(::rustui::state::Binding<#ty>);
                 params.push(quote!(#name: impl ::core::convert::Into<::rustui::state::Binding<#ty>>));
                 conversions.push(quote!(let #name: ::rustui::state::Binding<#ty> = #name.into();));
                 values.push(quote!(#name));
+                inputs.push(same(&name));
             }
             Kind::State(initial) => {
                 f.ty = syn::parse_quote!(::rustui::state::State<#ty>);
@@ -47,39 +56,81 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
                     Some(e) => quote!(#e),
                     None => quote!(::core::default::Default::default()),
                 };
-                values.push(quote!(#name: ::rustui::state::State::<#ty>::new(#initial)));
+                // Before the parameters move into the struct, so it can use them.
+                states.push(quote!(let #name = ::rustui::state::State::<#ty>::new(#initial);));
+                values.push(quote!(#name));
                 binds.push(quote!(cx.state(&mut self.#name);));
             }
-            Kind::Environment => {
+            Kind::StateObject(initial) => {
+                f.ty = syn::parse_quote!(::rustui::state::StateObject<#ty>);
+                let make = initial.map_or(quote!(::core::default::Default::default()), |e| quote!(#e));
+                // Made once, when the view first appears, from its own copies
+                // of the parameters it mentions.
+                let used: Vec<_> = names.iter().filter(|n| mentions(&make, n)).collect();
+                values.push(quote!(#name: {
+                    #(let #used = ::core::clone::Clone::clone(&#used);)*
+                    ::rustui::state::StateObject::<#ty>::new(move || {
+                        #(let #used = ::core::clone::Clone::clone(&#used);)*
+                        #make
+                    })
+                }));
+                binds.push(quote!(cx.state_object(&mut self.#name);));
+            }
+            Kind::Environment(key) => {
                 f.ty = syn::parse_quote!(::rustui::state::Environment<#ty>);
                 values.push(quote!(#name: ::core::default::Default::default()));
-                binds.push(quote!(cx.environment(&mut self.#name);));
+                binds.push(match key {
+                    Some(key) => quote!(cx.environment_key(#key, &mut self.#name);),
+                    None => quote!(cx.environment(&mut self.#name);),
+                });
             }
         }
         fields.push(f);
     }
     let (attrs, vis, name, generics) = (&item.attrs, &item.vis, &item.ident, &item.generics);
     let (impl_generics, ty_generics, bounds) = generics.split_for_impl();
+    // Views are values; the attribute may be there already.
+    let is_clone = attrs.iter().any(|a| a.path().is_ident("derive") && a.meta.to_token_stream().to_string().contains("Clone"));
+    let derive = (!is_clone).then(|| quote!(#[derive(::core::clone::Clone)]));
     let doc = format!("Creates a [`struct@{name}`].");
     Ok(quote! {
         #(#attrs)*
+        #derive
         #vis struct #name #generics #bounds { #(#fields),* }
 
         #[doc = #doc]
         #[allow(non_snake_case, clippy::too_many_arguments)]
         #vis fn #name #impl_generics (#(#params),*) -> #name #ty_generics #bounds {
             #(#conversions)*
+            #(#states)*
             #name { #(#values),* }
         }
 
         impl #impl_generics ::rustui::view::Dynamic for #name #ty_generics #bounds {
             #[allow(unused_variables)]
             fn bind(&mut self, cx: &mut ::rustui::BindCx) { #(#binds)* }
+            #[allow(unused_variables, unused_imports, clippy::float_cmp, clippy::needless_borrow)]
+            fn same(&self, other: &Self) -> bool {
+                use ::rustui::view::{ComparableInput as _, HandleInput as _, OpaqueInput as _};
+                true #(&& #inputs)*
+            }
         }
     })
 }
 
-fn is_string(ty: &Type) -> bool {
+fn mentions(code: &TokenStream, name: &syn::Ident) -> bool {
+    code.clone().into_iter().any(|t| match t {
+        proc_macro2::TokenTree::Ident(i) => i == *name,
+        proc_macro2::TokenTree::Group(g) => mentions(&g.stream(), name),
+        _ => false,
+    })
+}
+
+fn same(field: &syn::Ident) -> TokenStream {
+    quote!((&&&::rustui::view::Input(&self.#field)).same(&other.#field))
+}
+
+pub fn is_string(ty: &Type) -> bool {
     matches!(ty, Type::Path(p) if p.qself.is_none() && p.path.is_ident("String"))
 }
 
@@ -93,21 +144,31 @@ fn take_kind(f: &mut syn::Field) -> Result<Kind> {
     let mut kind = Kind::Plain;
     let mut error = None;
     f.attrs.retain(|a| {
-        let found = if a.path().is_ident("state") {
-            match &a.meta {
-                syn::Meta::Path(_) => Kind::State(None),
+        let found = if a.path().is_ident("state") || a.path().is_ident("state_object") {
+            let initial = match &a.meta {
+                syn::Meta::Path(_) => None,
                 _ => match a.parse_args::<Expr>() {
-                    Ok(e) => Kind::State(Some(Box::new(e))),
+                    Ok(e) => Some(Box::new(e)),
+                    Err(e) => {
+                        error = Some(e);
+                        return false;
+                    }
+                },
+            };
+            if a.path().is_ident("state") { Kind::State(initial) } else { Kind::StateObject(initial) }
+        } else if a.path().is_ident("binding") {
+            Kind::Binding
+        } else if a.path().is_ident("environment") {
+            match &a.meta {
+                syn::Meta::Path(_) => Kind::Environment(None),
+                _ => match a.parse_args() {
+                    Ok(key) => Kind::Environment(Some(key)),
                     Err(e) => {
                         error = Some(e);
                         return false;
                     }
                 },
             }
-        } else if a.path().is_ident("binding") {
-            Kind::Binding
-        } else if a.path().is_ident("environment") {
-            Kind::Environment
         } else {
             return true;
         };

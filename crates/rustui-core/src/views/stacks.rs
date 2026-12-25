@@ -5,21 +5,24 @@ use crate::geometry::*;
 use crate::style::{Axis, Color};
 use crate::view::{View, primitive};
 
-const DEFAULT_SPACING: f64 = 8.0;
+pub(crate) const DEFAULT_SPACING: f64 = 8.0;
 
 /// Arranges its children horizontally.
+#[derive(Clone)]
 pub struct HStack<C> {
     content: C,
     spacing: Option<f64>,
     alignment: VerticalAlignment,
 }
 /// Arranges its children vertically.
+#[derive(Clone)]
 pub struct VStack<C> {
     content: C,
     spacing: Option<f64>,
     alignment: HorizontalAlignment,
 }
 /// Overlays its children, the last one in front.
+#[derive(Clone)]
 pub struct ZStack<C> {
     content: C,
     alignment: Alignment,
@@ -213,6 +216,9 @@ impl Element for StackEl {
         };
         top + c.first_baseline(s, cx)
     }
+    fn takes_any_number(&self) -> bool {
+        true
+    }
 }
 
 struct ZStackEl {
@@ -225,9 +231,13 @@ impl Element for ZStackEl {
             c.place(self.alignment.offset(size, s), p, cx);
         }
     }
+    fn takes_any_number(&self) -> bool {
+        true
+    }
 }
 
 /// Flexible space that expands along the axis of its stack.
+#[derive(Clone)]
 pub struct Spacer {
     min_length: f64,
 }
@@ -268,6 +278,7 @@ impl Element for SpacerEl {
 }
 
 /// A hairline that separates content.
+#[derive(Clone)]
 pub struct Divider {}
 #[allow(non_snake_case)]
 pub fn Divider() -> Divider {
@@ -295,91 +306,5 @@ impl Element for DividerEl {
     }
     fn paint(&self, _: &Node, cx: &mut PaintCx) {
         cx.fill_rect(cx.bounds(), self.color);
-    }
-}
-
-/// How a grid column gets its width.
-#[derive(Clone, Copy, Debug)]
-pub enum GridItem {
-    Fixed(f64),
-    Flexible,
-    /// As many columns as fit, each at least this wide.
-    Adaptive(f64),
-}
-
-/// A grid that fills its rows from left to right.
-pub struct LazyVGrid<C> {
-    columns: Vec<GridItem>,
-    content: C,
-    spacing: f64,
-}
-#[allow(non_snake_case)]
-pub fn LazyVGrid<C: View>(columns: impl Into<Vec<GridItem>>, content: C) -> LazyVGrid<C> {
-    LazyVGrid { columns: columns.into(), content, spacing: DEFAULT_SPACING }
-}
-impl<C> LazyVGrid<C> {
-    pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
-        self.spacing = spacing.into();
-        self
-    }
-}
-primitive!([C: View] LazyVGrid<C>, |this, cx| {
-    let kids = cx.with_env(|e| e.stack = None, |cx| cx.collect("g", |cx| this.content.build(cx)));
-    cx.push(GridEl { columns: this.columns, spacing: this.spacing }, kids);
-});
-struct GridEl {
-    columns: Vec<GridItem>,
-    spacing: f64,
-}
-impl GridEl {
-    fn widths(&self, total: f64) -> Vec<f64> {
-        let fixed: f64 = self.columns.iter().map(|c| if let GridItem::Fixed(w) = c { *w } else { 0.0 }).sum();
-        let flexible = self.columns.iter().filter(|c| !matches!(c, GridItem::Fixed(_))).count();
-        let gaps = self.spacing * self.columns.len().saturating_sub(1) as f64;
-        let share = ((total - fixed - gaps) / flexible.max(1) as f64).max(0.0);
-        let mut out = Vec::new();
-        for c in &self.columns {
-            match *c {
-                GridItem::Fixed(w) => out.push(w),
-                GridItem::Flexible => out.push(share),
-                GridItem::Adaptive(min) => {
-                    let count = ((share + self.spacing) / (min.max(1.0) + self.spacing)).floor().max(1.0);
-                    let w = (share - self.spacing * (count - 1.0)) / count;
-                    out.extend(std::iter::repeat_n(w, count as usize));
-                }
-            }
-        }
-        out
-    }
-    /// Child frames and the total height.
-    fn frames(&self, n: &Node, width: f64, cx: &mut LayoutCx) -> (Vec<Rect>, f64) {
-        let widths = self.widths(width);
-        let mut frames = Vec::with_capacity(n.children.len());
-        let mut y = 0.0;
-        for row in n.children.chunks(widths.len().max(1)) {
-            let sizes: Vec<Size> = row.iter().zip(&widths).map(|(c, w)| c.measure(Proposal::new(*w, None), cx)).collect();
-            let height = sizes.iter().map(|s| s.height).fold(0.0, f64::max);
-            let mut x = 0.0;
-            for (s, w) in sizes.iter().zip(&widths) {
-                let at = Point::new(x + (w - s.width) / 2.0, y + (height - s.height) / 2.0);
-                frames.push(Rect::from_origin_size(at, Size::new(*w, s.height)));
-                x += w + self.spacing;
-            }
-            y += height + self.spacing;
-        }
-        (frames, (y - self.spacing).max(0.0))
-    }
-}
-impl Element for GridEl {
-    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
-        let width = p.or_default().width;
-        let width = if width.is_finite() { width } else { 0.0 };
-        Size::new(p.or_default().width, self.frames(n, width, cx).1)
-    }
-    fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
-        let (frames, _) = self.frames(n, size.width, cx);
-        for (c, f) in n.children.iter_mut().zip(frames) {
-            c.place(f.origin(), Proposal::new(f.width(), None), cx);
-        }
     }
 }

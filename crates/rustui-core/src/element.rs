@@ -6,16 +6,17 @@
 //! a rebuild (state, scroll offsets, running animations) is stored by id.
 
 use crate::animation::{Animation, Transition};
+use crate::component::{Component, Message, Origin, Removed};
 use crate::env::Env;
 use crate::geometry::*;
 use crate::scene::{DrawOp, Scene};
-use crate::state::{self, SlotId};
+use crate::state::{self, Mark, Scope, SlotId};
 use crate::text::TextSystem;
 use peniko::Brush;
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -31,10 +32,26 @@ impl Id {
         Id(h.finish())
     }
 }
+/// An [`Id`] is a hash already.
+#[derive(Default)]
+pub(crate) struct IdHasher(u64);
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("only used for ids");
+    }
+    fn write_u64(&mut self, id: u64) {
+        self.0 = id;
+    }
+}
+pub(crate) type IdMap<T> = HashMap<Id, T, BuildHasherDefault<IdHasher>>;
+pub(crate) type IdSet = HashSet<Id, BuildHasherDefault<IdHasher>>;
 
 thread_local! {
     static NOW: Cell<f64> = const { Cell::new(0.0) };
-    static FOCUS: Cell<Option<Id>> = const { Cell::new(None) };
+    static FOCUS: Cell<Option<Scope>> = const { Cell::new(None) };
 }
 /// Seconds since the host started, as of the current frame or event.
 pub(crate) fn now() -> f64 {
@@ -43,12 +60,14 @@ pub(crate) fn now() -> f64 {
 pub(crate) fn set_now(t: f64) {
     NOW.set(t);
 }
-pub(crate) fn focus() -> Option<Id> {
+/// The text field that receives what is typed.
+pub(crate) fn focus() -> Option<Scope> {
     FOCUS.get()
 }
-pub(crate) fn set_focus(id: Option<Id>) {
-    if FOCUS.replace(id) != id {
-        state::invalidate();
+pub(crate) fn set_focus(field: Option<Scope>) {
+    let last = FOCUS.replace(field);
+    if last != field {
+        last.into_iter().chain(field).for_each(|s| s.mark(Mark::Build));
     }
 }
 
@@ -75,12 +94,17 @@ impl Tween {
     }
 }
 
+/// What an identity owns, apart from views.
 #[derive(Default)]
-struct Entry {
-    epoch: u64,
-    states: Vec<SlotId>,
-    locals: Vec<(TypeId, Rc<dyn Any>)>,
-    on_disappear: Option<Rc<dyn Fn()>>,
+pub(crate) struct Entry {
+    /// The run of its component that used it last.
+    pub run: u64,
+    pub states: Vec<SlotId>,
+    pub locals: Vec<(TypeId, Rc<dyn Any>)>,
+    pub on_disappear: Option<Rc<dyn Fn()>>,
+    /// The last message to a container, and the component that made it.
+    pub said: Option<u64>,
+    pub told: Option<Id>,
 }
 
 /// In-flight animation of one node's frame and visual attributes.
@@ -124,77 +148,75 @@ pub enum TextEvent {
 /// Everything that persists between rebuilds, keyed by identity.
 #[derive(Default)]
 pub(crate) struct Store {
-    entries: HashMap<Id, Entry>,
-    epoch: u64,
-    presentations: HashMap<Id, Presentation>,
-    targets: HashMap<Id, Target>,
+    /// Tells apart the hosts of a thread, whose identities are the same.
+    pub host: u32,
+    pub components: IdMap<Component>,
+    pub entries: IdMap<Entry>,
+    pub runs: u64,
+    /// The components being built, outermost first.
+    pub running: Vec<Id>,
+    /// Counts how often the host brought its tree up to date.
+    pub updates: u64,
+    /// Skips nothing.
+    pub everything: bool,
+    /// The components that contain a marked one, as of `marks_seen`.
+    pub above_marked: IdSet,
+    pub marks_seen: u64,
+    presentations: IdMap<Presentation>,
+    targets: IdMap<Target>,
     ghosts: Vec<Ghost>,
+    pub removed: Vec<Removed>,
+    /// New nodes of components whose parent has to run before they fit.
+    pub loose: IdMap<Vec<Node>>,
+    /// What the component being built shows over the window.
     pub overlays: Vec<Node>,
-    pub text_handlers: HashMap<Id, TextHandler>,
+    /// The same of all components, back to front.
+    pub presented: Vec<Node>,
+    /// Former overlays of components that are being built.
+    pub stale: Vec<Node>,
+    pub text_handlers: IdMap<TextHandler>,
     pub callbacks: Vec<Rc<dyn Fn()>>,
-    pub preferred_scheme: Option<crate::style::ColorScheme>,
+    /// The same, found while painting.
+    pub noticed: RefCell<Vec<Rc<dyn Fn()>>>,
+    pub released: Vec<SlotId>,
+    /// Appearances that views ask for. The last one counts.
+    pub schemes: Vec<(Id, Option<crate::style::ColorScheme>)>,
 }
 
 impl Store {
-    pub fn begin(&mut self) {
-        self.epoch += 1;
-        self.overlays.clear();
-        self.text_handlers.clear();
-        self.preferred_scheme = None;
-    }
-    /// Drops state whose identity was not seen since [`Store::begin`].
-    pub fn sweep(&mut self) {
-        let epoch = self.epoch;
-        let mut released = Vec::new();
-        let callbacks = &mut self.callbacks;
-        self.entries.retain(|_, e| {
-            if e.epoch == epoch {
-                return true;
-            }
-            callbacks.extend(e.on_disappear.take());
-            released.append(&mut e.states);
-            false
-        });
-        released.into_iter().for_each(state::release);
-        if focus().is_some_and(|f| !self.text_handlers.contains_key(&f)) {
-            set_focus(None);
-        }
-    }
-    fn entry(&mut self, id: Id) -> &mut Entry {
-        let epoch = self.epoch;
-        let e = self.entries.entry(id).or_default();
-        e.epoch = epoch;
-        e
-    }
-    fn local<T: 'static>(&mut self, id: Id, init: impl FnOnce() -> T) -> Rc<T> {
-        let e = self.entry(id);
-        let key = TypeId::of::<T>();
-        if let Some((_, v)) = e.locals.iter().find(|(k, _)| *k == key) {
-            return v.clone().downcast().expect("locals are keyed by type");
-        }
-        let v = Rc::new(init());
-        e.locals.push((key, v.clone()));
-        v
+    pub fn new(host: u32) -> Self {
+        Store { host, ..Store::default() }
     }
 
-    /// Compares the new tree with the last one, and starts animations for what
+    /// Compares the tree with the last one, and starts animations for what
     /// moved, changed, appeared or disappeared.
-    pub fn diff(&mut self, old: Option<Node>, new: &Node, animation: Option<Animation>) {
-        let previous = std::mem::take(&mut self.targets);
-        self.diff_node(new, animation, &previous, true);
-        let Some(old) = old else { return };
-        if animation.is_some() {
-            self.collect_ghosts(old, Affine::IDENTITY, animation);
+    pub fn diff(&mut self, tree: &Node, animation: Option<Animation>) {
+        let mut diff = Diff { previous: std::mem::take(&mut self.targets), ..Diff::default() };
+        for r in std::mem::take(&mut self.removed) {
+            match r.from {
+                Origin::At(space) => diff.gone.push((space, r.nodes)),
+                Origin::Node(id) => diff.gone_from.entry(id).or_default().extend(r.nodes),
+            }
+        }
+        self.diff_node(tree, Affine::IDENTITY, animation, &mut diff, true);
+        if animation.is_some() || !diff.transactions.is_empty() {
+            for (space, nodes) in diff.gone {
+                nodes.into_iter().for_each(|n| self.collect_ghosts(n, space, animation, &diff.transactions));
+            }
         }
         let live = &self.targets;
         self.presentations.retain(|id, _| live.contains_key(id));
     }
 
-    fn diff_node(&mut self, n: &Node, animation: Option<Animation>, previous: &HashMap<Id, Target>, parent_existed: bool) {
-        let animation = n.el.transaction().or(animation);
+    fn diff_node(&mut self, n: &Node, outer: Affine, animation: Option<Animation>, diff: &mut Diff, parent_existed: bool) {
+        let own = n.el.take_transaction();
+        if let Some(own) = own {
+            diff.transactions.insert(n.id, own);
+        }
+        let animation = own.or(animation);
         let mut data = Vec::new();
         n.el.animatable(&mut data);
-        let before = previous.get(&n.id);
+        let before = diff.previous.get(&n.id);
         match (before, animation) {
             (Some(b), _) if b.frame == n.frame && b.data == data => {}
             (Some(b), Some(animation)) => {
@@ -205,30 +227,36 @@ impl Store {
             (Some(_), None) => {
                 self.presentations.remove(&n.id);
             }
-            (None, Some(animation)) if parent_existed => {
+            (None, Some(animation)) if parent_existed && !n.scrolled_in => {
                 let transition = Some(n.transition().unwrap_or(Transition::OPACITY));
                 let p = Presentation { from: n.frame, from_data: data.clone(), start: now(), animation, transition };
                 self.presentations.insert(n.id, p);
             }
             (None, _) => {}
         }
+        n.el.updated(n, outer.transform_rect_bbox(n.frame), &mut self.callbacks);
         let existed = before.is_some() && n.el.allows_transition();
-        self.targets.insert(n.id, Target { frame: n.frame, data });
+        let space = outer * Affine::translate(n.frame.origin().to_vec2()) * n.el.child_transform(n, n.frame.size(), &data);
+        let twin = self.targets.insert(n.id, Target { frame: n.frame, data });
+        debug_assert!(twin.is_none(), "two nodes have the same identity");
+        if let Some(nodes) = diff.gone_from.remove(&n.id).filter(|_| n.el.allows_transition()) {
+            diff.gone.push((space, nodes));
+        }
         for c in &n.children {
-            self.diff_node(c, animation, previous, existed);
+            self.diff_node(c, space, animation, diff, existed);
         }
     }
 
-    fn collect_ghosts(&mut self, old: Node, parent: Affine, animation: Option<Animation>) {
-        let animation = old.el.transaction().or(animation);
+    fn collect_ghosts(&mut self, old: Node, parent: Affine, animation: Option<Animation>, transactions: &IdMap<Animation>) {
+        let animation = transactions.get(&old.id).copied().or(animation);
         if !old.el.allows_transition() {
             return;
         }
-        let transform = parent * Affine::translate(old.frame.origin().to_vec2());
         if self.targets.contains_key(&old.id) {
+            let transform = parent * Affine::translate(old.frame.origin().to_vec2());
             let inner = transform * old.el.child_transform(&old, old.frame.size(), &[]);
             for c in old.children {
-                self.collect_ghosts(c, inner, animation);
+                self.collect_ghosts(c, inner, animation, transactions);
             }
         } else if let Some(animation) = animation {
             let transition = old.transition().unwrap_or(Transition::OPACITY);
@@ -250,6 +278,18 @@ impl Store {
     }
 }
 
+/// What a comparison of two trees keeps track of.
+#[derive(Default)]
+struct Diff {
+    previous: IdMap<Target>,
+    /// Animations that only apply below a node.
+    transactions: IdMap<Animation>,
+    /// Nodes that are gone, with the placement of the space they were in.
+    gone: Vec<(Affine, Vec<Node>)>,
+    /// Nodes that went during layout, by the parent they had.
+    gone_from: IdMap<Vec<Node>>,
+}
+
 /// One element placed in the tree.
 pub struct Node {
     pub(crate) id: Id,
@@ -258,14 +298,56 @@ pub struct Node {
     /// Relative to the parent.
     pub(crate) frame: Rect,
     sizes: RefCell<Vec<(Proposal, Size)>>,
+    /// What it was placed for, where, and the frame it got, which some elements
+    /// change.
+    placed: Option<(Placed, Point, Rect)>,
+    /// The components whose outermost nodes include this one, innermost first.
+    pub(crate) owners: Vec<Id>,
+    /// Stands for this node of a component that was skipped.
+    pub(crate) placeholder: Option<(Id, usize)>,
+    /// An overlay that may still contain placeholders.
+    pub(crate) fresh: bool,
+    /// Came into view by scrolling, which is not an insertion.
+    pub(crate) scrolled_in: bool,
 }
+
+/// Everything the layout of a node depends on, apart from the node itself.
+#[derive(PartialEq)]
+struct Placed {
+    proposal: Proposal,
+    origin: Point,
+    safe: Rect,
+    full: Rect,
+    keyboard: f64,
+}
+/// The safe area of content that scrolls: it touches the screen's edges
+/// nowhere in a fixed way, so its layout does not depend on where it is.
+pub(crate) const NOWHERE: Rect = Rect::new(-1e9, -1e9, -1e9, -1e9);
+/// How many answers to different proposals a node remembers.
+const SIZES: usize = 16;
 
 impl Node {
     pub(crate) fn new(id: Id, el: impl Element, children: Vec<Node>) -> Self {
         Self::shared(id, Rc::new(el), children)
     }
     pub(crate) fn shared(id: Id, el: Rc<dyn Element>, children: Vec<Node>) -> Self {
-        Node { id, el, children, frame: Rect::ZERO, sizes: RefCell::default() }
+        Node {
+            id,
+            el,
+            children,
+            frame: Rect::ZERO,
+            sizes: RefCell::default(),
+            placed: None,
+            owners: Vec::new(),
+            placeholder: None,
+            fresh: false,
+            scrolled_in: false,
+        }
+    }
+    /// Makes the next layout visit this node.
+    pub(crate) fn forget_layout(&mut self) {
+        self.sizes.get_mut().clear();
+        self.placed = None;
     }
 
     pub fn measure(&self, p: Proposal, cx: &mut LayoutCx) -> Size {
@@ -274,18 +356,36 @@ impl Node {
         }
         let size = self.el.measure(self, p, cx);
         debug_assert!(!size.width.is_nan() && !size.height.is_nan(), "layout produced NaN");
-        self.sizes.borrow_mut().push((p, size));
+        let mut sizes = self.sizes.borrow_mut();
+        if sizes.len() == SIZES {
+            sizes.remove(0);
+        }
+        sizes.push((p, size));
         size
     }
 
     /// Gives the node its final position; its size is its answer to `p`.
     pub fn place(&mut self, at: Point, p: Proposal, cx: &mut LayoutCx) {
+        let outer = cx.origin;
+        let inner = outer + at.to_vec2();
+        let origin = if cx.safe == NOWHERE { Point::ZERO } else { inner };
+        let input = Placed { proposal: p, origin, safe: cx.safe, full: cx.full, keyboard: cx.keyboard };
+        if let Some((last, last_at, frame)) = &mut self.placed
+            && *last == input
+        {
+            // Exactly the same unless it moved, or it would seem to have changed.
+            if *last_at != at {
+                (*frame, *last_at) = (*frame + (at - *last_at), at);
+            }
+            self.frame = *frame;
+            return;
+        }
         let size = self.measure(p, cx);
         self.frame = Rect::from_origin_size(at, size);
-        let origin = cx.origin;
-        cx.origin += at.to_vec2();
+        cx.origin = inner;
         self.el.clone().place(self, size, p, cx);
-        cx.origin = origin;
+        cx.origin = outer;
+        self.placed = Some((input, at, self.frame));
     }
 
     pub(crate) fn priority(&self) -> f64 {
@@ -529,6 +629,8 @@ pub(crate) trait Element: 'static {
     fn bar_slot(&self) -> Option<crate::views::Slot> {
         None
     }
+    /// Tells a row of a list whether it is the first and the last of its group.
+    fn set_row_ends(&self, ends: (bool, bool)) {}
     fn is_spacer(&self) -> bool {
         false
     }
@@ -539,8 +641,28 @@ pub(crate) trait Element: 'static {
     fn transition(&self) -> Option<Transition> {
         None
     }
-    fn transaction(&self) -> Option<Animation> {
+    /// The animation for changes below this node, once.
+    fn take_transaction(&self) -> Option<Animation> {
         None
+    }
+    /// What the view tells those above it for a preference key.
+    fn preference(&self, key: TypeId) -> Option<Rc<dyn Any>> {
+        None
+    }
+    /// Called after every update with the view's place in the window, to notice
+    /// changes that others want to know of.
+    fn updated(&self, n: &Node, frame: Rect, notify: &mut Vec<Rc<dyn Fn()>>) {}
+    /// Whether children can come and go without building this element again.
+    fn takes_any_number(&self) -> bool {
+        false
+    }
+    /// Whether it builds its children during layout, and can reuse old ones.
+    fn keeps_children(&self) -> bool {
+        false
+    }
+    /// Whether it has to be laid out again although nothing was built.
+    fn wants_layout(&self) -> bool {
+        false
     }
     /// False for containers that run their own insertion and removal effects.
     fn allows_transition(&self) -> bool {
@@ -554,6 +676,13 @@ pub struct BuildCx<'a> {
     pub(crate) id: Id,
     pub(crate) env: Rc<Env>,
     pub(crate) out: Vec<Node>,
+    /// The component being built, and the number of this run.
+    pub(crate) owner: Id,
+    pub(crate) run: u64,
+    /// What the component contains.
+    pub(crate) entries: Vec<Id>,
+    pub(crate) children: Vec<Id>,
+    pub(crate) messages: Vec<(Id, Message)>,
 }
 
 impl BuildCx<'_> {
@@ -586,17 +715,32 @@ impl BuildCx<'_> {
         result
     }
 
+    pub(crate) fn entry(&mut self) -> &mut Entry {
+        let e = self.store.entries.entry(self.id).or_default();
+        if e.run != self.run {
+            e.run = self.run;
+            self.entries.push(self.id);
+        }
+        e
+    }
+
     /// A value that persists for as long as the current identity.
     pub(crate) fn local<T: 'static>(&mut self, init: impl FnOnce() -> T) -> Rc<T> {
-        self.store.local(self.id, init)
+        let e = self.entry();
+        let key = TypeId::of::<T>();
+        if let Some((_, v)) = e.locals.iter().find(|(k, _)| *k == key) {
+            return v.clone().downcast().expect("locals are keyed by type");
+        }
+        let v = Rc::new(init());
+        e.locals.push((key, v.clone()));
+        v
     }
 
     /// State owned by a built-in view, stored like that of `#[state]` fields.
     pub(crate) fn state<T: 'static>(&mut self, initial: T) -> state::State<T> {
         self.scope("own state", |cx| {
             let mut s = state::State::new(initial);
-            let id = cx.id;
-            s.connect(&mut cx.store.entry(id).states, 0);
+            s.connect(&mut cx.entry().states, 0);
             s
         })
     }
@@ -607,9 +751,25 @@ impl BuildCx<'_> {
         !self.local(|| Seen(Cell::new(false))).0.replace(true)
     }
 
+    /// Remembers `value`, and returns the one that is on screen now. That can be
+    /// several builds ago, as an update may build a view more than once.
+    pub(crate) fn shown<T: Clone + 'static>(&mut self, value: T) -> Option<T> {
+        struct Shown<T> {
+            update: Cell<u64>,
+            values: RefCell<(Option<T>, Option<T>)>,
+        }
+        let update = self.store.updates;
+        let shown = self.local(|| Shown { update: Cell::new(update), values: RefCell::new((None, None)) });
+        let mut values = shown.values.borrow_mut();
+        if shown.update.replace(update) != update {
+            values.0 = values.1.take();
+        }
+        values.1 = Some(value);
+        values.0.clone()
+    }
+
     pub(crate) fn on_disappear(&mut self, f: Rc<dyn Fn()>) {
-        let id = self.id;
-        self.store.entry(id).on_disappear = Some(f);
+        self.entry().on_disappear = Some(f);
     }
 }
 
@@ -618,15 +778,25 @@ impl BuildCx<'_> {
 pub struct BindCx<'a, 'b> {
     cx: &'a mut BuildCx<'b>,
     next: usize,
+    objects: usize,
 }
 impl<'a, 'b> BindCx<'a, 'b> {
     pub(crate) fn new(cx: &'a mut BuildCx<'b>) -> Self {
-        BindCx { cx, next: 0 }
+        BindCx { cx, next: 0, objects: 0 }
     }
     pub fn state<T: 'static>(&mut self, state: &mut crate::state::State<T>) {
-        let id = self.cx.id;
-        state.connect(&mut self.cx.store.entry(id).states, self.next);
+        state.connect(&mut self.cx.entry().states, self.next);
         self.next += 1;
+    }
+    pub fn state_object<T: 'static>(&mut self, object: &mut crate::state::StateObject<T>) {
+        // Counted apart from states, whose numbers are places in a list.
+        let key = ("object", self.objects);
+        self.objects += 1;
+        object.connect(|make| self.cx.scope(key, |cx| cx.local(make)));
+    }
+    pub fn environment_key<K: crate::EnvironmentKey>(&mut self, _: K, value: &mut crate::state::Environment<K::Value>) {
+        let given = self.cx.env.custom::<crate::env::Keyed<K>>().map(|v| v.0.clone());
+        value.value = Some(Rc::new(given.unwrap_or_else(K::default_value)));
     }
     pub fn environment<T: 'static>(&mut self, value: &mut crate::state::Environment<T>) {
         value.value = self.cx.env.custom::<T>();
@@ -648,13 +818,6 @@ pub struct LayoutCx<'a> {
 }
 
 impl LayoutCx<'_> {
-    /// Builds a view during layout, for containers whose content depends on size.
-    pub(crate) fn build(&mut self, id: Id, env: &Rc<Env>, f: impl FnOnce(&mut BuildCx)) -> Vec<Node> {
-        let mut cx = BuildCx { store: self.store, id, env: env.clone(), out: Vec::new() };
-        f(&mut cx);
-        cx.out
-    }
-
     /// How far a frame that touches the safe area's edges may extend past them.
     pub(crate) fn overflow(&self, size: Size, edges: Edge) -> Insets {
         let f = Rect::from_origin_size(self.origin, size);
@@ -694,6 +857,8 @@ pub struct PaintCx<'a> {
     /// Current values of [`Element::animatable`].
     pub(crate) data: Vec<f64>,
     pub(crate) animating: bool,
+    /// Something visible has not been built yet.
+    pub(crate) incomplete: bool,
     /// Earliest time something changes by itself, for blinking and the like.
     pub(crate) wake: Option<f64>,
 }
@@ -712,6 +877,7 @@ impl<'a> PaintCx<'a> {
             size: window,
             data: Vec::new(),
             animating: false,
+            incomplete: false,
             wake: None,
         }
     }

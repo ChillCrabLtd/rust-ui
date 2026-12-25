@@ -8,7 +8,7 @@ use crate::resource::LocalizedStringResource;
 use crate::state::Binding;
 use crate::state::with_animation;
 use crate::style::*;
-use crate::view::{AnyView, View, primitive};
+use crate::view::{AnyView, View, component, primitive};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -28,7 +28,7 @@ const ABOVE: f64 = 8.0;
 const FOLD: Animation = Animation::spring(0.42, 0.86);
 
 /// Collected from `.tab_item(..)` and [`Tab`]s.
-#[derive(Clone)]
+#[derive(Clone, Hash)]
 pub(crate) struct TabItem {
     pub title: String,
     pub icon: String,
@@ -38,6 +38,7 @@ pub(crate) struct TabItem {
 pub(crate) struct TabItems(pub Rc<RefCell<Vec<TabItem>>>);
 
 /// One screen of a [`TabView`], with its place in the bar.
+#[derive(Clone)]
 pub struct Tab<C> {
     title: LocalizedStringResource,
     icon: String,
@@ -57,10 +58,8 @@ impl<C> Tab<C> {
     }
 }
 primitive!([C: View] Tab<C>, |this, cx| {
-    if let Some(items) = &cx.env.tab_items {
-        let title = this.title.resolve(&cx.env.locale);
-        items.0.borrow_mut().push(TabItem { title, icon: this.icon, searches: this.searches });
-    }
+    let title = this.title.resolve(&cx.env.locale);
+    cx.tell_tab(TabItem { title, icon: this.icon, searches: this.searches });
     // Shown as one view, however many the content has.
     VStack(this.content).build(cx);
 });
@@ -115,6 +114,7 @@ impl Folding {
 /// `.tab_item(..)`.
 ///
 /// Every tab keeps its state while another one is showing.
+#[derive(Clone)]
 pub struct TabView<C> {
     content: C,
     selection: Option<Binding<usize>>,
@@ -145,11 +145,11 @@ impl<C> TabView<C> {
         if is_enabled { self.tab_view_bottom_accessory(accessory) } else { self }
     }
 }
-primitive!([C: View] TabView<C>, |this, cx| {
+component!([C: View] TabView<C>, |this, cx| {
     let own = cx.state(0usize);
     let folded = cx.scope("folded", |cx| cx.state(false));
     let selection = this.selection.unwrap_or_else(|| own.binding());
-    let items = TabItems::default();
+    let items = (*cx.local(TabItems::default)).clone();
     let sink = items.clone();
     let folding = (*cx.local(|| Rc::new(Folding { folded: folded.binding(), turned: Cell::new(0.0), last: Cell::new(0.0), home: Cell::new(0) }))).clone();
     let folds = (this.minimize == TabBarMinimizeBehavior::OnScrollDown).then(|| folding.clone());

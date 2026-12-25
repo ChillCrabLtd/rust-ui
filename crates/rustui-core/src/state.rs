@@ -2,11 +2,17 @@
 //!
 //! State values live in a thread-local arena. A [`State`] is a small `Copy`
 //! handle into it, so closures can capture it without cloning.
+//!
+//! Every value remembers the components that read it while they were being
+//! built, and changing it marks exactly those to run again.
 
 use crate::animation::Animation;
-use std::any::Any;
+use crate::element::Id;
+use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::marker::PhantomData;
 use std::ops::{AddAssign, DivAssign, MulAssign, SubAssign};
 use std::rc::Rc;
@@ -34,10 +40,205 @@ struct Arena {
 thread_local! {
     static ARENA: RefCell<Arena> = RefCell::default();
     static BUILDING: Cell<bool> = const { Cell::new(false) };
-    static DIRTY: Cell<bool> = const { Cell::new(true) };
+    /// How often [`invalidate`] was called. Each host compares it with the last
+    /// one it saw, so several can share a thread.
+    static EVERYTHING: Cell<u64> = const { Cell::new(0) };
     static REPAINT: Cell<bool> = const { Cell::new(true) };
     static TRANSACTION: Cell<Option<Animation>> = const { Cell::new(None) };
     static PENDING: Cell<Option<Animation>> = const { Cell::new(None) };
+    static MARKS: RefCell<HashMap<Scope, Mark>> = RefCell::default();
+    static MARK_COUNT: Cell<u64> = const { Cell::new(0) };
+    static READER: Cell<Option<Scope>> = const { Cell::new(None) };
+    static READS: RefCell<Vec<Rc<Readers>>> = RefCell::default();
+}
+
+/// A component of one of the hosts on this thread.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct Scope {
+    pub host: u32,
+    pub id: Id,
+}
+
+/// What a component needs before the next frame.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum Mark {
+    /// Its views stay as they are, but have to be laid out again.
+    Layout,
+    /// It has to be built again.
+    Build,
+}
+
+impl Scope {
+    /// The component being built.
+    pub fn current() -> Option<Scope> {
+        READER.get()
+    }
+    /// Builds the component again before the next frame.
+    pub fn refresh(self) {
+        self.mark(Mark::Build);
+    }
+    pub fn mark(self, mark: Mark) {
+        MARKS.with_borrow_mut(|m| {
+            let entry = m.entry(self).or_insert(mark);
+            *entry = mark.max(*entry);
+        });
+        MARK_COUNT.set(MARK_COUNT.get() + 1);
+        if let Some(animation) = TRANSACTION.get() {
+            PENDING.set(Some(animation));
+        }
+    }
+    pub fn needs(self) -> Option<Mark> {
+        MARKS.with_borrow(|m| m.get(&self).copied())
+    }
+    pub fn clear(self) {
+        MARKS.with_borrow_mut(|m| m.remove(&self));
+    }
+}
+/// The marked components of a host.
+pub(crate) fn marked(host: u32) -> Vec<(Id, Mark)> {
+    MARKS.with_borrow(|m| m.iter().filter(|(s, _)| s.host == host).map(|(s, m)| (s.id, *m)).collect())
+}
+pub(crate) fn is_marked(host: u32) -> bool {
+    MARKS.with_borrow(|m| m.keys().any(|s| s.host == host))
+}
+/// Changes whenever a component is marked.
+pub(crate) fn mark_count() -> u64 {
+    MARK_COUNT.get()
+}
+/// Forgets a host that is going away.
+pub(crate) fn unmark_all(host: u32) {
+    _ = MARKS.try_with(|m| m.borrow_mut().retain(|s, _| s.host != host));
+}
+
+/// The components that read a value when they were last built.
+#[derive(Default)]
+pub(crate) struct Readers(RefCell<HashSet<Scope>>);
+impl Readers {
+    fn track(self: &Rc<Self>) {
+        if let Some(scope) = READER.get()
+            && self.0.borrow_mut().insert(scope)
+        {
+            READS.with_borrow_mut(|r| r.push(self.clone()));
+        }
+    }
+    fn changed(&self) {
+        self.0.borrow().iter().for_each(|s| s.mark(Mark::Build));
+        // Paint may read the value too, and is not tracked.
+        request_repaint();
+    }
+    pub fn forget(&self, scope: Scope) {
+        self.0.borrow_mut().remove(&scope);
+    }
+}
+/// Runs `f` as the build of `scope`, and returns what it read.
+pub(crate) fn tracking<R>(scope: Scope, f: impl FnOnce() -> R) -> (R, Vec<Rc<Readers>>) {
+    let reader = READER.replace(Some(scope));
+    let reads = READS.take();
+    let result = f();
+    READER.set(reader);
+    (result, READS.replace(reads))
+}
+
+/// A value that knows who read it.
+struct Tracked<T> {
+    value: RefCell<T>,
+    readers: Rc<Readers>,
+}
+impl<T> Tracked<T> {
+    fn new(value: T) -> Self {
+        Tracked { value: RefCell::new(value), readers: Rc::default() }
+    }
+    fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.readers.track();
+        f(&self.value.borrow())
+    }
+    fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        let result = f(&mut self.value.borrow_mut());
+        self.readers.changed();
+        result
+    }
+}
+
+/// A field of an `#[observable]` model. Copies share the value, and the views
+/// that read it run again when it changes.
+pub struct Observed<T>(Rc<Tracked<T>>);
+impl<T> Clone for Observed<T> {
+    fn clone(&self) -> Self {
+        Observed(self.0.clone())
+    }
+}
+impl<T: 'static> Observed<T> {
+    pub fn new(value: T) -> Self {
+        Observed(Rc::new(Tracked::new(value)))
+    }
+    /// Reads the value in place.
+    pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.0.with(f)
+    }
+    /// Mutates the value in place, and runs the views that read it again.
+    pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        self.0.update(f)
+    }
+    /// Replaces the value, and runs the views that read it again.
+    pub fn set(&self, value: impl Into<T>) {
+        let value = value.into();
+        // The old value is dropped after the update, as it may touch others.
+        _ = self.update(|v| std::mem::replace(v, value));
+    }
+    /// Reads without being told about changes.
+    pub(crate) fn peek<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        f(&self.0.value.borrow())
+    }
+}
+impl<T: Clone + 'static> Observed<T> {
+    pub fn get(&self) -> T {
+        self.with(T::clone)
+    }
+    /// A two-way connection to this field, equivalent to `$model.field`.
+    pub fn binding(&self) -> Binding<T> {
+        let (read, write) = (self.clone(), self.clone());
+        let source = Some(fingerprint(&("observed", Rc::as_ptr(&self.0) as usize)));
+        Binding { source, ..Binding::new(move || read.get(), move |v| write.set(v)) }
+    }
+}
+impl Observed<bool> {
+    pub fn toggle(&self) {
+        self.update(|v| *v = !*v);
+    }
+}
+
+/// An `#[observable]` model that a view makes when it first appears and keeps
+/// for as long as it is shown, like SwiftUI's `@StateObject`.
+pub struct StateObject<T: 'static> {
+    make: Rc<dyn Fn() -> T>,
+    value: Option<Rc<T>>,
+}
+impl<T> Clone for StateObject<T> {
+    fn clone(&self) -> Self {
+        StateObject { make: self.make.clone(), value: self.value.clone() }
+    }
+}
+impl<T: 'static> StateObject<T> {
+    pub fn new(make: impl Fn() -> T + 'static) -> Self {
+        StateObject { make: Rc::new(make), value: None }
+    }
+    pub(crate) fn connect(&mut self, storage: impl FnOnce(&dyn Fn() -> T) -> Rc<T>) {
+        // What the model reads to set itself up is not read by the view.
+        self.value = Some(untracked(|| storage(&*self.make)));
+    }
+}
+impl<T> std::ops::Deref for StateObject<T> {
+    type Target = T;
+    #[track_caller]
+    fn deref(&self) -> &T {
+        self.value.as_deref().expect("a model is made when its view appears, and can be used from `body` on")
+    }
+}
+fn untracked<R>(f: impl FnOnce() -> R) -> R {
+    let reader = READER.replace(None);
+    let result = f();
+    READER.set(reader);
+    result
 }
 
 fn alloc(value: Rc<dyn Any>) -> SlotId {
@@ -105,9 +306,10 @@ pub(crate) fn live_slots() -> usize {
     ARENA.with_borrow(|a| a.slots.iter().filter(|s| s.value.is_some()).count())
 }
 
-/// Requests that view bodies are evaluated again on the next frame.
+/// Runs every body again before the next frame. Changes to state do not need
+/// this: they run the bodies that read it.
 pub fn invalidate() {
-    DIRTY.set(true);
+    EVERYTHING.set(EVERYTHING.get() + 1);
     if let Some(animation) = TRANSACTION.get() {
         PENDING.set(Some(animation));
     }
@@ -116,11 +318,12 @@ pub fn invalidate() {
 pub fn request_repaint() {
     REPAINT.set(true);
 }
-pub(crate) fn needs_frame() -> bool {
-    DIRTY.get() || REPAINT.get()
+/// Counts calls of [`invalidate`].
+pub(crate) fn invalidations() -> u64 {
+    EVERYTHING.get()
 }
-pub(crate) fn take_dirty() -> bool {
-    DIRTY.replace(false)
+pub(crate) fn wants_repaint() -> bool {
+    REPAINT.get()
 }
 pub(crate) fn take_repaint() -> bool {
     REPAINT.replace(false)
@@ -157,10 +360,10 @@ impl<T> Copy for State<T> {}
 
 impl<T: 'static> State<T> {
     pub fn new(value: T) -> Self {
-        State { id: alloc(Rc::new(RefCell::new(value))), marker: PhantomData }
+        State { id: alloc(Rc::new(Tracked::new(value))), marker: PhantomData }
     }
 
-    fn cell(&self) -> Option<Rc<RefCell<T>>> {
+    fn cell(&self) -> Option<Rc<Tracked<T>>> {
         lookup(self.id)?.downcast().ok()
     }
 
@@ -171,24 +374,23 @@ impl<T: 'static> State<T> {
     /// callbacks that can outlive the view.
     #[track_caller]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        let cell = self.cell().expect("State was read after its view left the tree");
-        let value = cell.borrow();
-        f(&value)
+        self.cell().expect("State was read after its view left the tree").with(f)
     }
 
-    /// Mutates the value in place and invalidates the UI. Does nothing if the
-    /// owning view has left the tree.
+    /// Mutates the value in place, and runs the views that read it again. Does
+    /// nothing if the owning view has left the tree.
     pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
-        let cell = self.cell()?;
-        let result = f(&mut cell.borrow_mut());
-        invalidate();
-        Some(result)
+        Some(self.cell()?.update(f))
     }
 
-    /// Replaces the value and invalidates the UI.
+    /// Replaces the value, and runs the views that read it again.
     pub fn set(&self, value: impl Into<T>) {
         let value = value.into();
         self.update(|v| std::mem::replace(v, value));
+    }
+
+    pub(crate) fn same_source(&self, other: &Self) -> bool {
+        self.id == other.id
     }
 
     pub fn is_alive(&self) -> bool {
@@ -221,36 +423,56 @@ impl<T: Clone + 'static> State<T> {
     /// A two-way connection to this state, equivalent to `$value`.
     pub fn binding(&self) -> Binding<T> {
         let state = *self;
-        Binding::new(move || state.get(), move |v| state.set(v))
+        Binding { source: Some(fingerprint(&self.id)), ..Binding::new(move || state.get(), move |v| state.set(v)) }
     }
 }
 
+impl<T: Clone + 'static> State<T> {
+    #[doc(hidden)]
+    pub fn __field<U: Clone + 'static>(&self, get: fn(&T) -> &U, get_mut: fn(&mut T) -> &mut U) -> Binding<U> {
+        self.binding().__field(get, get_mut)
+    }
+}
 impl State<bool> {
     pub fn toggle(&self) {
         self.update(|v| *v = !*v);
     }
 }
 
-impl<T: fmt::Display> fmt::Display for State<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.with(|v| v.fmt(f))
-    }
+macro_rules! like_its_value {
+    ($($ty:ident),*) => {$(
+        impl<T: fmt::Display + 'static> fmt::Display for $ty<T> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.with(|v| v.fmt(f))
+            }
+        }
+        impl<T: fmt::Debug + 'static> fmt::Debug for $ty<T> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.with(|v| v.fmt(f))
+            }
+        }
+        impl<T: PartialEq + 'static> PartialEq<T> for $ty<T> {
+            fn eq(&self, other: &T) -> bool {
+                self.with(|v| v == other)
+            }
+        }
+        impl<T: PartialOrd + 'static> PartialOrd<T> for $ty<T> {
+            fn partial_cmp(&self, other: &T) -> Option<std::cmp::Ordering> {
+                self.with(|v| v.partial_cmp(other))
+            }
+        }
+    )*};
 }
-impl<T: fmt::Debug> fmt::Debug for State<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.with(|v| v.fmt(f))
-    }
+like_its_value!(State, Observed);
+/// Text can be compared with literals.
+macro_rules! like_text {
+    ($($ty:ident),*) => {$(impl PartialEq<&str> for $ty<String> {
+        fn eq(&self, other: &&str) -> bool {
+            self.with(|v| v == other)
+        }
+    })*};
 }
-impl<T: PartialEq> PartialEq<T> for State<T> {
-    fn eq(&self, other: &T) -> bool {
-        self.with(|v| v == other)
-    }
-}
-impl<T: PartialOrd> PartialOrd<T> for State<T> {
-    fn partial_cmp(&self, other: &T) -> Option<std::cmp::Ordering> {
-        self.with(|v| v.partial_cmp(other))
-    }
-}
+like_text!(State, Observed);
 macro_rules! assign_op {
     ($($trait:ident $method:ident $op:tt),*) => {$(
         impl<T: $trait<R>, R> $trait<R> for State<T> {
@@ -267,17 +489,25 @@ assign_op!(AddAssign add_assign +=, SubAssign sub_assign -=, MulAssign mul_assig
 pub struct Binding<T: 'static> {
     get: Rc<dyn Fn() -> T>,
     set: Rc<dyn Fn(T)>,
+    /// Identifies where the value lives, when that is known. Bindings with the
+    /// same source are interchangeable.
+    source: Option<u64>,
+}
+fn fingerprint(value: &impl Hash) -> u64 {
+    let mut h = DefaultHasher::new();
+    value.hash(&mut h);
+    h.finish()
 }
 
 impl<T> Clone for Binding<T> {
     fn clone(&self) -> Self {
-        Binding { get: self.get.clone(), set: self.set.clone() }
+        Binding { get: self.get.clone(), set: self.set.clone(), source: self.source }
     }
 }
 
 impl<T: 'static> Binding<T> {
     pub fn new(get: impl Fn() -> T + 'static, set: impl Fn(T) + 'static) -> Self {
-        Binding { get: Rc::new(get), set: Rc::new(set) }
+        Binding { get: Rc::new(get), set: Rc::new(set), source: None }
     }
     pub fn get(&self) -> T {
         (self.get)()
@@ -296,9 +526,23 @@ impl<T: 'static> Binding<T> {
         self.clone()
     }
     /// Derives a binding to part of the value, like `$model.name`.
-    pub fn project<U: 'static>(&self, get: impl Fn(&T) -> U + 'static, set: impl Fn(&mut T, U) + 'static) -> Binding<U> {
+    pub fn project<U: 'static, G: Fn(&T) -> U + 'static, S: Fn(&mut T, U) + 'static>(&self, get: G, set: S) -> Binding<U> {
+        // Closures that capture nothing are told apart by their types.
+        let known = size_of::<G>() == 0 && size_of::<S>() == 0;
+        let source = self.source.filter(|_| known).map(|s| fingerprint(&(s, TypeId::of::<G>(), TypeId::of::<S>())));
         let (read, write) = (self.clone(), self.clone());
-        Binding::new(move || get(&read.get()), move |u| write.update(|t| set(t, u)))
+        Binding { source, ..Binding::new(move || get(&read.get()), move |u| write.update(|t| set(t, u))) }
+    }
+    /// `$name.field` in `ui!`. Functions that select a field are known by their
+    /// address: if two shared one, they would do the same.
+    #[doc(hidden)]
+    pub fn __field<U: Clone + 'static>(&self, get: fn(&T) -> &U, get_mut: fn(&mut T) -> &mut U) -> Binding<U> {
+        let source = self.source.map(|s| fingerprint(&(s, get as usize)));
+        Binding { source, ..self.project(move |v| get(v).clone(), move |v, new| *get_mut(v) = new) }
+    }
+    /// Whether both lead to the same value.
+    pub(crate) fn same_source(&self, other: &Self) -> bool {
+        self.source.is_some() && self.source == other.source
     }
     /// Writes through this binding animate.
     pub fn animation(&self, animation: Animation) -> Binding<T> {
@@ -325,6 +569,11 @@ impl<T: fmt::Display> fmt::Display for Binding<T> {
 impl<T: PartialEq> PartialEq<T> for Binding<T> {
     fn eq(&self, other: &T) -> bool {
         self.get() == *other
+    }
+}
+impl<T: Clone + 'static> From<Observed<T>> for Binding<T> {
+    fn from(field: Observed<T>) -> Self {
+        field.binding()
     }
 }
 impl<T: Clone + 'static> From<State<T>> for Binding<T> {

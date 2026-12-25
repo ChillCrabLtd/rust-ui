@@ -7,7 +7,7 @@ use crate::animation::Animation;
 use crate::element::*;
 use crate::geometry::*;
 use crate::scene::{self, DrawOp, GlassLayer, GlassShape, GlassTone};
-use crate::state::{Binding, invalidate, request_repaint};
+use crate::state::{Binding, Scope, request_repaint};
 use crate::style::*;
 use crate::view::{View, primitive};
 use std::cell::Cell;
@@ -152,6 +152,7 @@ impl PaintCx<'_> {
 }
 
 /// Merges the glass inside it into one liquid surface.
+#[derive(Clone)]
 pub struct GlassEffectContainer<C> {
     spacing: f64,
     content: C,
@@ -215,6 +216,7 @@ impl Element for ContainerEl {
     }
 }
 
+#[derive(Clone)]
 pub struct GlassModified<V> {
     pub(crate) content: V,
     pub(crate) glass: Glass,
@@ -383,6 +385,8 @@ pub(crate) struct Slide {
     held: Cell<bool>,
     pressed: Cell<bool>,
     wobble: Cell<Wobble>,
+    /// The control it belongs to.
+    owner: Cell<Option<Scope>>,
 }
 /// How the lens gives when it moves: flat and wide at speed, then tall and
 /// narrow for a moment after it stops.
@@ -419,6 +423,7 @@ impl Wobble {
 impl Slide {
     /// Heads for `position`, unless a finger is holding the marker.
     pub fn rest_at(&self, position: f64) {
+        self.owner.set(Scope::current().or(self.owner.get()));
         match self.at.get() {
             Some(t) if t.to != position && !self.held.get() => {
                 let mut t = t;
@@ -429,6 +434,10 @@ impl Slide {
             None => self.at.set(Some(Tween::at(position))),
             _ => {}
         }
+    }
+    /// Has the control say again where the marker belongs.
+    pub fn refresh(&self) {
+        self.owner.get().into_iter().for_each(Scope::refresh);
     }
     fn raise(&self, up: bool) {
         let mut t = self.lift.get();
@@ -528,7 +537,7 @@ impl Choice {
                     pressed.pressed.set(false);
                     pressed.release();
                     // Goes back unless lifting the finger chose something.
-                    invalidate();
+                    pressed.refresh();
                 }
                 Some(p) => {
                     if (a3(p.x) - pressed.position()).abs() < 0.5 {
@@ -550,7 +559,7 @@ impl Choice {
                     ended.rest_at(nearest);
                     dragged(nearest as usize);
                     // Returns to the selection if the choice was refused.
-                    invalidate();
+                    ended.refresh();
                 }),
             }),
             ..Gesture::default()

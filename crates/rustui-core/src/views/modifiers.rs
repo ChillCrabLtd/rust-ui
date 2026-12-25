@@ -1,27 +1,35 @@
 //! Modifiers: methods available on every view. As in SwiftUI, order matters.
 
-use super::shapes::{Paint, smooth_rect, solid};
+use super::shapes::Paint;
 use super::*;
 use crate::animation::{Animation, Transition};
 use crate::element::*;
-use crate::env::Env;
+use crate::env::{Env, EnvironmentKey, Keyed};
 use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
-use crate::state::Binding;
+use crate::state::{Binding, Observed};
 use crate::style::*;
-use crate::view::{AnyView, View, primitive};
+use crate::task::{Task, Tied};
+use crate::view::{AnyView, Dynamic, Never, View, primitive};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 /// Wraps each node a view produces in an element.
 pub struct Modified<V, E> {
     content: V,
-    element: E,
+    element: Rc<E>,
 }
-primitive!([V: View, E: Element] Modified<V, E>, |this, cx| {
-    let element: Rc<dyn Element> = Rc::new(this.element);
+impl<V: Clone, E> Clone for Modified<V, E> {
+    fn clone(&self) -> Self {
+        Modified { content: self.content.clone(), element: self.element.clone() }
+    }
+}
+primitive!([V: View, E: Element] Modified<V, E>, rows |this, to| {
+    to.wrapped((TypeId::of::<E>(), this.element), |to| this.content.rows(to));
+}, |this, cx| {
+    let element: Rc<dyn Element> = this.element;
     let kids = cx.collect("m", |cx| this.content.build(cx));
     for (i, k) in kids.into_iter().enumerate() {
         let id = cx.id.child((TypeId::of::<E>(), i));
@@ -30,20 +38,24 @@ primitive!([V: View, E: Element] Modified<V, E>, |this, cx| {
 });
 
 /// Changes the environment of a view.
+#[derive(Clone)]
 pub struct EnvModified<V, F> {
     content: V,
     change: F,
 }
-primitive!([V: View, F: FnOnce(&mut Env) + 'static] EnvModified<V, F>, |this, cx| {
+primitive!([V: View, F: FnOnce(&mut Env) + Clone + 'static] EnvModified<V, F>, rows |this, to| {
+    to.with_env(this.change, |to| this.content.rows(to));
+}, |this, cx| {
     cx.with_env(this.change, |cx| this.content.build(cx));
 });
 
 /// Runs code while a view is being built.
+#[derive(Clone)]
 pub struct Hooked<V, F> {
     content: V,
     hook: F,
 }
-primitive!([V: View, F: FnOnce(&mut BuildCx) + 'static] Hooked<V, F>, |this, cx| {
+primitive!([V: View, F: FnOnce(&mut BuildCx) + Clone + 'static] Hooked<V, F>, |this, cx| {
     cx.scope("hook", |cx| (this.hook)(cx));
     // A scope of its own, so hooks on the same view do not share storage.
     cx.scope("hooked", |cx| this.content.build(cx));
@@ -228,6 +240,7 @@ impl Element for Priority {
 
 /// A view with others behind or in front of it. The primary view alone decides
 /// the size.
+#[derive(Clone)]
 pub struct Layered<V, W> {
     content: V,
     other: W,
@@ -495,10 +508,15 @@ impl Element for TransitionEl {
     }
 }
 
-pub(crate) struct TransactionEl(pub Option<Animation>);
+pub(crate) struct TransactionEl(Cell<Option<Animation>>);
+impl TransactionEl {
+    pub fn new(animation: Option<Animation>) -> Self {
+        TransactionEl(Cell::new(animation))
+    }
+}
 impl Element for TransactionEl {
-    fn transaction(&self) -> Option<Animation> {
-        self.0
+    fn take_transaction(&self) -> Option<Animation> {
+        self.0.take()
     }
     fn is_modifier(&self) -> bool {
         true
@@ -506,24 +524,37 @@ impl Element for TransactionEl {
 }
 
 /// `.animation(_, value)`: animates changes below it when `value` changes.
+#[derive(Clone)]
 pub struct Animated<V, T> {
     content: V,
     animation: Animation,
     value: T,
 }
-primitive!([V: View, T: PartialEq + 'static] Animated<V, T>, |this, cx| {
-    let last = cx.local(|| RefCell::new(None::<T>));
-    let changed = last.borrow().as_ref().is_some_and(|v| *v != this.value);
-    *last.borrow_mut() = Some(this.value);
-    let element = TransactionEl(changed.then_some(this.animation));
-    Modified { content: this.content, element }.build(cx);
+primitive!([V: View, T: PartialEq + Clone + 'static] Animated<V, T>, |this, cx| {
+    let changed = cx.shown(this.value.clone()).is_some_and(|v| v != this.value);
+    this.content.element(TransactionEl::new(changed.then_some(this.animation))).build(cx);
 });
 
+#[derive(Clone)]
+struct Equatable<V>(V);
+impl<V> Dynamic for Equatable<V> {}
+impl<V: View + PartialEq> View for Equatable<V> {
+    fn body(self) -> impl View {
+        Never
+    }
+    fn build(self, cx: &mut BuildCx) {
+        cx.component(self.0, |a, b| a == b, |view, cx| view.build(cx));
+    }
+}
+
+#[derive(Clone)]
 pub struct Identified<V, K> {
     content: V,
     key: K,
 }
-primitive!([V: View, K: Hash + 'static] Identified<V, K>, |this, cx| {
+primitive!([V: View, K: Hash + Clone + 'static] Identified<V, K>, rows |this, to| {
+    to.scope(("id", this.key), |to| this.content.rows(to));
+}, |this, cx| {
     cx.scope(("id", this.key), |cx| this.content.build(cx));
 });
 
@@ -554,13 +585,61 @@ pub(crate) fn shared(action: impl FnMut() + 'static) -> Rc<dyn Fn()> {
     Rc::new(move || (action.borrow_mut())())
 }
 
+fn hash(value: &impl Hash) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    value.hash(&mut h);
+    h.finish()
+}
+impl BuildCx<'_> {
+    /// Tells the page this view is on something about its bars.
+    fn tell_page(&mut self, key: Option<u64>, message: impl Fn(&NavInfo) + 'static) {
+        if let Some(info) = self.env.nav.as_ref().map(|n| n.info.clone()) {
+            self.tell(key, move |_| message(&info));
+        }
+    }
+    /// Gives this child of a [`TabView`](super::TabView) a place in its bar.
+    pub(crate) fn tell_tab(&mut self, item: TabItem) {
+        if let Some(items) = self.env.tab_items.clone() {
+            self.tell(Some(hash(&item)), move |_| items.0.borrow_mut().push(item.clone()));
+        }
+    }
+}
+
+/// Supplies a value to the views below.
+struct Given<V, T> {
+    content: V,
+    value: Rc<T>,
+}
+impl<V: Clone, T> Clone for Given<V, T> {
+    fn clone(&self) -> Self {
+        Given { content: self.content.clone(), value: self.value.clone() }
+    }
+}
+primitive!([V: View, T: PartialEq + 'static] Given<V, T>, |this, cx| {
+    let key = TypeId::of::<T>();
+    if Env::is_builtin(key) {
+        return cx.with_env(|e| e.insert(this.value, key), |cx| this.content.build(cx));
+    }
+    let given = cx.scope(("given", key), |cx| cx.local(|| Observed::new(this.value.clone())));
+    if given.peek(|v| *v != this.value) {
+        given.update(|v| *v = this.value);
+    }
+    cx.with_env(|e| e.insert(given, key), |cx| this.content.build(cx));
+});
+
 /// Building blocks of the modifiers below.
 pub(crate) trait ElementExt: View {
     fn element<E: Element>(self, element: E) -> Modified<Self, E> {
-        Modified { content: self, element }
+        Modified { content: self, element: Rc::new(element) }
     }
-    fn hook<F: FnOnce(&mut BuildCx) + 'static>(self, hook: F) -> Hooked<Self, F> {
+    fn hook<F: FnOnce(&mut BuildCx) + Clone + 'static>(self, hook: F) -> Hooked<Self, F> {
         Hooked { content: self, hook }
+    }
+    /// For what shows something over the window: a component of its own, so that
+    /// opening and closing it does not run the view it is attached to.
+    fn presenter(self, present: impl Fn(&mut BuildCx) + 'static) -> impl View {
+        let present: Rc<dyn Fn(&mut BuildCx)> = Rc::new(present);
+        self.hook(move |cx| cx.component(present, |_, _| false, |present, cx| present(cx)))
     }
 }
 impl<V: View> ElementExt for V {}
@@ -676,14 +755,42 @@ pub trait ViewExt: View {
         /// Overrides the appearance for this view and what it contains.
         color_scheme(scheme: ColorScheme) |e| e.scheme = scheme;
     }
-    /// Supplies a value to `#[environment]` fields of the same type below.
-    fn environment<T: 'static>(self, value: T) -> impl View {
-        let value: Rc<dyn std::any::Any> = Rc::new(value);
-        EnvModified { content: self, change: move |e: &mut Env| e.insert(value, TypeId::of::<T>()) }
+    /// Supplies a value to `#[environment]` fields of the same type below. When
+    /// it changes, only the views with such a field run again.
+    fn environment<T: PartialEq + 'static>(self, value: T) -> impl View {
+        Given { content: self, value: Rc::new(value) }
+    }
+    /// Supplies the value of an [`EnvironmentKey`] to the views below.
+    fn environment_value<K: EnvironmentKey>(self, _: K, value: impl Into<K::Value>) -> impl View {
+        Given { content: self, value: Rc::new(Keyed::<K>(value.into())) }
     }
     /// Stops interaction and dims controls.
     fn disabled(self, disabled: bool) -> impl View {
         EnvModified { content: self.element(HitTesting(!disabled)), change: move |e: &mut Env| e.disabled |= disabled }
+    }
+
+    // Geometry and preferences
+
+    /// Calls `action` when the value `of` makes from the view's geometry has
+    /// changed, and once at the start: `.onGeometryChange(of: |g| g.size) { |size| .. }`.
+    fn on_geometry_change<T: PartialEq + Clone + 'static>(self, of: impl Fn(GeometryProxy) -> T + 'static, action: impl Fn(T) + 'static) -> impl View {
+        reader::geometry_observer(self, of, action)
+    }
+    /// Moves, scales, rotates or fades the view depending on its geometry and
+    /// on state, without running any body: `effect` is asked for every frame.
+    /// Use it for values that change all the time, such as during a drag.
+    fn visual_effect(self, effect: impl Fn(VisualEffect, GeometryProxy) -> VisualEffect + 'static) -> impl View {
+        self.element(reader::VisualEffectEl::new(effect))
+    }
+    /// Tells the views above something, for [`ViewExt::on_preference_change`].
+    /// It replaces what the views inside this one say about `key`.
+    fn preference<K: PreferenceKey>(self, _: K, value: impl Into<K::Value>) -> impl View {
+        self.element(preference::PreferenceEl::<K>(value.into()))
+    }
+    /// Calls `action` when what the views below say about `key` has changed,
+    /// and once at the start.
+    fn on_preference_change<K: PreferenceKey>(self, key: K, action: impl Fn(K::Value) + 'static) -> impl View {
+        preference::observer(self, key, action)
     }
 
     // Interaction
@@ -712,19 +819,48 @@ pub trait ViewExt: View {
 
     /// Runs once, after the view first appears.
     fn on_appear(self, action: impl Fn() + 'static) -> impl View {
+        let action = Rc::new(action);
         self.hook(move |cx| {
             cx.scope("appear", |cx| {
                 if cx.first_appearance() {
-                    cx.store.callbacks.push(Rc::new(action));
+                    cx.store.callbacks.push(action);
                 }
             })
         })
     }
     fn on_disappear(self, action: impl Fn() + 'static) -> impl View {
-        self.hook(move |cx| cx.scope("disappear", |cx| cx.on_disappear(Rc::new(action))))
+        let action = Rc::new(action);
+        self.hook(move |cx| cx.scope("disappear", |cx| cx.on_disappear(action)))
+    }
+    /// Runs asynchronous work from when the view appears until it is done or the
+    /// view disappears. In `ui!`: `.task { self.items = load().await }`.
+    ///
+    /// The work runs on the main thread, where it can write state; see
+    /// [`task`](crate::task) for blocking work and for Tokio.
+    fn task<W: Future<Output = ()> + 'static>(self, action: impl Fn() -> W + 'static) -> impl View {
+        self.task_id((), action)
+    }
+    /// The same, but cancels the work and starts anew whenever `id` changes. In
+    /// `ui!`: `.task(id: self.query.get()) { .. }`.
+    fn task_id<T: PartialEq + Clone + 'static, W: Future<Output = ()> + 'static>(self, id: T, action: impl Fn() -> W + 'static) -> impl View {
+        let action = Rc::new(action);
+        self.hook(move |cx| {
+            let running = cx.scope("task", |cx| cx.local(|| (RefCell::new(None::<T>), RefCell::new(None::<Tied>))));
+            if running.0.borrow().as_ref() == Some(&id) {
+                return;
+            }
+            *running.0.borrow_mut() = Some(id);
+            cx.store.callbacks.push(Rc::new(move || {
+                // The old one ends before the new one begins.
+                running.1.take();
+                let task = Tied(Task::new(action()));
+                running.1.replace(Some(task));
+            }));
+        })
     }
     /// Calls `action(old, new)` when `value` changes between updates.
     fn on_change<T: PartialEq + Clone + 'static>(self, value: T, action: impl Fn(T, T) + 'static) -> impl View {
+        let action = Rc::new(action);
         self.hook(move |cx| {
             let last = cx.local(|| RefCell::new(None::<T>));
             let old = last.borrow_mut().replace(value.clone());
@@ -738,11 +874,20 @@ pub trait ViewExt: View {
 
     /// Ties the view's identity to `key`: a new key means a new view, with
     /// fresh state.
-    fn id<K: Hash + 'static>(self, key: K) -> Identified<Self, K> {
+    fn id<K: Hash + Clone + 'static>(self, key: K) -> Identified<Self, K> {
         Identified { content: self, key }
     }
+    /// Skips this view when `==` calls it equal to the last one. Views are
+    /// skipped by themselves if every field is equal; this is for views with
+    /// fields that cannot be compared, or that do not all matter.
+    fn equatable(self) -> impl View
+    where
+        Self: PartialEq,
+    {
+        Equatable(self)
+    }
     /// Animates changes in this view whenever `value` differs from last time.
-    fn animation<T: PartialEq + 'static>(self, animation: Animation, value: T) -> impl View {
+    fn animation<T: PartialEq + Clone + 'static>(self, animation: Animation, value: T) -> impl View {
         Animated { content: self, animation, value }
     }
     fn transition(self, transition: Transition) -> impl View {
@@ -754,60 +899,54 @@ pub trait ViewExt: View {
     fn navigation_title(self, title: impl Into<LocalizedStringResource>) -> impl View {
         let title = title.into();
         self.hook(move |cx| {
-            if let Some(nav) = &cx.env.nav {
-                *nav.info.title.borrow_mut() = title.resolve(&cx.env.locale);
-            }
+            let title = title.resolve(&cx.env.locale);
+            cx.tell_page(Some(hash(&title)), move |nav| title.clone_into(&mut nav.title.borrow_mut()));
         })
     }
     fn navigation_bar_title_display_mode(self, mode: TitleDisplayMode) -> impl View {
-        self.hook(move |cx| {
-            if let Some(nav) = &cx.env.nav {
-                nav.info.inline.set(mode == TitleDisplayMode::Inline);
-            }
-        })
+        let inline = mode == TitleDisplayMode::Inline;
+        self.hook(move |cx| cx.tell_page(Some(hash(&inline)), move |nav| nav.inline.set(inline)))
     }
     /// Sets the appearance of the whole window.
     fn preferred_color_scheme(self, scheme: impl Into<Option<ColorScheme>>) -> impl View {
         let scheme = scheme.into();
-        self.hook(move |cx| cx.store.preferred_scheme = scheme)
+        self.hook(move |cx| {
+            let id = cx.id;
+            cx.entry();
+            match cx.store.schemes.iter_mut().find(|(i, _)| *i == id) {
+                Some((_, s)) => *s = scheme,
+                None => cx.store.schemes.push((id, scheme)),
+            }
+        })
     }
     /// Adds a search field to the page, at the bottom of the screen.
     fn searchable(self, text: impl Into<Binding<String>>, prompt: impl Into<LocalizedStringResource>) -> impl View {
         let search = toolbar::Search { text: text.into(), prompt: prompt.into() };
-        self.hook(move |cx| {
-            if let Some(nav) = &cx.env.nav {
-                *nav.info.search.borrow_mut() = Some(search);
-            }
-        })
+        self.hook(move |cx| cx.tell_page(None, move |nav| *nav.search.borrow_mut() = Some(search.clone())))
     }
     /// Fills the page's bars. Items go to the trailing end of the navigation
     /// bar unless a [`ToolbarItem`] says otherwise.
     fn toolbar(self, items: impl View) -> impl View {
-        self.hook(move |cx| {
-            if let Some(nav) = &cx.env.nav {
-                *nav.info.toolbar.borrow_mut() = Some(AnyView::new(items));
-            }
-        })
+        self.hook(move |cx| cx.tell_page(None, move |nav| *nav.toolbar.borrow_mut() = Some(AnyView::new(items.clone()))))
     }
     /// Names this child of a [`TabView`](super::TabView) in its tab bar.
     fn tab_item(self, title: impl Into<LocalizedStringResource>, system_image: impl Into<String>) -> impl View {
         let (title, icon) = (title.into(), system_image.into());
         self.hook(move |cx| {
-            if let Some(items) = &cx.env.tab_items {
-                items.0.borrow_mut().push(TabItem { title: title.resolve(&cx.env.locale), icon, searches: false });
-            }
+            let title = title.resolve(&cx.env.locale);
+            cx.tell_tab(TabItem { title, icon, searches: false });
         })
     }
     /// Shows `content` over the screen while `is_presented` is true.
     fn sheet<V: View>(self, is_presented: impl Into<Binding<bool>>, content: impl Fn() -> V + 'static) -> impl View {
         let binding = is_presented.into();
-        self.hook(move |cx| presentation::build_sheet(cx, binding, move || AnyView::new(content())))
+        self.presenter(move |cx| presentation::build_sheet(cx, binding.clone(), || AnyView::new(content())))
     }
     /// The height a sheet rests at; applied to the sheet's content.
     fn presentation_detents(self, detent: PresentationDetent) -> impl View {
         self.hook(move |cx| {
             if let Some(d) = cx.env.custom::<Cell<PresentationDetent>>() {
-                d.set(detent);
+                cx.tell(Some(hash(&format!("{detent:?}"))), move |_| d.set(detent));
             }
         })
     }
@@ -820,7 +959,7 @@ pub trait ViewExt: View {
         message: impl View,
     ) -> impl View {
         let (title, binding) = (title.into(), is_presented.into());
-        self.hook(move |cx| presentation::build_alert(cx, binding, title, actions, message))
+        self.presenter(move |cx| presentation::build_alert(cx, binding.clone(), title.clone(), actions.clone(), message.clone()))
     }
     /// Asks before doing something that matters, next to the view that asks.
     /// Any button closes the dialog; so does a tap outside it.
@@ -859,6 +998,7 @@ pub trait ViewExt: View {
 }
 impl<V: View> ViewExt for V {}
 
+#[derive(Clone)]
 struct ShadowModified<V> {
     content: V,
     shadow: Shadow,
@@ -867,6 +1007,7 @@ primitive!([V: View] ShadowModified<V>, |this, cx| {
     let color = this.shadow.color.resolve(cx.env.scheme);
     this.content.element(ShadowEl { shadow: this.shadow, color }).build(cx);
 });
+#[derive(Clone)]
 struct BorderModified<V> {
     content: V,
     fill: Fill,
@@ -876,25 +1017,3 @@ primitive!([V: View] BorderModified<V>, |this, cx| {
     let paint = Paint::new(&this.fill, cx.env.scheme);
     this.content.element(Border { paint, width: this.width }).build(cx);
 });
-
-/// Draws a rounded card behind its child; shared by several controls.
-pub(crate) struct Card {
-    pub color: [f32; 4],
-    pub radii: [f64; 4],
-}
-impl Element for Card {
-    fn animatable(&self, out: &mut Vec<f64>) {
-        out.extend(self.color.map(f64::from));
-    }
-    fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        let c = [cx.data[0] as f32, cx.data[1] as f32, cx.data[2] as f32, cx.data[3] as f32];
-        cx.fill(smooth_rect(cx.bounds(), self.radii), solid(c));
-        n.paint_children(cx);
-    }
-    fn is_opaque(&self) -> bool {
-        true
-    }
-    fn is_modifier(&self) -> bool {
-        true
-    }
-}

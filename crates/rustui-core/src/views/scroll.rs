@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 /// A scrollable region. Content continues under bars at the screen's edges.
+#[derive(Clone)]
 pub struct ScrollView<C> {
     axis: Axis,
     content: C,
@@ -31,7 +32,8 @@ impl<C> ScrollView<C> {
 primitive!([C: View] ScrollView<C>, |this, cx| {
     let state = cx.local(ScrollState::default);
     // Scrolling content behaves like a stack along the other axis.
-    let kids = cx.with_env(|e| e.stack = Some(this.axis), |cx| cx.collect("s", |cx| super::VStack(this.content).build(cx)));
+    let scroll = (this.axis, state.clone());
+    let kids = cx.with_env(|e| (e.stack, e.scroll) = (Some(this.axis), Some(scroll)), |cx| cx.collect("s", |cx| super::VStack(this.content).build(cx)));
     let bar = cx.env.nav.as_ref().filter(|_| this.axis == Axis::Vertical).map(|n| n.info.clone());
     let folding = cx.env.folding.clone().filter(|_| this.axis == Axis::Vertical);
     let dark = cx.env.scheme == crate::style::ColorScheme::Dark;
@@ -101,6 +103,12 @@ impl ScrollState {
         self.last_active.set(now());
         self.hold.set(now() + 0.15);
         request_repaint();
+    }
+    /// Follows content that moved because something before it changed.
+    pub fn shift(&self, by: f64) {
+        self.offset.set(self.offset.get() + by);
+        self.grabbed.set(self.grabbed.get().map(|g| g + by));
+        self.snapping.set(self.snapping.get().map(|s| s + by));
     }
     fn stop(&self) {
         self.velocity.set(0.0);
@@ -209,13 +217,13 @@ impl Element for ScrollEl {
         s.viewport.set(length);
         s.snap.set(self.bar.as_ref().map_or(0.0, |b| b.large.get()));
         // Content that scrolls at all can scroll the large title away.
-        s.max.set(if extent > length { (extent - length).max(s.snap.get()) } else { 0.0 });
-        if s.grabbed.get().is_none() && s.velocity.get() == 0.0 {
+        let max = if extent > length { (extent - length).max(s.snap.get()) } else { 0.0 };
+        // Otherwise it may be on its way back from past the edge.
+        if s.max.replace(max) != max && s.grabbed.get().is_none() && s.velocity.get() == 0.0 {
             s.offset.set(s.offset.get().clamp(0.0, s.max.get()));
         }
         // Nothing inside touches the screen's edges in a fixed way.
-        let nowhere = Rect::new(-1e9, -1e9, -1e9, -1e9);
-        cx.with_safe(nowhere, |cx| n.children[0].place(at, q, cx));
+        cx.with_safe(NOWHERE, |cx| n.children[0].place(at, q, cx));
     }
     fn child_transform(&self, _: &Node, _: Size, _: &[f64]) -> Affine {
         Affine::translate(-self.along(self.state.offset.get()))

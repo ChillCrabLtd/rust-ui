@@ -1,6 +1,7 @@
 //! Procedural macros for rustui. Use them through the `rustui` crate.
 
 mod builder;
+mod observable;
 mod resources;
 mod view;
 
@@ -15,6 +16,8 @@ use proc_macro::TokenStream;
 ///     #[state(0)] count: i32,           // owned and persisted; default is Default::default()
 ///     #[binding] is_on: bool,           // shared with the parent
 ///     #[environment] dismiss: Dismiss,  // supplied by an ancestor
+///     #[environment(Density)] scale: f64, // the same, for an `EnvironmentKey`
+///     #[state_object] cart: Cart,       // an `#[observable]` model of its own
 /// }
 /// ```
 ///
@@ -23,6 +26,36 @@ use proc_macro::TokenStream;
 #[proc_macro_attribute]
 pub fn view(_: TokenStream, item: TokenStream) -> TokenStream {
     view::expand(item.into()).unwrap_or_else(|e| e.to_compile_error()).into()
+}
+
+/// Turns a struct into a model that views can share, like SwiftUI's
+/// `@Observable`.
+///
+/// ```ignore
+/// #[observable]
+/// #[derive(Default)]
+/// struct Cart {
+///     items: Vec<Item>,
+///     coupon: String,
+///     #[observation_ignored] log: Log,  // changes to it run no view
+/// }
+/// impl Cart {
+///     fn add(&self, item: Item) {
+///         self.items.update(|i| i.push(item));
+///     }
+/// }
+/// ```
+///
+/// Copies of a model share its values. Each field becomes an `Observed` value,
+/// with the methods of `State`: a view that reads `cart.items` runs again when
+/// the items change, but not when the coupon does. In `ui!`, `$cart.coupon` is
+/// a binding, and `self.cart.coupon = x` works in actions.
+///
+/// It also defines a function named after the struct that takes the fields in
+/// order: `Cart(vec![], "")`.
+#[proc_macro_attribute]
+pub fn observable(_: TokenStream, item: TokenStream) -> TokenStream {
+    observable::expand(item.into()).unwrap_or_else(|e| e.to_compile_error()).into()
 }
 
 /// Builds views with SwiftUI's syntax.
@@ -42,7 +75,7 @@ pub fn view(_: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// - `camelCase` names become `snake_case`
 /// - `.leading` becomes the constant of the type the position expects
-/// - `$name` becomes `self.name.binding()`
+/// - `$name` becomes `self.name.binding()`, and `$model.name` a binding to a field
 /// - `"{self.name}"` becomes `format!(..)`, or text to translate where text is shown
 /// - `self.name = x` in an action becomes `self.name.set(x)`
 /// - closures clone the fields of `self` they mention

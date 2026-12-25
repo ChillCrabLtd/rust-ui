@@ -26,8 +26,8 @@
 
 /// Every built-in view and modifier.
 pub use rustui_core::views as views_api;
-pub use rustui_core::{BindCx, geometry, host, kurbo, peniko, resource, scene, state, style, task, view};
-pub use rustui_macros::{resources, ui, view};
+pub use rustui_core::{BindCx, TextEvent, geometry, host, kurbo, peniko, resource, scene, state, style, task, view};
+pub use rustui_macros::{observable, resources, ui, view};
 pub use rustui_render as render;
 pub use rustui_render::Snapshot;
 pub use rustui_shell as shell;
@@ -37,7 +37,7 @@ extern crate self as rustui;
 
 /// Everything an app usually needs.
 pub mod prelude {
-    pub use crate::{ui, view};
+    pub use crate::{observable, ui, view};
     pub use rustui_core::animation::{Animation, Transition};
     pub use rustui_core::geometry::{
         Affine, Alignment, Angle, BezPath, Edge, HorizontalAlignment, Insets, Point, Rect, Size, UnitPoint, Vec2, VerticalAlignment,
@@ -45,10 +45,10 @@ pub mod prelude {
     pub use rustui_core::resource::{ImageResource, Locale, LocalizedStringResource};
     pub use rustui_core::state::{Binding, Environment, State, with_animation};
     pub use rustui_core::style::{Axis, Color, ColorScheme, ControlSize, Font, FontWeight, TextAlignment};
-    pub use rustui_core::task::{run_on_main, spawn};
+    pub use rustui_core::task::{detached, run_on_main, sleep, spawn};
     pub use rustui_core::view::{AnyView, Either, Group, Identifiable, IntoLabel, View};
     pub use rustui_core::views::*;
-    pub use rustui_core::{Dismiss, DragValue};
+    pub use rustui_core::{Dismiss, DragValue, EnvironmentKey};
 }
 
 /// Defines the entry points of an app whose root view is `$root`.

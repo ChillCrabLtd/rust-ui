@@ -1,13 +1,15 @@
 //! Lists in the inset grouped style of iOS 27.
 
-use super::modifiers::Card;
+use super::lazy::{Arrangement, Role, build_lazy};
 use super::text::TextEl;
 use super::*;
 use crate::element::*;
 use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
 use crate::style::*;
-use crate::view::{Dynamic, Never, View, primitive};
+use crate::view::{Dynamic, Never, View, component, primitive};
+use std::cell::Cell;
+use std::rc::Rc;
 
 const INSET: f64 = 20.0;
 const ROW_HEIGHT: f64 = 54.0;
@@ -15,6 +17,7 @@ const CORNER: f64 = 26.0;
 const HEADER: f64 = 42.0 + 1.0 / 3.0;
 
 /// Rows in rounded groups on a grey background, scrolling when needed.
+#[derive(Clone)]
 pub struct List<C> {
     content: C,
 }
@@ -32,79 +35,71 @@ primitive!([C: View] List<C>, |this, cx| {
     cx.with_env(|e| e.backdrop = Color::GROUPED_BACKGROUND, |cx| list.build(cx));
 });
 
+#[derive(Clone)]
 struct ListContent<C>(C);
-primitive!([C: View] ListContent<C>, |this, cx| {
-    let kids = cx.with_env(|e| (e.in_list, e.stack) = (true, None), |cx| cx.collect("list", |cx| this.0.build(cx)));
-    // Loose rows between sections form sections of their own.
-    let mut groups: Vec<Node> = Vec::new();
-    let mut loose: Vec<Node> = Vec::new();
-    for k in kids {
-        if k.el.section().is_some() {
-            flush(cx, &mut groups, &mut loose);
-            groups.push(k);
-        } else {
-            loose.push(k);
-        }
-    }
-    flush(cx, &mut groups, &mut loose);
+component!([C: View] ListContent<C>, |this, cx| {
     // A large title is margin enough above the first group.
     let large = cx.env.nav.as_ref().is_some_and(|n| !n.info.inline.get() && !n.info.title.borrow().is_empty());
-    cx.push(ListEl { top: if large { 0.0 } else { 35.0 } }, groups);
+    let style = ListStyle::new(cx.env.scheme, if large { 0.0 } else { 35.0 });
+    build_lazy(cx, Axis::Vertical, Arrangement::List(Rc::new(style)), this.0);
 });
-fn flush(cx: &mut BuildCx, groups: &mut Vec<Node>, loose: &mut Vec<Node>) {
-    if !loose.is_empty() {
-        let id = cx.id.child(("loose", groups.len()));
-        let node = cx.scope(("loose", groups.len()), |cx| section(cx, id, None, std::mem::take(loose), None));
-        groups.push(node);
-    }
-}
 
-struct ListEl {
+/// How the rows of a list look and where they go.
+pub(crate) struct ListStyle {
     /// Space above the first group, unless it has a header.
     top: f64,
+    card: [f32; 4],
+    separator: [f32; 4],
 }
-impl ListEl {
-    /// Space between a group and the one before it.
-    fn gap(&self, previous: Option<&Node>, next: &Node) -> f64 {
-        let (header, _) = next.el.section().unwrap_or_default();
-        let footer = previous.is_some_and(|p| p.el.section().is_some_and(|s| s.1));
-        match previous {
-            None => {
-                if header {
-                    0.0
-                } else {
-                    self.top
-                }
+impl ListStyle {
+    fn new(scheme: ColorScheme, top: f64) -> Self {
+        ListStyle { top, card: Color::SECONDARY_GROUPED_BACKGROUND.resolve(scheme), separator: Color::SEPARATOR.resolve(scheme) }
+    }
+    /// The element around the content of a row.
+    pub fn row(&self) -> impl Element + use<> {
+        RowEl { card: self.card, separator: self.separator, ends: Cell::new((true, true)) }
+    }
+    /// Space above a group that comes after another one, or first.
+    pub fn gap(&self, after_another: bool, after_footer: bool, has_header: bool) -> f64 {
+        match (after_another, has_header) {
+            (false, true) => 0.0,
+            (false, false) => self.top,
+            (true, true) if after_footer => 0.0,
+            (true, true) => 17.67,
+            (true, false) => 35.0,
+        }
+    }
+    /// Places one node of a row that starts at `y`, and returns its height.
+    pub fn place(&self, n: &mut Node, role: Role, ends: (bool, bool), y: f64, width: f64, cx: &mut LayoutCx) -> f64 {
+        if n.el.section().is_some() {
+            let p = Proposal::new(width, None);
+            n.place(Point::new(0.0, y), p, cx);
+            return n.frame.height();
+        }
+        let margin = super::navigation::page_margin(width);
+        let inner = Proposal::new((width - 2.0 * margin).max(0.0), None);
+        let text = Proposal::new((width - 2.0 * (margin + INSET)).max(0.0), None);
+        match role {
+            Role::Row => {
+                n.el.set_row_ends(ends);
+                n.place(Point::new(margin, y), inner, cx);
+                n.frame.height()
             }
-            Some(_) if footer && header => 0.0,
-            Some(_) if header => 17.67,
-            Some(_) => 35.0,
+            Role::Header => {
+                let height = n.measure(text, cx).height;
+                n.place(Point::new(margin + INSET, y + (HEADER - height) / 2.0), text, cx);
+                HEADER
+            }
+            Role::Footer => {
+                n.place(Point::new(margin + INSET, y + 9.0), text, cx);
+                n.frame.height() + 15.0
+            }
         }
-    }
-    fn tops(&self, n: &Node, q: Proposal, cx: &mut LayoutCx) -> (Vec<f64>, f64) {
-        let mut y = 0.0;
-        let mut tops = Vec::with_capacity(n.children.len());
-        for (i, c) in n.children.iter().enumerate() {
-            y += self.gap(i.checked_sub(1).map(|i| &n.children[i]), c);
-            tops.push(y);
-            y += c.measure(q, cx).height;
-        }
-        (tops, y)
-    }
-}
-impl Element for ListEl {
-    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
-        let width = p.width.unwrap_or(320.0);
-        Size::new(width, self.tops(n, Proposal::new(width, None), cx).1 + 20.0)
-    }
-    fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
-        let q = Proposal::new(size.width, None);
-        let (tops, _) = self.tops(n, q, cx);
-        n.children.iter_mut().zip(tops).for_each(|(c, y)| c.place(Point::new(0.0, y), q, cx));
     }
 }
 
 /// A group of rows with an optional header and footer.
+#[derive(Clone)]
 pub struct Section<C> {
     header: Option<LocalizedStringResource>,
     footer: Option<LocalizedStringResource>,
@@ -143,77 +138,76 @@ impl<C: View> View for Section<C> {
         Never
     }
     fn build(self, cx: &mut BuildCx) {
+        let style = ListStyle::new(cx.env.scheme, 0.0);
+        let el = SectionEl { has_header: self.header.is_some(), has_footer: self.footer.is_some(), style };
+        let mut children = cx.collect("header", |cx| self.header.map(Header).build(cx));
         let rows = cx.collect("rows", |cx| self.content.build(cx));
-        let id = cx.id;
-        let node = section(cx, id, self.header, rows, self.footer);
-        cx.out.push(node);
+        // A row's identity follows its content, so rows animate as they move.
+        children.extend(rows.into_iter().map(|r| Node::new(r.id.child("row"), el.style.row(), vec![r])));
+        children.append(&mut cx.collect("footer", |cx| self.footer.map(footer).build(cx)));
+        cx.push(el, children);
+    }
+    fn rows(self, to: &mut Rows) {
+        if !to.in_list {
+            return to.one(self);
+        }
+        to.start_group();
+        if let Some(h) = self.header {
+            to.scope("header", |to| to.with_role(Role::Header, |to| to.one(Header(h))));
+        }
+        to.scope("rows", |to| self.content.rows(to));
+        if let Some(f) = self.footer {
+            to.scope("footer", |to| to.with_role(Role::Footer, |to| to.one(footer(f))));
+        }
+        to.start_group();
     }
 }
 
-fn section(cx: &mut BuildCx, id: Id, header: Option<LocalizedStringResource>, rows: Vec<Node>, footer: Option<LocalizedStringResource>) -> Node {
-    let scheme = cx.env.scheme;
-    let grey = Color::SECONDARY.resolve(scheme);
-    let mut children = Vec::with_capacity(rows.len() + 2);
-    let (has_header, has_footer) = (header.is_some(), footer.is_some());
-    if let Some(h) = header {
-        children.push(Node::new(id.child("header"), TextEl::plain(h.resolve(&cx.env.locale), Font::HEADLINE, grey), vec![]));
-    }
-    let count = rows.len();
-    for (i, r) in rows.into_iter().enumerate() {
-        let (first, last) = (i == 0, i + 1 == count);
-        let (t, b) = (if first { CORNER } else { 0.0 }, if last { CORNER } else { 0.0 });
-        // The row's identity follows its content, so rows animate as they move.
-        let row_id = r.id.child("row");
-        let row = Node::new(row_id, RowEl { separator: (!last).then(|| Color::SEPARATOR.resolve(scheme)) }, vec![r]);
-        let card = Card { color: Color::SECONDARY_GROUPED_BACKGROUND.resolve(scheme), radii: [t, t, b, b] };
-        children.push(Node::new(row_id.child("card"), card, vec![row]));
-    }
-    if let Some(f) = footer {
-        let text = Text(f).font(Font::FOOTNOTE).foreground_style(Color::SECONDARY);
-        children.append(&mut cx.collect("footer", |cx| text.build(cx)));
-    }
-    Node::new(id.child("section"), SectionEl { has_header, has_footer }, children)
+/// The title above a section.
+#[derive(Clone)]
+struct Header(LocalizedStringResource);
+primitive!([] Header, |this, cx| {
+    let text = this.0.resolve(&cx.env.locale);
+    cx.push(TextEl::plain(text, Font::HEADLINE, Color::SECONDARY.resolve(cx.env.scheme)), vec![]);
+});
+fn footer(text: LocalizedStringResource) -> impl View {
+    Text(text).font(Font::FOOTNOTE).foreground_style(Color::SECONDARY)
 }
 
+/// A section that is one row of a list, because it is inside another view.
 struct SectionEl {
     has_header: bool,
     has_footer: bool,
+    style: ListStyle,
 }
 impl SectionEl {
-    fn frames(&self, n: &Node, width: f64, cx: &mut LayoutCx) -> (Vec<(Point, Proposal)>, f64) {
-        let margin = super::navigation::page_margin(width);
-        let inner = (width - 2.0 * margin).max(0.0);
-        let text = Proposal::new((inner - 2.0 * INSET).max(0.0), None);
-        let mut y = 0.0;
-        let last = n.children.len().wrapping_sub(1);
-        let mut out = Vec::with_capacity(n.children.len());
-        for (i, c) in n.children.iter().enumerate() {
-            if self.has_header && i == 0 {
-                let height = c.measure(text, cx).height;
-                out.push((Point::new(margin + INSET, (HEADER - height) / 2.0), text));
-                y += HEADER;
-            } else if self.has_footer && i == last {
-                let height = c.measure(text, cx).height;
-                out.push((Point::new(margin + INSET, y + 9.0), text));
-                y += height + 15.0;
-            } else {
-                let p = Proposal::new(inner, None);
-                out.push((Point::new(margin, y), p));
-                y += c.measure(p, cx).height;
-            }
+    fn role(&self, n: &Node, index: usize) -> Role {
+        match index {
+            0 if self.has_header => Role::Header,
+            i if self.has_footer && i + 1 == n.children.len() => Role::Footer,
+            _ => Role::Row,
         }
-        (out, y)
     }
 }
 impl Element for SectionEl {
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let width = p.width.unwrap_or(320.0);
-        Size::new(width, self.frames(n, width, cx).1)
+        let margin = super::navigation::page_margin(width);
+        let row = Proposal::new((width - 2.0 * margin).max(0.0), None);
+        let text = Proposal::new((width - 2.0 * (margin + INSET)).max(0.0), None);
+        let heights = n.children.iter().enumerate().map(|(i, c)| match self.role(n, i) {
+            Role::Header => HEADER,
+            Role::Footer => c.measure(text, cx).height + 15.0,
+            Role::Row => c.measure(row, cx).height,
+        });
+        Size::new(width, heights.sum())
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
-        let (frames, _) = self.frames(n, size.width, cx);
-        for (c, (at, p)) in n.children.iter_mut().zip(frames) {
-            c.place(at, p, cx);
+        let roles: Vec<Role> = (0..n.children.len()).map(|i| self.role(n, i)).collect();
+        let mut y = 0.0;
+        for (i, c) in n.children.iter_mut().enumerate() {
+            let is_row = |i: Option<usize>| i.is_some_and(|i| roles.get(i) == Some(&Role::Row));
+            y += self.style.place(c, roles[i], (!is_row(i.checked_sub(1)), !is_row(Some(i + 1))), y, size.width, cx);
         }
     }
     fn section(&self) -> Option<(bool, bool)> {
@@ -221,8 +215,12 @@ impl Element for SectionEl {
     }
 }
 
+/// A row on its part of the group's card.
 struct RowEl {
-    separator: Option<[f32; 4]>,
+    card: [f32; 4],
+    separator: [f32; 4],
+    /// Whether it is the first and the last of its group.
+    ends: Cell<(bool, bool)>,
 }
 impl RowEl {
     fn proposal(p: Proposal) -> Proposal {
@@ -239,12 +237,25 @@ impl Element for RowEl {
         let s = n.children[0].measure(q, cx);
         n.children[0].place(Point::new(INSET, (size.height - s.height) / 2.0), q, cx);
     }
+    fn animatable(&self, out: &mut Vec<f64>) {
+        out.extend(self.card.map(f64::from));
+    }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        let (first, last) = self.ends.get();
+        let (t, b) = (if first { CORNER } else { 0.0 }, if last { CORNER } else { 0.0 });
+        let color = [cx.data[0] as f32, cx.data[1] as f32, cx.data[2] as f32, cx.data[3] as f32];
+        cx.fill(super::shapes::smooth_rect(cx.bounds(), [t, t, b, b]), super::shapes::solid(color));
         n.paint_children(cx);
-        if let Some(c) = self.separator {
+        if !last {
             let h = cx.size.height;
-            cx.fill_rect(Rect::new(INSET, h - 1.0, cx.size.width - INSET, h), c);
+            cx.fill_rect(Rect::new(INSET, h - 1.0, cx.size.width - INSET, h), self.separator);
         }
+    }
+    fn set_row_ends(&self, ends: (bool, bool)) {
+        self.ends.set(ends);
+    }
+    fn is_opaque(&self) -> bool {
+        true
     }
     fn forwards_hits(&self) -> bool {
         true

@@ -1,8 +1,11 @@
 //! Values that flow down the view tree.
 
 use crate::resource::Locale;
+use crate::state::Observed;
 use crate::style::*;
+use crate::views::PresentationDetent;
 use std::any::{Any, TypeId};
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// How buttons look in a list of choices, and how to close that list.
@@ -14,6 +17,8 @@ pub(crate) enum Rows {
     Dialog(Rc<dyn Fn()>),
 }
 
+/// A view whose inputs have not changed still runs again when its environment
+/// is not equal to the last one, because the views it is made of depend on it.
 #[derive(Clone)]
 pub struct Env {
     pub(crate) font: Font,
@@ -46,9 +51,13 @@ pub struct Env {
     pub(crate) picker_style: crate::views::PickerStyle,
     pub(crate) nav: Option<crate::views::NavContext>,
     pub(crate) tab_items: Option<crate::views::TabItems>,
+    /// The scroll view that a lazy container is in.
+    pub(crate) scroll: Option<(Axis, Rc<crate::views::ScrollState>)>,
     /// The tab bar that folds as this content scrolls.
     pub(crate) folding: Option<Rc<crate::views::Folding>>,
     pub(crate) dismiss: Dismiss,
+    /// Values by type. Those from the app are [`Observed`], so that only the
+    /// views that read one run again when it changes.
     pub(crate) custom: Rc<Vec<(TypeId, Rc<dyn Any>)>>,
 }
 
@@ -78,6 +87,7 @@ impl Default for Env {
             picker_style: Default::default(),
             nav: None,
             tab_items: None,
+            scroll: None,
             folding: None,
             dismiss: Dismiss(None),
             custom: Rc::default(),
@@ -98,6 +108,10 @@ impl Env {
             dismiss,
             ..Env::default()
         }
+    }
+    /// Whether values of this type are part of every view's environment.
+    pub(crate) fn is_builtin(key: TypeId) -> bool {
+        key == TypeId::of::<Locale>() || key == TypeId::of::<ColorScheme>()
     }
     pub(crate) fn insert(&mut self, value: Rc<dyn Any>, key: TypeId) {
         if let Some(locale) = value.downcast_ref::<Locale>() {
@@ -123,7 +137,11 @@ impl Env {
         } else {
             None
         };
-        builtin.or_else(|| self.custom.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()))?.downcast().ok()
+        let value = builtin.or_else(|| self.custom.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()))?;
+        match value.downcast::<Observed<Rc<T>>>() {
+            Ok(given) => Some(given.with(Rc::clone)),
+            Err(value) => value.downcast().ok(),
+        }
     }
     pub(crate) fn resolved_font(&self) -> Font {
         let mut font = self.font;
@@ -132,6 +150,119 @@ impl Env {
         }
         font.italic |= self.italic;
         font
+    }
+}
+
+fn same<T: ?Sized>(a: Option<&Rc<T>>, b: Option<&Rc<T>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+impl Env {
+    fn nav_info(&self) -> Option<&Rc<crate::views::NavInfo>> {
+        self.nav.as_ref().map(|n| &n.info)
+    }
+    /// Whether what a view tells the containers above it goes to the same ones.
+    pub(crate) fn same_containers(&self, other: &Env) -> bool {
+        let detent = |e: &Env| e.custom.iter().find(|(k, _)| *k == TypeId::of::<Cell<PresentationDetent>>()).map(|(_, v)| Rc::as_ptr(v).cast::<()>());
+        same(self.nav_info(), other.nav_info())
+            && same(self.tab_items.as_ref().map(|t| &t.0), other.tab_items.as_ref().map(|t| &t.0))
+            && detent(self) == detent(other)
+    }
+}
+impl PartialEq for Env {
+    fn eq(&self, other: &Env) -> bool {
+        // Names every field, so that a new one cannot be forgotten here.
+        let Env {
+            font,
+            weight,
+            italic,
+            foreground,
+            tint,
+            scheme,
+            locale,
+            display_scale,
+            disabled,
+            line_limit,
+            text_alignment,
+            stack,
+            in_list,
+            in_bar,
+            in_tabs,
+            in_sheet,
+            backdrop,
+            rows,
+            control_size,
+            button_style,
+            picker_style,
+            nav: _,
+            tab_items: _,
+            scroll,
+            folding,
+            dismiss,
+            custom,
+        } = self;
+        self.same_containers(other)
+            && (font, weight, italic, foreground, tint, scheme) == (&other.font, &other.weight, &other.italic, &other.foreground, &other.tint, &other.scheme)
+            && (locale, display_scale) == (&other.locale, &other.display_scale)
+            && (disabled, line_limit, text_alignment, stack, in_list)
+                == (&other.disabled, &other.line_limit, &other.text_alignment, &other.stack, &other.in_list)
+            && (in_bar, in_tabs, in_sheet, backdrop, control_size) == (&other.in_bar, &other.in_tabs, &other.in_sheet, &other.backdrop, &other.control_size)
+            && (rows, button_style, picker_style, dismiss) == (&other.rows, &other.button_style, &other.picker_style, &other.dismiss)
+            && scroll.as_ref().map(|s| s.0) == other.scroll.as_ref().map(|s| s.0)
+            && same(scroll.as_ref().map(|s| &s.1), other.scroll.as_ref().map(|s| &s.1))
+            && same(folding.as_ref(), other.folding.as_ref())
+            && custom.len() == other.custom.len()
+            && custom.iter().zip(&*other.custom).all(|(a, b)| a.0 == b.0 && Rc::ptr_eq(&a.1, &b.1))
+    }
+}
+impl PartialEq for Rows {
+    fn eq(&self, other: &Rows) -> bool {
+        match (self, other) {
+            (Rows::None, Rows::None) => true,
+            (Rows::Menu(a), Rows::Menu(b)) | (Rows::Dialog(a), Rows::Dialog(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+impl PartialEq for crate::views::ButtonStyle {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Custom(a), Self::Custom(b)) => Rc::ptr_eq(a, b),
+            (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
+        }
+    }
+}
+impl PartialEq for Dismiss {
+    fn eq(&self, other: &Self) -> bool {
+        same(self.0.as_ref(), other.0.as_ref())
+    }
+}
+
+/// A value in the environment that has a default, like SwiftUI's
+/// `EnvironmentKey`.
+///
+/// ```ignore
+/// struct Density;
+/// impl EnvironmentKey for Density {
+///     type Value = f64;
+///     fn default_value() -> f64 { 1.0 }
+/// }
+/// ```
+///
+/// Read it with `#[environment(Density)] density: f64`, and supply another with
+/// `.environment_value(Density, 0.8)`, or `.environment(Density, 0.8)` in `ui!`.
+pub trait EnvironmentKey: 'static {
+    type Value: Clone + PartialEq + 'static;
+    fn default_value() -> Self::Value;
+}
+/// The value for a key, stored by a type of its own.
+#[derive(Clone)]
+pub(crate) struct Keyed<K: EnvironmentKey>(pub K::Value);
+impl<K: EnvironmentKey> PartialEq for Keyed<K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
     }
 }
 

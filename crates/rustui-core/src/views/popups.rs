@@ -13,7 +13,7 @@ use crate::resource::LocalizedStringResource;
 use crate::scene::{DrawOp, GlassShape};
 use crate::state::Binding;
 use crate::style::*;
-use crate::view::{AnyView, IntoLabel, View, primitive};
+use crate::view::{AnyView, IntoLabel, View, component, primitive};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -89,7 +89,7 @@ fn build_popup(cx: &mut BuildCx, source: &Rc<Source>, open: Binding<bool>, kind:
     });
     cx.env = outer;
     let el = PopupEl { source: source.clone(), close, kind, look, pane: Cell::new(Rect::ZERO), points_down: Cell::new(true) };
-    cx.store.overlays.push(Node::new(cx.id.child("popup"), el, kids));
+    cx.store.overlays.push(Node::new(cx.id.child("pane"), el, kids));
 }
 
 struct PopupEl {
@@ -213,6 +213,7 @@ impl Element for PopupEl {
 }
 
 /// A button that opens a list of actions.
+#[derive(Clone)]
 pub struct Menu<L, C> {
     label: L,
     content: C,
@@ -222,20 +223,21 @@ pub struct Menu<L, C> {
 pub fn Menu<C: View>(label: impl IntoLabel, content: C) -> Menu<impl View, C> {
     Menu { label: label.into_label(), content }
 }
-primitive!([L: View, C: View] Menu<L, C>, |this, cx| {
+component!([L: View, C: View] Menu<L, C>, |this, cx| {
     let open = cx.scope("open", |cx| cx.state(false));
     let source: Rc<Source> = (*cx.local(|| Rc::new(Source::default()))).clone();
     build_popup(cx, &source, open.binding(), Kind::Menu, this.content);
     Button(this.label, move || open.set(true)).element(SourceEl { source, kind: Kind::Menu }).build(cx);
 });
 
+#[derive(Clone)]
 pub(crate) struct Anchored<V, C> {
     content: V,
     popup: C,
     /// `None` opens on a long press.
     open: Option<Binding<bool>>,
 }
-primitive!([V: View, C: View] Anchored<V, C>, |this, cx| {
+component!([V: View, C: View] Anchored<V, C>, |this, cx| {
     let own = cx.scope("open", |cx| cx.state(false));
     let source: Rc<Source> = (*cx.local(|| Rc::new(Source::default()))).clone();
     let (open, kind) = match this.open {
@@ -272,6 +274,7 @@ pub(crate) fn confirmation_dialog(
 }
 
 /// Decides how the buttons inside look.
+#[derive(Clone)]
 pub(crate) struct RowsIn<V> {
     pub content: V,
     pub rows: Rows,

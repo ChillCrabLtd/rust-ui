@@ -4,14 +4,15 @@ use super::text::TextEl;
 use crate::element::*;
 use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
-use crate::state::{Binding, invalidate, request_repaint};
+use crate::state::{Binding, Scope, request_repaint};
 use crate::style::*;
 use crate::text::ShapedSpan;
-use crate::view::primitive;
+use crate::view::component;
 use std::cell::Cell;
 use std::rc::Rc;
 
 /// A single line of editable text.
+#[derive(Clone)]
 pub struct TextField {
     placeholder: LocalizedStringResource,
     text: Binding<String>,
@@ -107,7 +108,7 @@ impl Editor {
     }
 }
 
-primitive!([] TextField, |this, cx| {
+component!([] TextField, |this, cx| {
     let editor = cx.local(Editor::default);
     let id = cx.id;
     let (e, value, submit) = (editor.clone(), this.text.clone(), this.on_submit);
@@ -135,7 +136,7 @@ primitive!([] TextField, |this, cx| {
     };
     let kid = Node::new(id.child("text"), kid, vec![]);
     let field = FieldEl {
-        id,
+        scope: cx.store.scope(id),
         editor,
         font: env.resolved_font(),
         text,
@@ -143,7 +144,7 @@ primitive!([] TextField, |this, cx| {
         secure: this.secure,
         on_focus: this.on_focus,
         height: this.height,
-        focused: focus() == Some(id),
+        focused: focus() == Some(cx.store.scope(id)),
         tint: env.tint.resolve(env.scheme),
         border: this.bordered.then(|| (Color::SEPARATOR.resolve(env.scheme), Color::SYSTEM_BACKGROUND.resolve(env.scheme))),
     };
@@ -151,7 +152,7 @@ primitive!([] TextField, |this, cx| {
 });
 
 struct FieldEl {
-    id: Id,
+    scope: Scope,
     editor: Rc<Editor>,
     font: Font,
     text: String,
@@ -229,7 +230,7 @@ impl Element for FieldEl {
         cx.pop();
     }
     fn gesture(&self, _: &Node) -> Option<Gesture> {
-        let (id, editor, spans) = (self.id, self.editor.clone(), self.spans());
+        let (scope, editor, spans) = (self.scope, self.editor.clone(), self.spans());
         let (secure, len) = (self.secure, self.text.len());
         let (inset, on_focus) = (self.inset().0, self.on_focus.clone());
         Some(Gesture {
@@ -240,11 +241,11 @@ impl Element for FieldEl {
                 // Bullets have no fixed relation to bytes; go to the end.
                 editor.caret.set(if secure { len } else { at });
                 editor.touched.set(now());
-                set_focus(Some(id));
+                set_focus(Some(scope));
                 if let Some(f) = &on_focus {
                     f();
                 }
-                invalidate();
+                scope.refresh();
             })),
             tap_count: 1,
             keeps_focus: true,

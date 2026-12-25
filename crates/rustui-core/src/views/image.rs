@@ -252,6 +252,7 @@ icons! {
 pub fn Label(title: impl crate::view::IntoLabel, system_image: impl Into<String>) -> impl View {
     LabelView { title: title.into_label(), icon: system_image.into() }
 }
+#[derive(Clone)]
 struct LabelView<T> {
     title: T,
     icon: String,

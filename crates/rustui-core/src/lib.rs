@@ -7,6 +7,7 @@
 //! - [`host`]: runs a view tree headlessly, turning input into display lists
 
 pub mod animation;
+mod component;
 mod element;
 mod env;
 pub mod geometry;
@@ -24,6 +25,6 @@ pub mod views;
 mod tests;
 
 pub use element::{BindCx, BuildCx, DragValue, TextEvent};
-pub use env::Dismiss;
+pub use env::{Dismiss, EnvironmentKey};
 pub use kurbo;
 pub use peniko;

@@ -453,7 +453,7 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, trailing: Option<G
             let f = view_closure(body)?;
             Ok(quote!(#path(#(#positional,)* #f)#setters))
         }
-        ("ForEach" | "GeometryReader" | "LazyVStack", Some(body)) => {
+        ("ForEach" | "GeometryReader", Some(body)) => {
             let f = view_closure(body)?;
             let path = if keyed { quote!(::rustui::views_api::ForEachBy) } else { path };
             Ok(quote!(#path(#(#positional,)* #f)#setters))
@@ -593,6 +593,23 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let double = args[0].value.to_string() == "2";
             let run = action(body.unwrap_or_default(), "")?;
             if double { quote!(#out.on_double_tap_gesture(#run)) } else { quote!(#out.on_tap_gesture(#run)) }
+        }
+        "environment" if args.len() == 2 => {
+            let v = values()?;
+            quote!(#out.environment_value(#(#v),*))
+        }
+        "visual_effect" if body.is_some() => {
+            let effect = view_closure(body.unwrap_or_default())?;
+            quote!(#out.#f(#effect))
+        }
+        // `.task { .. }` and `.task(id: value) { .. }`
+        "task" if body.is_some() => {
+            let body = rust(body.unwrap_or_default())?;
+            let work = closure(quote!(||), quote!(async move { #body; }));
+            match values()?.first() {
+                Some(id) => quote!(#out.task_id(#id, #work)),
+                None => quote!(#out.task(#work)),
+            }
         }
         _ => {
             let v = values()?;
@@ -851,7 +868,20 @@ fn rust(ts: TokenStream) -> Result<TokenStream> {
                 }
                 let Some(name) = ident(p.peek()).cloned() else { return Err(Error::new(d.span(), "expected a name after `$`")) };
                 p.at += 1;
-                out.extend(quote!(self.#name.binding()));
+                // `$user.name` leads to a field, `$name.animation()` calls a method.
+                let mut path = Vec::new();
+                while is_punct(p.peek(), '.')
+                    && let Some(field) = ident(p.look(1)).cloned()
+                    && !matches!(p.look(2), Some(T::Group(g)) if g.delimiter() == Delimiter::Parenthesis)
+                {
+                    path.push(field);
+                    p.at += 2;
+                }
+                let binding = match &path[..] {
+                    [] => quote!(self.#name.binding()),
+                    _ => quote!(self.#name.__field(|v| &v #(.#path)*, |v| &mut v #(.#path)*)),
+                };
+                out.extend(postfix(&mut p, binding)?);
             }
             T::Ident(i) if i == "self" && is_punct(p.peek(), '.') => match assignment(&mut p, i)? {
                 Some(ts) => out.extend(ts),
@@ -886,17 +916,26 @@ fn rust(ts: TokenStream) -> Result<TokenStream> {
     Ok(out)
 }
 
-/// `self.name = value` and `self.name += value`, after `self`.
+/// `self.name = value` and `self.model.name += value`, after `self`.
 fn assignment(p: &mut Parser, this: &Ident) -> Result<Option<TokenStream>> {
-    let Some(name) = ident(p.look(1)).cloned() else { return Ok(None) };
-    let operator = match (p.look(2), p.look(3)) {
+    let mut path = Vec::new();
+    while is_punct(p.look(2 * path.len()), '.')
+        && let Some(name) = ident(p.look(2 * path.len() + 1)).cloned()
+    {
+        path.push(name);
+    }
+    let end = 2 * path.len();
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let operator = match (p.look(end), p.look(end + 1)) {
         (Some(T::Punct(a)), next) if a.as_char() == '=' && !(a.spacing() == Spacing::Joint && (is_punct(next, '=') || is_punct(next, '>'))) => None,
         (Some(T::Punct(a)), Some(T::Punct(b))) if "+-*/".contains(a.as_char()) && a.spacing() == Spacing::Joint && b.as_char() == '=' => {
             Some([a.clone(), Punct::new('=', Spacing::Alone)])
         }
         _ => return Ok(None),
     };
-    p.at += if operator.is_some() { 4 } else { 3 };
+    p.at += end + if operator.is_some() { 2 } else { 1 };
     let mut value = TokenStream::new();
     while let Some(t) = p.peek() {
         if is_punct(Some(t), ';') || is_punct(Some(t), ',') {
@@ -906,10 +945,10 @@ fn assignment(p: &mut Parser, this: &Ident) -> Result<Option<TokenStream>> {
     }
     let value = rust(value)?;
     Ok(Some(match operator {
-        None => quote!(#this.#name.set(#value)),
+        None => quote!(#this #(.#path)*.set(#value)),
         Some([a, b]) => quote!({
             let value = #value;
-            #this.#name.update(move |target| *target #a #b value)
+            #this #(.#path)*.update(move |target| *target #a #b value)
         }),
     }))
 }

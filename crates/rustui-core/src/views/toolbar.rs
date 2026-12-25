@@ -51,6 +51,7 @@ impl Element for SlotEl {
 }
 
 /// Puts its content somewhere in a page's bars.
+#[derive(Clone)]
 pub struct ToolbarItem<C> {
     content: C,
     placement: ToolbarItemPlacement,
@@ -82,6 +83,7 @@ impl SpacerSizing {
     pub const FLEXIBLE: Self = Self::Flexible;
 }
 /// Splits the glass of the items around it.
+#[derive(Clone)]
 pub struct ToolbarSpacer {
     slot: Slot,
 }

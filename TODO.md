@@ -38,7 +38,7 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 - [x] **0.3** Layout: stack, `Spacer`, `frame`, `padding`, `overlay`, `background`, `aspectRatio`, `layoutPriority`, `GeometryReader`, vùng an toàn
 - [x] **0.4** Điều khiển: `Button`, `Toggle`, `Slider`, `Stepper`, `Picker` (segmented, inline), `ProgressView`, `TextField`, `SecureField`
 - [x] **0.5** Khung màn hình: `NavigationStack` với tiêu đề lớn và vuốt cạnh để quay lại, `TabView`, `List`/`Form`/`Section`, sheet, alert
-- [x] **0.6** Cuộn với quán tính và độ nảy kiểu iOS, `LazyVStack` hàng cao bằng nhau
+- [x] **0.6** Cuộn với quán tính và độ nảy kiểu iOS, `LazyVStack`
 - [x] **0.7** Animation: lò xo, đường cong, `withAnimation`, `.animation(_:value:)`, transition
 - [x] **0.8** Cử chỉ: chạm, chạm đúp, nhấn giữ, kéo
 - [x] **0.9** Vẽ: hình cơ bản, `Path`, `trim`, gradient tuyến tính, bóng, cắt hình, ảnh PNG/JPEG, 60 icon
@@ -83,20 +83,23 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 
 ## 3. State và hiệu năng
 
-- [ ] **3.1** Chỉ chạy lại `body` của view có đọc state vừa đổi. Hiện mọi `body` chạy lại sau mỗi thay đổi. Rune: `region` và `Tracked` ghi lại phiên bản của những giá trị đã đọc, chỉ chạy lại vùng có giá trị đổi
-- [ ] **3.2** `#[observable]` cho mô hình dữ liệu dùng chung, theo dõi tới từng trường như `@Observable`, kèm `@Bindable`
-- [ ] **3.3** Bỏ qua view con khi đầu vào không đổi (`.equatable()`)
-- [ ] **3.4** `.task` và `.task(id:)` cho `async`: tự hủy khi view biến mất. Hiện chỉ có `spawn` chạy trên một luồng mới và không hủy được
-- [ ] **3.5** Chọn cách tích hợp async runtime, để dùng được các thư viện mạng dựa trên Tokio
-- [ ] **3.6** `List` chỉ tạo các hàng đang thấy, kể cả hàng cao thấp khác nhau. Rune: `virtual_rows`, chỉ cuộn thì không chạy lại `view`
-- [ ] **3.7** `LazyVStack` nhận nội dung thường và hàng cao tùy ý; `LazyHStack`, `LazyVGrid`, `LazyHGrid` tạo hàng khi cần. Hiện `LazyVGrid` tạo tất cả
-- [ ] **3.8** Nhớ kết quả layout của cây con không đổi. Rune: `memo` dùng lại cả cây con lẫn layout của nó
+Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcase (`examples/showcase/src/data.rs`) và README, nhưng chưa chạy trên iOS và Android.
+
+- [~] **3.1** Chỉ chạy lại `body` của view có đọc state vừa đổi. State nhớ view nào đã đọc nó; cây view được giữ lại và chỉ thay phần chạy lại (`component.rs`). Nút, ô nhập, tab bar, sheet cũng tự cập nhật riêng. Còn lại: khi `body` trả về số view khác trước mà bên ngoài có modifier như `.padding()`, view cha cũng chạy lại một lần
+- [~] **3.2** `#[observable]` cho mô hình dữ liệu dùng chung, theo dõi tới từng trường; `#[state_object]` để view tạo và giữ mô hình; `$cart.coupon` là binding tới một trường, dùng được cả với struct thường trong `#[state]`. Không cần `@Bindable`: `$` dùng thẳng được trên mọi mô hình
+- [~] **3.3** Bỏ qua view con khi đầu vào không đổi. Như SwiftUI, việc này tự động, so từng trường bằng `==`; `.equatable()` chỉ để thay bằng `==` của riêng view. Closure không so được, nên view nhận closure luôn chạy lại theo cha
+- [~] **3.4** `.task { }` và `.task(id:)`: chạy trên luồng chính, ghi thẳng được vào state, tự hủy khi view biến mất. Kèm `sleep`, `detached` và `Task`
+- [~] **3.5** Async runtime: RustUI tự chạy future trên luồng chính, không phụ thuộc runtime nào. App dùng Tokio gọi `task::set_context` một lần; đã thử với socket và timer của Tokio 1.55
+- [~] **3.6** `List` chỉ tạo các hàng gần vùng đang thấy, kể cả hàng cao thấp khác nhau; chỉ cuộn thì không chạy lại hàng nào; hàng ra khỏi màn hình vẫn giữ state. Còn lại: `Section` nằm trong view tự viết, và `ForEach` có gắn `.onAppear`, `.task` hay `.animation`, vẫn được tạo cả một lượt
+- [~] **3.7** `LazyVStack`, `LazyHStack`, `LazyVGrid`, `LazyHGrid` nhận nội dung thường, hàng dài ngắn tùy ý, và dùng chung phần lõi với `List`. Còn lại: `pinnedViews`
+- [~] **3.8** Nhớ kết quả layout của cây con không đổi. Có sẵn nhờ 3.1: phần giữ lại không phải đo và xếp lại
 - [ ] **3.9** `@AppStorage` và lưu dữ liệu đơn giản qua `UserDefaults`/`SharedPreferences`
-- [~] **3.10** Khóa `EnvironmentKey` có giá trị mặc định; thêm `openURL`, `dynamicTypeSize`, `scenePhase` vào environment. Đã có `Locale`: đọc bằng `#[environment]`, thay bằng `.environment(Locale("vi"))`
-- [ ] **3.11** `PreferenceKey` để con gửi dữ liệu lên cha; `onGeometryChange`
-- [ ] **3.12** Bộ benchmark trong CI: danh sách dài, cây sâu, nhiều chữ, nhiều animation; báo khi chậm đi
-- [ ] **3.13** Giá trị đổi liên tục (vị trí cuộn, mức âm lượng, kéo) gắn thẳng vào độ mờ, vị trí, tỉ lệ mà không chạy lại `body`. Rune: `Live<T>`
-- [ ] **3.14** Truy vấn nền kiểu "chỉ lấy kết quả mới nhất" có chờ gõ xong, cho ô tìm kiếm. Rune: `Latest<T>`
+- [~] **3.10** Thêm `openURL`, `dynamicTypeSize`, `scenePhase` vào environment. Đã có `EnvironmentKey` với giá trị mặc định: đọc bằng `#[environment(Density)]`, thay bằng `.environment(Density, 0.8)`. Đã có `Locale`: đọc bằng `#[environment]`, thay bằng `.environment(Locale("vi"))`
+- [~] **3.11** `PreferenceKey` với `.preference` và `.onPreferenceChange`; `.onGeometryChange`, báo cả khi cuộn
+- [~] **3.12** Bộ benchmark. Đã có `cargo run --release -p rustui --example bench`, chạy vài giây, không cần GPU: danh sách dài, nhiều chữ, nhiều animation, kèm số lần chạy `body`. Còn lại: chạy trong CI và báo khi chậm đi (cần 9.1)
+- [~] **3.13** Giá trị đổi liên tục (vị trí cuộn, kéo) gắn thẳng vào độ mờ, vị trí, tỉ lệ, góc xoay mà không chạy lại `body`: `.visualEffect { |effect, geometry| .. }` như SwiftUI. Không cần kiểu riêng như `Live<T>`
+- [~] **3.14** Chỉ lấy kết quả mới nhất, có chờ gõ xong: `.task(id: query) { sleep(..).await; .. }`, vì `id` mới hủy việc cũ. Không cần kiểu riêng như `Latest<T>`
+- [ ] **3.15** Gán state bằng đúng giá trị cũ vẫn chạy lại những view đọc nó; SwiftUI bỏ qua. Cần so sánh khi kiểu có `==`
 
 ## 4. Trợ năng và bản địa hóa
 
@@ -235,5 +238,4 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 
 1. **1.1 → 1.3:** chạy trên máy thật để kiểm tra Vulkan và đo tốc độ của kính.
 2. **1.14 → 2.1 → 2.5:** gõ tiếng Việt và ô nhập dùng được. Đây là phần thiếu dễ thấy nhất với người dùng.
-3. **3.1, 3.2, 3.6:** nền của state và danh sách. Càng để lâu, càng nhiều thành phần phải sửa theo.
-4. **9.1:** CI sớm để các phần sau không làm hỏng phần trước.
+3. **9.1:** CI sớm để các phần sau không làm hỏng phần trước.

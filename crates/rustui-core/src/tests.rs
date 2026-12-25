@@ -198,6 +198,7 @@ fn geometry_reader_sees_its_own_size() {
 
 // Identity and state
 
+#[derive(Clone)]
 struct Counter {
     count: State<i32>,
     log: Rc<RefCell<Vec<i32>>>,
@@ -247,6 +248,7 @@ fn leaving_the_tree_resets_state_and_frees_it() {
 
 #[test]
 fn for_each_state_follows_the_item_not_the_index() {
+    #[derive(Clone)]
     struct Row(i32, State<i32>, Rc<RefCell<Vec<(i32, i32)>>>);
     impl Dynamic for Row {
         fn bind(&mut self, cx: &mut BindCx) {
@@ -298,6 +300,7 @@ fn state_written_after_its_view_is_gone_is_ignored() {
     let mut h = host(move || {
         let k = k.clone();
         shown.get().then(move || {
+            #[derive(Clone)]
             struct V(State<i32>, Rc<Cell<Option<State<i32>>>>);
             impl Dynamic for V {
                 fn bind(&mut self, cx: &mut BindCx) {
@@ -322,6 +325,7 @@ fn state_written_after_its_view_is_gone_is_ignored() {
 
 #[test]
 fn environment_values_reach_descendants() {
+    #[derive(Clone)]
     struct Reader(Environment<u32>, Rc<Cell<u32>>);
     impl Dynamic for Reader {
         fn bind(&mut self, cx: &mut BindCx) {
@@ -604,6 +608,7 @@ fn dragging_across_the_tab_bar_selects_where_it_ends() {
 
 #[test]
 fn sheets_present_and_dismiss_from_within() {
+    #[derive(Clone)]
     struct Content(Environment<Dismiss>);
     impl Dynamic for Content {
         fn bind(&mut self, cx: &mut BindCx) {
@@ -707,10 +712,11 @@ fn lazy_stacks_only_build_visible_rows() {
     let b = built.clone();
     let mut h = host(move || {
         let b = b.clone();
-        ScrollView(LazyVStack(100_000, 50, move |_| {
+        let row = move |_| {
             b.set(b.get() + 1);
-            Rectangle()
-        }))
+            Rectangle().frame(Frame::new().height(50))
+        };
+        ScrollView(LazyVStack(ForEach(0..100_000, row)).spacing(0))
     });
     (0..5).for_each(|i| _ = h.frame(0.1 * i as f64));
     assert!(built.get() < 400, "built {}", built.get());

@@ -1,5 +1,6 @@
 //! A tour of rustui, and the app used to check it on devices.
 
+pub mod data;
 mod glass;
 pub mod resources;
 
@@ -85,6 +86,10 @@ fn topics() -> Vec<Topic> {
     ]
 }
 
+fn data_topic() -> Topic {
+    Topic { title: "Data", subtitle: "Only what changed runs again", icon: "bolt.fill", color: Color::PURPLE }
+}
+
 #[view]
 struct HomeScreen {}
 
@@ -102,6 +107,8 @@ impl View for HomeScreen {
                             }
                             .buttonStyle(.plain)
                         }
+                        NavigationLink(TopicCard(data_topic())) { data::DataTour() }
+                            .buttonStyle(.plain)
                         CounterCard("Counter")
                     }
                     .padding(16)
@@ -215,13 +222,16 @@ impl View for TopicScreen {
             VStack {
                 match self.topic.title {
                     "Lists" => ScrollView {
-                        LazyVStack(100_000, 52) { |i|
-                            HStack {
-                                Text("Row {i + 1}")
-                                Spacer()
-                                Circle().fill(Color::GREEN.opacity(0.2 + (i % 5) as f64 * 0.2)).frame(width: 14, height: 14)
+                        LazyVStack(spacing: 0) {
+                            ForEach(0..100_000) { |i|
+                                HStack {
+                                    Text("Row {i + 1}")
+                                    Spacer()
+                                    Circle().fill(Color::GREEN.opacity(0.2 + (i % 5) as f64 * 0.2)).frame(width: 14, height: 14)
+                                }
+                                .padding(.horizontal, 20)
+                                .frame(height: 52)
                             }
-                            .padding(.horizontal, 20)
                         }
                     }
                     "State" => VStack(spacing: 16) {

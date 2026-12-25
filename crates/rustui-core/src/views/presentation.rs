@@ -7,7 +7,7 @@ use crate::element::{set_focus, *};
 use crate::env::{Dismiss, Rows};
 use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
-use crate::state::{Binding, invalidate, request_repaint};
+use crate::state::{Binding, Scope, request_repaint};
 use crate::style::*;
 use crate::view::{AnyView, View, primitive};
 use std::any::{Any, TypeId};
@@ -43,15 +43,17 @@ pub(crate) struct Presented {
     progress: Cell<Tween>,
     /// Distance the sheet has been pulled down.
     pulled: Cell<f64>,
+    owner: Cell<Option<Scope>>,
 }
 impl Default for Presented {
     fn default() -> Self {
-        Presented { shown: Cell::new(false), progress: Cell::new(Tween::at(0.0)), pulled: Cell::new(0.0) }
+        Presented { shown: Cell::new(false), progress: Cell::new(Tween::at(0.0)), pulled: Cell::new(0.0), owner: Cell::new(None) }
     }
 }
 impl Presented {
     /// Follows the binding; returns whether anything is still on screen.
     pub fn sync(&self, wanted: bool, animation: Animation) -> bool {
+        self.owner.set(Scope::current());
         if self.shown.replace(wanted) != wanted {
             let mut t = self.progress.get();
             t.retarget(if wanted { 1.0 } else { 0.0 }, animation);
@@ -68,7 +70,7 @@ impl Presented {
         let (p, moving) = self.progress.get().value();
         cx.animating |= moving;
         if !moving && !self.shown.get() {
-            invalidate();
+            self.owner.get().into_iter().for_each(Scope::refresh);
         }
         p
     }
@@ -197,6 +199,10 @@ impl Element for SheetEl {
                 ended: Rc::new(move |v| {
                     // Folds the pull into the progress so either way starts from here.
                     let pulled = state.pulled.replace(0.0);
+                    if !state.shown.get() {
+                        // It was closing already, and must not come back.
+                        return;
+                    }
                     state.progress.set(Tween::at(1.0 - pulled / panel.height().max(1.0)));
                     if pulled + v.velocity.y * 0.15 > panel.height() * 0.35 {
                         dragged.set(false);
@@ -205,7 +211,7 @@ impl Element for SheetEl {
                         t.retarget(1.0, OPEN);
                         state.progress.set(t);
                     }
-                    invalidate();
+                    request_repaint();
                 }),
             }),
             keeps_focus: true,
@@ -255,6 +261,7 @@ pub(crate) fn dialog(title: LocalizedStringResource, message: impl View, actions
 }
 
 /// Text that takes no space when it is empty.
+#[derive(Clone)]
 pub(crate) struct Message(pub LocalizedStringResource);
 primitive!([] Message, |this, cx| {
     let text = this.0.resolve(&cx.env.locale);
@@ -263,6 +270,7 @@ primitive!([] Message, |this, cx| {
     }
 });
 /// A stack that takes no space when nothing is in it.
+#[derive(Clone)]
 struct Optional<C>(C);
 primitive!([C: View] Optional<C>, |this, cx| {
     let kids = cx.collect("optional", |cx| this.0.build(cx));
@@ -272,6 +280,7 @@ primitive!([C: View] Optional<C>, |this, cx| {
 });
 
 /// Two buttons share a line unless `stacked`; more get a line each.
+#[derive(Clone)]
 struct Actions<C> {
     content: C,
     stacked: bool,
@@ -325,6 +334,7 @@ pub(crate) fn build_alert(cx: &mut BuildCx, binding: Binding<bool>, title: Local
 }
 
 /// The pane an alert is written on.
+#[derive(Clone)]
 struct GlassPanel<V>(V);
 primitive!([V: View] GlassPanel<V>, |this, cx| {
     let look = Look::frosted(cx.env.scheme);

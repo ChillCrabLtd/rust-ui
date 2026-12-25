@@ -7,9 +7,9 @@ use crate::element::*;
 use crate::env::Dismiss;
 use crate::geometry::*;
 use crate::scene::DrawOp;
-use crate::state::{invalidate, request_repaint};
+use crate::state::{Scope, request_repaint};
 use crate::style::*;
-use crate::view::{AnyView, IntoLabel, View, primitive};
+use crate::view::{AnyView, IntoLabel, View, component, primitive};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -62,6 +62,7 @@ struct Page {
 }
 
 struct Controller {
+    owner: Scope,
     pages: RefCell<Vec<Page>>,
     next_key: Cell<u64>,
     /// How far the top page has come in, from 0 to 1.
@@ -76,7 +77,7 @@ impl Controller {
         let mut t = Tween::at(0.0);
         t.retarget(1.0, PUSH);
         self.progress.set(t);
-        invalidate();
+        self.owner.refresh();
     }
     fn pop(&self) {
         if !self.pages.borrow().is_empty() && !self.popping.replace(true) {
@@ -93,12 +94,13 @@ impl Controller {
         if self.popping.replace(false) {
             self.pages.borrow_mut().pop();
             self.progress.set(Tween::at(1.0));
-            invalidate();
+            self.owner.refresh();
         }
     }
 }
 
 /// Shows a page and the pages pushed on top of it by [`NavigationLink`]s.
+#[derive(Clone)]
 pub struct NavigationStack<C> {
     root: C,
 }
@@ -106,8 +108,10 @@ pub struct NavigationStack<C> {
 pub fn NavigationStack<C: View>(root: C) -> NavigationStack<C> {
     NavigationStack { root }
 }
-primitive!([C: View] NavigationStack<C>, |this, cx| {
+component!([C: View] NavigationStack<C>, |this, cx| {
+    let owner = cx.store.scope(cx.id);
     let controller = cx.local(|| Rc::new(Controller {
+        owner,
         pages: RefCell::default(),
         next_key: Cell::new(1),
         progress: Cell::new(Tween::at(1.0)),
@@ -134,7 +138,7 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
     let context = NavContext { info: info.clone(), controller: controller.clone() };
     let popper = controller.clone();
     let inside = context.clone();
-    let dismiss = if back { Dismiss(Some(Rc::new(move || popper.pop()))) } else { cx.env.dismiss.clone() };
+    let dismiss = if back { (*cx.local(|| Dismiss(Some(Rc::new(move || popper.pop()))))).clone() } else { cx.env.dismiss.clone() };
     let mut children = cx.with_env(|e| (e.nav, e.dismiss) = (Some(inside), dismiss), |cx| cx.collect("content", |cx| super::VStack(content).build(cx)));
     let title = info.title.borrow().clone();
     let searching = cx.scope("searching", |cx| cx.state(false));
@@ -366,6 +370,7 @@ impl Element for StackEl {
 }
 
 /// Pushes a page onto the enclosing [`NavigationStack`] when tapped.
+#[derive(Clone)]
 pub struct NavigationLink<L> {
     label: L,
     destination: Rc<dyn Fn() -> AnyView>,

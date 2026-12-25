@@ -7,9 +7,9 @@ use crate::element::*;
 use crate::env::Rows;
 use crate::geometry::*;
 use crate::resource::LocalizedStringResource;
-use crate::state::{Binding, invalidate};
+use crate::state::Binding;
 use crate::style::*;
-use crate::view::{AnyView, IntoLabel, View, primitive};
+use crate::view::{AnyView, IntoLabel, View, component, primitive};
 use std::cell::Cell;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
@@ -49,6 +49,7 @@ impl ButtonStyle {
 }
 
 /// Runs an action when tapped.
+#[derive(Clone)]
 pub struct Button<L> {
     label: L,
     action: Rc<dyn Fn()>,
@@ -65,7 +66,7 @@ impl<L> Button<L> {
         self
     }
 }
-primitive!([L: View] Button<L>, |this, cx| {
+component!([L: View] Button<L>, |this, cx| {
     let pressed = cx.state(false);
     let env = cx.env.clone();
     let tint = match (env.disabled, this.destructive) {
@@ -142,9 +143,9 @@ primitive!([L: View] Button<L>, |this, cx| {
         ButtonStyle::Custom(make) => make(ButtonConfiguration { label, is_pressed }),
     };
     // Dims at once and fades back, without animating anything else on screen.
-    let was_pressed = cx.local(|| Cell::new(false)).replace(is_pressed);
-    let fade = (was_pressed && !is_pressed).then_some(Animation::ease_out(0.25));
-    body.element(TransactionEl(fade)).element(GestureEl(gesture)).build(cx);
+    let was_pressed = cx.shown(is_pressed);
+    let fade = (was_pressed == Some(true) && !is_pressed).then_some(Animation::ease_out(0.25));
+    body.element(TransactionEl::new(fade)).element(GestureEl(gesture)).build(cx);
 });
 
 /// Switches a value on and off.
@@ -153,6 +154,7 @@ pub fn Toggle(label: impl IntoLabel, is_on: impl Into<Binding<bool>>) -> impl Vi
     LabeledRow { label: label.into_label(), control: Switch(is_on.into()), overhang: 3.0 }
 }
 
+#[derive(Clone)]
 struct LabeledRow<L, C> {
     label: L,
     control: C,
@@ -165,8 +167,9 @@ primitive!([L: View, C: View] LabeledRow<L, C>, |this, cx| {
     HStack((this.label, Spacer(), this.control.padding((Edge::VERTICAL, slack)))).build(cx);
 });
 
+#[derive(Clone)]
 struct Switch(Binding<bool>);
-primitive!([] Switch, |this, cx| {
+component!([] Switch, |this, cx| {
     let scheme = cx.env.scheme;
     let on = this.0.get();
     let slide = (*cx.local(|| Rc::new(Slide::default()))).clone();
@@ -220,7 +223,7 @@ impl Element for SwitchEl {
                     ended.release();
                     ended.rest_at(if on { 1.0 } else { 0.0 });
                     dragged.set(on);
-                    invalidate();
+                    ended.refresh();
                 }),
             }),
             ..Gesture::default()
@@ -232,6 +235,7 @@ const TRACK: Size = Size::new(63.0, 28.0);
 const KNOB: Size = Size::new(37.0, 24.0);
 
 /// Picks a number from a range by dragging.
+#[derive(Clone)]
 pub struct Slider {
     value: Binding<f64>,
     range: RangeInclusive<f64>,
@@ -247,17 +251,19 @@ impl Slider {
         self
     }
 }
-primitive!([] Slider, |this, cx| {
+component!([] Slider, |this, cx| {
     let grabbed = cx.local(|| Cell::new(None::<f64>));
     let touch = (*cx.local(|| Rc::new(Touch::default()))).clone();
     let scheme = cx.env.scheme;
     let track = Color::PRIMARY.opacity(0.1).resolve(scheme);
     cx.push(
-        SliderEl { slider: this, grabbed, touch, tint: cx.env.tint.resolve(scheme), track },
+        SliderEl { fraction: this.fraction(), slider: this, grabbed, touch, tint: cx.env.tint.resolve(scheme), track },
         vec![],
     );
 });
 struct SliderEl {
+    /// The value as a fraction of the range.
+    fraction: f64,
     slider: Slider,
     /// The fraction at the start of the current drag.
     grabbed: Rc<Cell<Option<f64>>>,
@@ -265,10 +271,10 @@ struct SliderEl {
     tint: [f32; 4],
     track: [f32; 4],
 }
-impl SliderEl {
+impl Slider {
     fn fraction(&self) -> f64 {
-        let (lo, hi) = (*self.slider.range.start(), *self.slider.range.end());
-        if hi > lo { ((self.slider.value.get() - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 }
+        let (lo, hi) = (*self.range.start(), *self.range.end());
+        if hi > lo { ((self.value.get() - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 }
     }
 }
 impl Element for SliderEl {
@@ -276,7 +282,7 @@ impl Element for SliderEl {
         Size::new(p.width.unwrap_or(200.0).max(KNOB.width), 31.0)
     }
     fn animatable(&self, out: &mut Vec<f64>) {
-        out.push(self.fraction());
+        out.push(self.fraction);
     }
     fn paint(&self, _: &Node, cx: &mut PaintCx) {
         let w = cx.size.width;
@@ -290,7 +296,7 @@ impl Element for SliderEl {
     fn gesture(&self, n: &Node) -> Option<Gesture> {
         let travel = (n.frame.width() - KNOB.width).max(1.0);
         let (lo, hi) = (*self.slider.range.start(), *self.slider.range.end());
-        let (value, step, grabbed, current) = (self.slider.value.clone(), self.slider.step, self.grabbed.clone(), self.fraction());
+        let (value, step, grabbed, current) = (self.slider.value.clone(), self.slider.step, self.grabbed.clone(), self.fraction);
         let done = self.grabbed.clone();
         Some(Gesture {
             drag: Some(Drag {
@@ -318,11 +324,12 @@ impl Element for SliderEl {
 pub fn Stepper(label: impl IntoLabel, value: impl Into<Binding<i32>>, range: RangeInclusive<i32>) -> impl View {
     LabeledRow { label: label.into_label(), control: StepperButtons { value: value.into(), range }, overhang: 5.0 }
 }
+#[derive(Clone)]
 struct StepperButtons {
     value: Binding<i32>,
     range: RangeInclusive<i32>,
 }
-primitive!([] StepperButtons, |this, cx| {
+component!([] StepperButtons, |this, cx| {
     let v = this.value.get();
     let half = |icon: &'static str, next: i32, enabled: bool| {
         let value = this.value.clone();
@@ -352,6 +359,7 @@ impl PickerStyle {
 }
 
 /// Selects one of several values.
+#[derive(Clone)]
 pub struct Picker<T: 'static> {
     selection: Binding<T>,
     options: Vec<(T, LocalizedStringResource)>,
@@ -364,7 +372,7 @@ pub fn Picker<T: PartialEq + Clone, S: Into<LocalizedStringResource>>(
 ) -> Picker<T> {
     Picker { selection: selection.into(), options: options.into_iter().map(|(v, s)| (v, s.into())).collect() }
 }
-primitive!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
+component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
     let selection = this.selection;
     let current = selection.get();
     let selected = this.options.iter().position(|(v, _)| *v == current);
@@ -452,6 +460,7 @@ impl Element for SegmentsEl {
 }
 
 /// Progress of a task: a bar when the value is known, a spinner otherwise.
+#[derive(Clone)]
 pub struct ProgressView {
     value: Option<f64>,
 }

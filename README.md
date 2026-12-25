@@ -87,9 +87,11 @@ There is no Xcode or Gradle project to maintain: `cargo xtask` compiles and pack
 
 ## What is included
 
-- **Layout:** stacks, grids, scroll views, lazy lists, safe areas
+- **State:** `#[state]`, bindings and shared `#[observable]` models; a change runs only the views that read it
+- **Layout:** stacks, grids, scroll views, safe areas, and lazy stacks, grids and lists with rows of any height
+- **Async:** `.task { }` that ends with its view, and works with Tokio
 - **Controls:** buttons, toggles, sliders, steppers, pickers, text fields, progress views
-- **Screens:** navigation, tabs, lists, forms, sheets, alerts
+- **Screens:** navigation, tabs, toolbars, search, lists, forms, sheets, alerts, menus, popovers
 - **Resources:** colours, images and translations with plurals, in plain files
 - **Look:** Liquid Glass, light and dark mode, shapes, gradients, shadows, images, about 60 icons
 - **Motion:** springs, transitions, and tap, long press and drag gestures
@@ -101,7 +103,6 @@ RustUI is at version 0.1 and not ready for production. It runs on the iOS simula
 
 - **Text input:** keyboards that compose text, such as Vietnamese Telex, Chinese, Japanese and Korean, do not work properly. Text cannot be selected, copied or pasted, and the keyboard can cover the focused field.
 - **Accessibility:** VoiceOver and TalkBack are not supported yet.
-- **Performance:** every state change runs all views again, and `List` builds all of its rows. Use `ScrollView` with `LazyVStack` for long content.
 - **Release builds:** signing for iPhones, the App Store and Google Play is not included.
 - **Android versions:** safe areas and keyboard height need Android 11 or later.
 
