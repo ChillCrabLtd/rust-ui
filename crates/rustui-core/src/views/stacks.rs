@@ -295,7 +295,7 @@ impl Element for StackEl {
             }
             at += sizes[i].width + n.children.get(i + 1).map_or(0.0, |next| self.gap(c, next));
         }
-        (count > 0.0).then(|| sum / count)
+        (count > 0.0).then_some(sum / count)
     }
 
     fn first_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
