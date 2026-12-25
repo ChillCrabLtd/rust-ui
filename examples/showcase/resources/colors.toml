@@ -1,0 +1,3 @@
+card = { light = "#F2F2F7", dark = "#1C1C1E" }
+crab = { light = "#D9480F", dark = "#FF8A5B" }
+dusk = { light = "#1E5F8C", dark = "#8F88F0" }

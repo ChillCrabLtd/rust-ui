@@ -1,0 +1,7 @@
+greeting = "Xin chào"
+guest_count = { other = "{guests} khách" }
+
+"{birds} birds and {cats} cats" = "{birds} chim và {cats} mèo"
+"{percent}% of {name}" = "{percent}% của {name}"
+"Hi {name}, you are {age}" = "Bạn {age} tuổi, chào {name}"
+"Settings" = "Cài đặt"

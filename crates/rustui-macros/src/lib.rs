@@ -60,15 +60,16 @@ pub fn ui(input: TokenStream) -> TokenStream {
 /// rustui::resources!();
 /// ```
 ///
-/// | File in `resources/` | In code |
+/// | In `resources/` | In code |
 /// | --- | --- |
-/// | `Assets.xcassets/Logo.imageset` | `Image(.logo)` |
-/// | `Assets.xcassets/BrandColor.colorset` | `.foregroundStyle(.brand)`, `Color(.brand)` |
-/// | `Localizable.xcstrings`, key `greeting` | `Text(.greeting)` |
-/// | `Localizable.xcstrings`, key `Hello %@` | `Text("Hello {name}")` |
+/// | `images/logo.png`, `logo@2x.png`, `logo.dark.png` | `Image(.logo)` |
+/// | `colors.toml`: `brand = { light = "#FF6600", dark = "#0066FF" }` | `.foregroundStyle(.brand)`, `Color(.brand)` |
+/// | `strings/en.toml`: `greeting = "Hello"` | `Text(.greeting)` |
+/// | `strings/vi.toml`: `"Hello {name}" = "Chào {name}"` | `Text("Hello {name}")` |
 ///
-/// Both formats are Xcode's own. Images and colours follow light and dark
-/// appearance, and strings follow the language, without any code.
+/// Images and colours follow light and dark appearance, and strings follow the
+/// language, without any code. A text that depends on a number has a form for
+/// each case of its language: `{ one = "{n} guest", other = "{n} guests" }`.
 ///
 /// Outside `ui!` the names are constants: `Color::BRAND`, `ImageResource::LOGO`,
 /// `LocalizedStringResource::GREETING`. Other modules see them after

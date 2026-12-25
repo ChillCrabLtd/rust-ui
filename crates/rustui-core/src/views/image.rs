@@ -22,7 +22,7 @@ pub struct Image {
     source: Source,
     resizable: bool,
 }
-/// A picture from the app's asset catalog, in the version for the appearance and
+/// A picture from the app's `resources/images`, in the version for the appearance and
 /// screen it is shown on: `Image(ImageResource::LOGO)`.
 #[allow(non_snake_case)]
 pub fn Image(resource: ImageResource) -> Image {

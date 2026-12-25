@@ -758,7 +758,7 @@ fn branches(tokens: Vec<T>, dot: Option<&'static str>) -> Result<TokenStream> {
 }
 
 /// `"{a} of {b.c}"` as a `format!`, or as text to translate, whose key is then
-/// `%@ of %@`. Literals without braces stay as they are.
+/// `{} of {}`. Literals without braces stay as they are.
 fn interpolate(l: &Literal, translate: bool) -> Result<TokenStream> {
     let Ok(s) = syn::parse2::<syn::LitStr>(l.to_token_stream()) else { return Ok(l.to_token_stream()) };
     let text = s.value();
@@ -773,7 +773,7 @@ fn interpolate(l: &Literal, translate: bool) -> Result<TokenStream> {
             '{' | '}' if chars.peek() == Some(&c) => {
                 chars.next();
                 format.extend([c, c]);
-                key.push(c);
+                key.extend([c, c]);
             }
             '{' => {
                 let (mut code, mut depth) = (String::new(), 0);
@@ -795,19 +795,16 @@ fn interpolate(l: &Literal, translate: bool) -> Result<TokenStream> {
                 values.push(rust(respan(value, l.span()))?);
                 specs.push(format!("{{{spec}}}"));
                 format.push_str(&format!("{{{spec}}}"));
-                key.push_str("%@");
+                key.push_str("{}");
             }
             c => {
                 format.push(c);
                 key.push(c);
-                if c == '%' {
-                    key.push(c);
-                }
             }
         }
     }
     if translate && values.is_empty() {
-        return Ok(syn::LitStr::new(&key.replace("%%", "%"), l.span()).to_token_stream());
+        return Ok(syn::LitStr::new(&key.replace("{{", "{").replace("}}", "}"), l.span()).to_token_stream());
     }
     if translate {
         let key = syn::LitStr::new(&key, l.span());

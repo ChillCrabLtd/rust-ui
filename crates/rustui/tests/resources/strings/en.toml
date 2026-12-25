@@ -1,0 +1,5 @@
+greeting = "Hello"
+guest_count = { zero = "Nobody", one = "{guests} guest", other = "{guests} guests" }
+
+"{birds} birds and {cats} cats" = { text = "{birds} and {cats}", birds = { one = "{birds} bird", other = "{birds} birds" }, cats = { one = "{cats} cat", other = "{cats} cats" } }
+"{count} files" = { one = "{count} file", other = "{count} files" }

@@ -21,7 +21,7 @@ struct Span {
 
 /// One or more lines of read-only text.
 ///
-/// A `&str` is translated if the app's string catalog has it, and a `String` is
+/// A `&str` is translated if the app has a translation for it, and a `String` is
 /// shown as it is. Differently styled pieces can be joined: `Text("Hello ") + Text("world").bold()`.
 #[derive(Clone)]
 pub struct Text {

@@ -113,21 +113,18 @@ fn load(package: &str) -> Result<App> {
         title: setting("title").unwrap_or(package.into()),
         identifier: setting("identifier").ok_or("set `identifier` under [package.metadata.rustui]")?,
         version: p["version"].as_str().unwrap_or("0.1.0").into(),
-        languages: languages(Path::new(p["manifest_path"].as_str().unwrap_or_default()))?,
+        languages: languages(Path::new(p["manifest_path"].as_str().unwrap_or_default()), setting("language").unwrap_or("en".into())),
         target_dir: metadata["target_directory"].as_str().ok_or("cargo metadata has no target directory")?.into(),
     })
 }
 
-/// The languages in the string catalog of the app with this `Cargo.toml`. The
-/// system needs them to offer a language setting for the app.
-fn languages(manifest: &Path) -> Result<Vec<String>> {
-    let catalog = manifest.with_file_name("resources").join("Localizable.xcstrings");
-    let Ok(text) = std::fs::read_to_string(&catalog) else { return Ok(vec!["en".into()]) };
-    let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", catalog.display()))?;
-    let source = json["sourceLanguage"].as_str().unwrap_or("en");
-    let localizations = json["strings"].as_object().into_iter().flat_map(|s| s.values()).filter_map(|s| s["localizations"].as_object());
-    let others: std::collections::BTreeSet<&String> = localizations.flat_map(|l| l.keys()).filter(|l| *l != source).collect();
-    Ok(std::iter::once(source).chain(others.into_iter().map(String::as_str)).map(String::from).collect())
+/// The languages the app with this `Cargo.toml` is translated into, after the
+/// one it is written in. The system needs them to offer a language setting.
+fn languages(manifest: &Path, source: String) -> Vec<String> {
+    let files = std::fs::read_dir(manifest.with_file_name("resources").join("strings")).into_iter().flatten().flatten();
+    let names = files.filter_map(|f| f.file_name().to_str()?.strip_suffix(".toml").map(String::from));
+    let others: std::collections::BTreeSet<String> = names.filter(|l| *l != source && !l.starts_with('.')).collect();
+    std::iter::once(source).chain(others).collect()
 }
 
 pub fn cargo() -> String {

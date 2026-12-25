@@ -1,0 +1,7 @@
+aligned = "aligned"
+banner_text = "The same pixels on iOS and Android, from pure Rust."
+banner_title = "Write once, beautiful on both"
+seats_left = { zero = "No seats left", one = "{seats} seat left", other = "{seats} seats left" }
+
+"{birds} birds and {cats} cats" = { text = "{birds} and {cats}", birds = { one = "{birds} bird", other = "{birds} birds" }, cats = { one = "{cats} cat", other = "{cats} cats" } }
+"{count} guests" = { one = "{count} guest", other = "{count} guests" }

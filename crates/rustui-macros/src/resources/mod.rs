@@ -7,7 +7,6 @@ mod strings;
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -48,29 +47,35 @@ impl<'a> Output<'a> {
         if !folder.is_dir() {
             return self.error(
                 folder,
-                format!("there is no `{name}` folder next to Cargo.toml; create it and put `Assets.xcassets` or `Localizable.xcstrings` in it"),
+                format!("there is no `{name}` folder next to Cargo.toml; create it, and put `colors.toml`, `images/` or `strings/en.toml` in it"),
             );
         }
         for path in self.entries(folder) {
-            let result = match (file_name(&path), extension(&path)) {
-                (_, "xcassets") => {
-                    self.read_assets(&path);
-                    Ok(())
+            match file_name(&path) {
+                "colors.toml" => {
+                    if let Err(e) = self.read_colors(&path) {
+                        self.error(&path, e);
+                    }
                 }
-                ("Localizable.xcstrings", _) => self.read_strings(&path),
-                (_, "xcstrings") => Err("only a string catalog named `Localizable.xcstrings` is read".into()),
-                (_, "strings" | "stringsdict" | "lproj") => {
-                    Err("move these translations to `Localizable.xcstrings`; in Xcode, use Migrate to String Catalog".into())
+                "images" if path.is_dir() => self.read_images(&path),
+                "strings" if path.is_dir() => {
+                    let source = self.source_language();
+                    self.read_strings(&path, &source);
                 }
-                _ => Err(
-                    "only `*.xcassets` and `Localizable.xcstrings` are read from this folder; keep other files elsewhere and load them with `include_bytes!`"
-                        .into(),
+                _ => self.error(
+                    &path,
+                    "only `colors.toml`, `images/` and `strings/` are read from this folder; keep other files elsewhere and load them with `include_bytes!`",
                 ),
-            };
-            if let Err(e) = result {
-                self.error(&path, e);
             }
         }
+    }
+
+    /// The language the app is written in: `language` under
+    /// `[package.metadata.rustui]`, or else English.
+    fn source_language(&self) -> String {
+        let manifest = std::fs::read_to_string(self.root.join("Cargo.toml")).ok().and_then(|t| t.parse::<toml::Table>().ok());
+        let language = manifest.as_ref().and_then(|m| m.get("package")?.get("metadata")?.get("rustui")?.get("language")?.as_str());
+        language.unwrap_or("en").into()
     }
 
     /// The files in a folder in a fixed order, without hidden ones.
@@ -85,10 +90,14 @@ impl<'a> Output<'a> {
         paths
     }
 
-    fn json(&mut self, path: &Path) -> Result<Value> {
+    fn toml(&mut self, path: &Path) -> Result<toml::Table> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         self.watched.push(utf8(path)?);
-        serde_json::from_str(&text).map_err(|e| format!("this is not valid JSON: {e}"))
+        text.parse().map_err(|e| format!("{e}"))
+    }
+
+    fn origin(&self, path: &Path) -> String {
+        path.strip_prefix(self.root).unwrap_or(path).display().to_string()
     }
 
     fn error(&mut self, path: &Path, message: impl std::fmt::Display) {
@@ -158,7 +167,7 @@ fn insert(items: &mut BTreeMap<String, Item>, name: String, item: Item) -> Resul
     }
 }
 
-/// A name as Xcode reads it: `brand-color`, `brandColor` and `BrandColor` are
+/// A name for code: `brand-color`, `brandColor` and `BrandColor` are
 /// all `brand_color`.
 fn snake_case(name: &str) -> Result<String> {
     let mut out = String::new();
@@ -215,8 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn names_match_the_ones_xcode_generates() {
-        // From `actool --generate-swift-asset-symbols`, by way of `ui!`.
+    fn names_are_the_same_however_words_are_separated() {
         for (name, expected) in [
             ("accent-color", "accent_color"),
             ("icon24Bold", "icon24_bold"),
@@ -234,8 +242,8 @@ mod tests {
 
     #[test]
     fn files_that_would_be_ignored_are_errors() {
-        let (_, errors) = generate("files", &[("logo.png", ""), ("vi.lproj/Localizable.strings", ""), ("InfoPlist.xcstrings", "{}"), (".DS_Store", "")]);
-        assert_eq!(errors.len(), 3, "{errors:#?}");
-        assert!(errors[1].starts_with("resources/logo.png: only `*.xcassets`"), "{errors:#?}");
+        let (_, errors) = generate("files", &[("logo.png", ""), ("strings.toml", ""), (".DS_Store", "")]);
+        assert_eq!(errors.len(), 2, "{errors:#?}");
+        assert!(errors[0].starts_with("resources/logo.png: only `colors.toml`, `images/` and `strings/`"), "{errors:#?}");
     }
 }

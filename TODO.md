@@ -106,7 +106,7 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 - [ ] **4.4** Cỡ chữ theo cài đặt hệ thống (Dynamic Type); layout không vỡ ở cỡ lớn nhất
 - [ ] **4.5** Giảm chuyển động, tăng tương phản, chữ đậm, giảm trong suốt (kính phải đục hơn)
 - [ ] **4.6** Layout phải sang trái cho tiếng Ả Rập và Do Thái, gồm cả vuốt quay lại và icon có hướng
-- [~] **4.7** Bản dịch: đã có chuỗi theo khóa từ `Localizable.xcstrings`, số nhiều theo CLDR, đổi ngôn ngữ khi đang chạy. Chữ có sẵn duy nhất hiện nay là "OK" của alert (nút quay lại chỉ có icon) và đã được dịch. Còn phải thử việc đọc ngôn ngữ hệ thống trên iOS và Android, rồi dịch thêm nhãn trợ năng khi làm 4.2. Chưa đọc: biến thể theo loại máy, nhiều bảng chuỗi, `InfoPlist.xcstrings`
+- [~] **4.7** Bản dịch: mỗi ngôn ngữ một file `resources/strings/<ngôn ngữ>.toml`, có chuỗi theo khóa, giá trị theo tên, số nhiều theo CLDR, đổi ngôn ngữ khi đang chạy. Chữ có sẵn duy nhất hiện nay là "OK" của alert (nút quay lại chỉ có icon) và đã được dịch. Đã thử đọc ngôn ngữ của app trên iOS simulator, chưa thử trên Android. Còn phải dịch thêm nhãn trợ năng khi làm 4.2. Chưa có: dịch tên app và lời xin quyền
 - [ ] **4.8** Định dạng ngày, số, tiền tệ theo vùng. Số trong chuỗi dịch hiện viết theo cách của Rust, không có dấu ngăn hàng nghìn
 - [ ] **4.9** Kiểm tra tự động: thiếu nhãn, tương phản thấp, vùng chạm nhỏ hơn 44 pt
 
@@ -204,7 +204,7 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 - [ ] **8.2** CLI cài riêng (`cargo install`) thay cho `cargo xtask`, dùng được ngoài workspace này: `new`, `run`, `build`, `devices`, `doctor`. Rune: lệnh `new`, `dev`, `bundle`, `check`, `doctor`
 - [ ] **8.3** `rustui new`: tạo app mẫu chạy được ngay trên cả hai nền tảng
 - [ ] **8.4** Icon app, màn hình khởi động, tên hiển thị, số build, quyền và hướng xoay khai báo trong `Cargo.toml`
-- [~] **8.5** Tài nguyên: `rustui::resources!()` đã đọc ảnh 1x/2x/3x và màu, đều có bản sáng/tối, từ `Assets.xcassets`. Còn phải thử trên cả hai nền tảng, và thêm font (cần 2.13), file khác, ảnh template tô theo màu chữ, PDF/SVG (5.28), bản tương phản cao (4.5), màu P3 ngoài sRGB (6.15), icon app (8.4). Những thứ chưa đọc được đều báo lỗi biên dịch
+- [~] **8.5** Tài nguyên: `rustui::resources!()` đọc `resources/colors.toml` và `resources/images/tên[.dark][@2x].png`, đều có bản sáng/tối. Định dạng riêng, sửa được bằng mọi trình soạn thảo. Còn phải thử trên cả hai nền tảng, và thêm font (cần 2.13), file khác, ảnh template tô theo màu chữ, PDF/SVG (5.28), bản tương phản cao (4.5), màu P3 ngoài sRGB (6.15), icon app (8.4). Những thứ chưa đọc được đều báo lỗi biên dịch
 - [ ] **8.6** Bản phát hành: `.ipa` ký để lên App Store, `.aab` ký để lên Google Play, đủ kiến trúc máy
 - [ ] **8.7** Xem trước `#[preview]` trên máy tính, nhiều kích thước và sáng/tối cạnh nhau
 - [ ] **8.8** Trình kiểm tra: xem cây view, khung, state và số lần chạy lại `body`

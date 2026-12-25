@@ -47,22 +47,26 @@ When `count` changes, the interface updates to match. RustUI draws every pixel i
 
 ## Images, colours and languages
 
-Put an asset catalog and a string catalog, the formats Xcode edits, in a `resources` folder next to `Cargo.toml`, and add one line to the app:
+Put a `resources` folder next to `Cargo.toml`. Everything in it is a plain file that any editor can open:
 
-```rust
-rustui::resources!();
+```text
+resources/
+  colors.toml            brand = { light = "#FF6600", dark = "#FF8A5B" }
+  images/                logo.png  logo@2x.png  logo.dark.png
+  strings/en.toml        greeting = "Hello"
+  strings/vi.toml        greeting = "Xin chào"
+                         "{count} guests" = { other = "{count} khách" }
 ```
 
-Their contents then have names that the compiler checks. Other modules see them after `use crate::app_resources::*;`.
+Add `rustui::resources!();` to the app, and all of it has names that the compiler checks:
 
 ```rust
-Image(.logo)                          // Assets.xcassets/Logo.imageset
-Text(.greeting)                       // Localizable.xcstrings
-    .foregroundStyle(.brand)          // Assets.xcassets/BrandColor.colorset
-Text("Hello {name}")                  // the key "Hello %@" in Localizable.xcstrings
+Image(.logo)
+Text(.greeting).foregroundStyle(.brand)
+Text("{self.count} guests")
 ```
 
-Images and colours change with light and dark mode, and text with the user's language, without any code. A `&str` is translated if the catalog has it; a `String`, such as something the user typed, never is. `.environment(Locale("vi"))` sets the language of one view or of the whole app.
+Images and colours follow light and dark mode, and text follows the user's language, without any code. A `&str` is translated if there is a translation for it; a `String`, such as something the user typed, never is. `.environment(Locale("vi"))` sets the language of one view or of the whole app.
 
 ## Try it
 
@@ -86,7 +90,7 @@ There is no Xcode or Gradle project to maintain: `cargo xtask` compiles and pack
 - **Layout:** stacks, grids, scroll views, lazy lists, safe areas
 - **Controls:** buttons, toggles, sliders, steppers, pickers, text fields, progress views
 - **Screens:** navigation, tabs, lists, forms, sheets, alerts
-- **Resources:** asset catalogs and translations with plurals, in Apple's own file formats
+- **Resources:** colours, images and translations with plurals, in plain files
 - **Look:** Liquid Glass, light and dark mode, shapes, gradients, shadows, images, about 60 icons
 - **Motion:** springs, transitions, and tap, long press and drag gestures
 - **Testing:** drive an app and take screenshots in ordinary tests, without a window
