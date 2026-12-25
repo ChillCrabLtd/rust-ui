@@ -1,0 +1,330 @@
+//! Sheets and alerts: content shown over the whole window.
+
+use super::shapes::{smooth_rect, solid};
+use super::*;
+use crate::animation::Animation;
+use crate::element::{set_focus, *};
+use crate::env::Dismiss;
+use crate::geometry::*;
+use crate::state::{Binding, invalidate, request_repaint};
+use crate::style::*;
+use crate::view::{AnyView, View, primitive};
+use std::any::{Any, TypeId};
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// The height a sheet rests at.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum PresentationDetent {
+    Medium,
+    #[default]
+    Large,
+    /// A fixed height in points, not counting the space at the bottom edge.
+    Height(f64),
+}
+impl PresentationDetent {
+    pub const MEDIUM: Self = Self::Medium;
+    pub const LARGE: Self = Self::Large;
+    pub fn height(points: impl Into<f64>) -> Self {
+        Self::Height(points.into())
+    }
+}
+
+/// Corner radius of sheets.
+const CORNER: f64 = 38.0;
+/// Space around a sheet that does not fill the screen.
+const FLOAT: f64 = 8.0;
+
+const OPEN: Animation = Animation::spring(0.45, 1.0);
+
+struct Presented {
+    shown: Cell<bool>,
+    progress: Cell<Tween>,
+    /// Distance the sheet has been pulled down.
+    pulled: Cell<f64>,
+}
+impl Default for Presented {
+    fn default() -> Self {
+        Presented { shown: Cell::new(false), progress: Cell::new(Tween::at(0.0)), pulled: Cell::new(0.0) }
+    }
+}
+impl Presented {
+    /// Follows the binding; returns whether anything is still on screen.
+    fn sync(&self, wanted: bool, animation: Animation) -> bool {
+        if self.shown.replace(wanted) != wanted {
+            let mut t = self.progress.get();
+            t.retarget(if wanted { 1.0 } else { 0.0 }, animation);
+            self.progress.set(t);
+            // The keyboard belongs to what was in front until now.
+            set_focus(None);
+        }
+        wanted || self.progress.get().value().1
+    }
+    fn step(&self, cx: &mut PaintCx) -> f64 {
+        let (p, moving) = self.progress.get().value();
+        cx.animating |= moving;
+        if !moving && !self.shown.get() {
+            invalidate();
+        }
+        p
+    }
+}
+
+pub(crate) fn build_sheet(cx: &mut BuildCx, binding: Binding<bool>, content: impl FnOnce() -> AnyView) {
+    let state = cx.local(Presented::default);
+    if !state.sync(binding.get(), OPEN) {
+        return;
+    }
+    let closing = binding.clone();
+    let mut env = cx.env.detached(Dismiss(Some(Rc::new(move || closing.set(false)))));
+    let detent = Rc::new(Cell::new(PresentationDetent::Large));
+    let shared: Rc<dyn Any> = detent.clone();
+    env.insert(shared, TypeId::of::<Cell<PresentationDetent>>());
+    let background = Color::light_dark(Color::SYSTEM_BACKGROUND, Color::SECONDARY_SYSTEM_BACKGROUND);
+    (env.in_sheet, env.backdrop) = (true, background);
+    let outer = std::mem::replace(&mut cx.env, Rc::new(env));
+    let kids = cx.collect("sheet", |cx| super::VStack(content()).build(cx));
+    cx.env = outer;
+    let scheme = cx.env.scheme;
+    let el = SheetEl {
+        state,
+        binding,
+        detent: detent.get(),
+        panel: Cell::new(Rect::ZERO),
+        background: background.resolve(scheme),
+        glass: Look { shadow: false, ..Look::frosted(scheme) },
+        grabber: Color::TERTIARY.resolve(scheme),
+    };
+    let node = Node::new(cx.id, el, kids);
+    cx.store.overlays.push(node);
+}
+
+struct SheetEl {
+    state: Rc<Presented>,
+    binding: Binding<bool>,
+    detent: PresentationDetent,
+    panel: Cell<Rect>,
+    glass: Look,
+    background: [f32; 4],
+    grabber: [f32; 4],
+}
+impl SheetEl {
+    /// Whether the sheet is a pane of glass over the screen, not a new screen.
+    fn floats(&self) -> bool {
+        self.detent != PresentationDetent::Large
+    }
+    fn shift(&self) -> f64 {
+        (1.0 - self.state.progress.get().value().0) * self.panel.get().height() + self.state.pulled.get()
+    }
+}
+impl Element for SheetEl {
+    fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
+        p.or_default()
+    }
+    fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
+        let highest = cx.safe.y0.max(10.0);
+        let top = match self.detent {
+            PresentationDetent::Large => highest,
+            PresentationDetent::Medium => size.height * 0.475,
+            PresentationDetent::Height(h) => (cx.safe.y1.min(size.height - FLOAT) - h).max(highest),
+        };
+        let float = if self.floats() { FLOAT } else { 0.0 };
+        // The keyboard lifts the content, not the sheet.
+        let panel = Rect::new(float, top, size.width - float, size.height - float);
+        self.panel.set(panel);
+        let safe = cx.safe.intersect(panel);
+        let full = std::mem::replace(&mut cx.full, panel);
+        cx.with_safe(safe, |cx| {
+            let p = Proposal::exact(safe.size());
+            for c in &mut n.children {
+                let s = c.measure(p, cx);
+                c.place(safe.origin() + Alignment::TOP.offset(safe.size(), s).to_vec2(), p, cx);
+            }
+        });
+        cx.full = full;
+    }
+    fn child_transform(&self, _: &Node, _: Size, _: &[f64]) -> Affine {
+        Affine::translate((0.0, self.shift()))
+    }
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        let p = self.state.step(cx);
+        let panel = self.panel.get();
+        let shift = self.shift();
+        let dim = 0.2 * p.min(1.0) * (1.0 - (self.state.pulled.get() / panel.height().max(1.0)).clamp(0.0, 1.0));
+        cx.fill_rect(cx.bounds(), [0.0, 0.0, 0.0, dim as f32]);
+        cx.with_transform(Affine::translate((0.0, shift)), |cx| {
+            let shape = if self.floats() {
+                cx.glass(self.glass, panel, CORNER, None);
+                smooth_rect(panel, [CORNER; 4])
+            } else {
+                // Extends below the screen so a spring never uncovers the edge.
+                let shape = smooth_rect(Rect { y1: panel.y1 + 60.0, ..panel }, [CORNER, CORNER, 0.0, 0.0]);
+                cx.fill(shape.clone(), solid(self.background));
+                shape
+            };
+            cx.push_clip(shape);
+            n.paint_children(cx);
+            cx.pop();
+            let c = Point::new(panel.center().x, panel.y0 + 7.7);
+            cx.fill(Rect::from_center_size(c, (57.6, 3.8)).to_rounded_rect(1.9).to_path(0.05), solid(self.grabber));
+        });
+    }
+    fn is_opaque(&self) -> bool {
+        true
+    }
+    fn gesture(&self, _: &Node) -> Option<Gesture> {
+        let (state, changed) = (self.state.clone(), self.state.clone());
+        let (tapped, dragged, panel) = (self.binding.clone(), self.binding.clone(), self.panel.get());
+        Some(Gesture {
+            tap: Some(Rc::new(move |p| {
+                if p.y < panel.y0 {
+                    tapped.set(false);
+                }
+            })),
+            tap_count: 1,
+            drag: Some(Drag {
+                axis: Some(Axis::Vertical),
+                min_distance: 8.0,
+                leading_edge: None,
+                changed: Rc::new(move |v| {
+                    changed.pulled.set(v.translation.y.max(0.0));
+                    request_repaint();
+                }),
+                ended: Rc::new(move |v| {
+                    // Folds the pull into the progress so either way starts from here.
+                    let pulled = state.pulled.replace(0.0);
+                    state.progress.set(Tween::at(1.0 - pulled / panel.height().max(1.0)));
+                    if pulled + v.velocity.y * 0.15 > panel.height() * 0.35 {
+                        dragged.set(false);
+                    } else {
+                        let mut t = state.progress.get();
+                        t.retarget(1.0, OPEN);
+                        state.progress.set(t);
+                    }
+                    invalidate();
+                }),
+            }),
+            keeps_focus: true,
+            ..Gesture::default()
+        })
+    }
+    fn back(&self) -> Option<Rc<dyn Fn()>> {
+        let b = self.binding.clone();
+        Some(Rc::new(move || b.set(false)))
+    }
+    fn allows_transition(&self) -> bool {
+        false
+    }
+}
+
+/// A choice in an alert.
+#[derive(Clone)]
+pub struct AlertButton {
+    title: String,
+    destructive: bool,
+    action: Rc<dyn Fn()>,
+}
+impl AlertButton {
+    pub fn new(title: impl ToString, action: impl Fn() + 'static) -> Self {
+        AlertButton { title: title.to_string(), destructive: false, action: Rc::new(action) }
+    }
+    /// The safe choice, which does nothing but close the alert.
+    pub fn cancel(title: impl ToString) -> Self {
+        Self::new(title, || {})
+    }
+    pub fn destructive(title: impl ToString, action: impl Fn() + 'static) -> Self {
+        AlertButton { destructive: true, ..Self::new(title, action) }
+    }
+}
+
+pub(crate) struct AlertContent {
+    pub title: String,
+    pub message: String,
+    pub buttons: Vec<AlertButton>,
+}
+
+pub(crate) fn build_alert(cx: &mut BuildCx, binding: Binding<bool>, mut alert: AlertContent) {
+    let state = cx.local(Presented::default);
+    if !state.sync(binding.get(), Animation::ease_out(0.2)) {
+        return;
+    }
+    if alert.buttons.is_empty() {
+        alert.buttons.push(AlertButton::cancel("OK"));
+    }
+    let side_by_side = alert.buttons.len() == 2;
+    let buttons: Vec<AnyView> = alert
+        .buttons
+        .into_iter()
+        .map(|b| {
+            let (binding, action) = (binding.clone(), b.action);
+            let color = if b.destructive { Color::RED } else { Color::PRIMARY };
+            let label = Text(b.title).font_weight(FontWeight::MEDIUM).foreground_style(color).line_limit(1);
+            let style = ButtonStyle::custom(|c| {
+                let fill = if c.is_pressed { Color::FILL.opacity(1.8) } else { Color::FILL };
+                c.label.background(Capsule().fill(fill))
+            });
+            let action = move || {
+                binding.set(false);
+                action();
+            };
+            AnyView::new(Button(label.frame(Frame::new().max_width(f64::INFINITY).height(48)), action).button_style(style))
+        })
+        .collect();
+    let message = (!alert.message.is_empty()).then(|| Text(alert.message).font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY));
+    let heading = VStack((Text(alert.title).font(Font::HEADLINE), message)).alignment(HorizontalAlignment::LEADING).spacing(7.0);
+    let heading = heading.frame(Frame::new().max_width(f64::INFINITY).alignment(Alignment::LEADING)).padding((Edge::HORIZONTAL, 14.0));
+    let row = if side_by_side { AnyView::new(HStack(buttons).spacing(8.0)) } else { AnyView::new(VStack(buttons).spacing(8.0)) };
+    let panel = VStack((heading, row)).spacing(19.0).padding(16.0).padding((Edge::TOP, 7.7)).frame(Frame::new().width(320));
+    let panel = GlassPanel(panel);
+    let env = Rc::new(cx.env.detached(Dismiss(None)));
+    let outer = std::mem::replace(&mut cx.env, env);
+    let kids = cx.collect("alert", |cx| panel.build(cx));
+    cx.env = outer;
+    let node = Node::new(cx.id, AlertEl(state), kids);
+    cx.store.overlays.push(node);
+}
+
+/// The pane an alert is written on.
+struct GlassPanel<V>(V);
+primitive!([V: View] GlassPanel<V>, |this, cx| {
+    let look = Look::frosted(cx.env.scheme);
+    let kids = cx.collect("panel", |cx| this.0.build(cx));
+    cx.push(PanelEl(look), kids);
+});
+struct PanelEl(Look);
+impl Element for PanelEl {
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        cx.glass(self.0, cx.bounds(), 34.0, None);
+        n.paint_children(cx);
+    }
+}
+
+struct AlertEl(Rc<Presented>);
+impl Element for AlertEl {
+    fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
+        p.or_default()
+    }
+    fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
+        for c in &mut n.children {
+            let p = Proposal::exact(size);
+            let s = c.measure(p, cx);
+            c.place(Alignment::CENTER.offset(size, s), p, cx);
+        }
+    }
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        let p = self.0.step(cx).clamp(0.0, 1.0);
+        cx.fill_rect(cx.bounds(), [0.0, 0.0, 0.0, 0.2 * p as f32]);
+        // Shrinks into place when opening, only fades when closing.
+        let scale = if self.0.shown.get() { 1.15 - 0.15 * p } else { 1.0 };
+        let c = cx.bounds().center().to_vec2();
+        cx.push_opacity(p);
+        cx.with_transform(Affine::translate(c) * Affine::scale(scale) * Affine::translate(-c), |cx| n.paint_children(cx));
+        cx.pop();
+    }
+    fn is_opaque(&self) -> bool {
+        true
+    }
+    fn allows_transition(&self) -> bool {
+        false
+    }
+}

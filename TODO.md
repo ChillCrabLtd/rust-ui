@@ -1,0 +1,239 @@
+# Lộ trình RustUI
+
+Danh sách việc cần làm để RustUI thành một framework hoàn chỉnh, viết app thật và đưa lên store được.
+
+**Cách dùng**
+
+- Các mốc xếp theo thứ tự nên làm. Trong một mốc, việc ở trên quan trọng hơn.
+- Mỗi việc có mã riêng (ví dụ `1.3`) để nhắc tới trong commit hoặc khi giao việc. Không đánh số lại; việc mới thêm vào cuối nhóm.
+- `[ ]` chưa làm, `[~]` có một phần, `[x]` xong.
+- Chỉ đánh `[x]` khi có test, đã chạy trên cả iOS và Android, showcase có ví dụ (nếu là thứ người dùng nhìn thấy) và README đã cập nhật.
+
+| Mốc | Mục tiêu |
+|---|---|
+| [0](#0-nền-tảng-đã-có) | Nền tảng đã có (v0.1) |
+| [1](#1-chạy-tốt-trên-máy-thật) | Chạy tốt trên máy thật |
+| [2](#2-nhập-liệu-và-văn-bản) | Gõ được mọi ngôn ngữ, soạn thảo như app gốc |
+| [3](#3-state-và-hiệu-năng) | Màn hình lớn, dữ liệu nhiều vẫn mượt |
+| [4](#4-trợ-năng-và-bản-địa-hóa) | Ai cũng dùng được, ở mọi ngôn ngữ |
+| [5](#5-đủ-bộ-thành-phần-giao-diện) | Đủ thành phần để làm phần lớn app |
+| [6](#6-cử-chỉ-animation-và-đồ-họa) | Cảm giác và hình ảnh ngang iOS |
+| [7](#7-kết-nối-với-hệ-điều-hành) | Dùng được tính năng của điện thoại |
+| [8](#8-công-cụ-cho-lập-trình-viên) | Viết app nhanh, dễ sửa lỗi |
+| [9](#9-chất-lượng-tài-liệu-và-phát-hành) | Bản 1.0 |
+
+## Cần quyết định trước
+
+Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đổi về sau sẽ tốn công.
+
+- [x] **Q1. Thư viện có được chứa mã Java, Kotlin, Swift hay Objective-C không?** Đã chốt: được, trên cả Android và iOS, miễn là nằm gọn trong thư viện. Người viết app chỉ viết Rust, không thấy, không sửa và không phải cài thêm công cụ cho phần này.
+- [x] **Q2. Vẽ bằng GPU theo hướng nào?** Đã chốt: chỉ vẽ bằng GPU, Metal trên iOS và Vulkan trên Android, qua `vello_gpu` và `wgpu`. OpenGL ES là dự phòng trên Android.
+- [x] **Q3. Theo giao diện iOS nào?** Đã chốt: Liquid Glass của iOS 26 và 27. Số đo nằm ở [docs/ios-27-metrics.md](docs/ios-27-metrics.md).
+- [x] **Q4. "Rune" trong yêu cầu ban đầu là gì?** Là framework UI [anomalyco/rune](https://github.com/anomalyco/rune), không phải ngôn ngữ script Rune. Những gì nên học từ nó được ghi ở từng việc bên dưới, sau chữ "Rune:". Giấy phép của nó là MIT: học ý tưởng thì tự do, còn chép mã thì phải giữ thông báo bản quyền.
+
+## 0. Nền tảng đã có
+
+- [x] **0.1** Cú pháp SwiftUI: `#[view]`, `ui!`, `#[state]`, `#[binding]`, `#[environment]`, `$x`, nội suy chuỗi, `if`/`for`
+- [x] **0.2** Danh tính view theo cấu trúc và theo khóa `ForEach`; state tồn tại đúng vòng đời view
+- [x] **0.3** Layout: stack, `Spacer`, `frame`, `padding`, `overlay`, `background`, `aspectRatio`, `layoutPriority`, `GeometryReader`, vùng an toàn
+- [x] **0.4** Điều khiển: `Button`, `Toggle`, `Slider`, `Stepper`, `Picker` (segmented, inline), `ProgressView`, `TextField`, `SecureField`
+- [x] **0.5** Khung màn hình: `NavigationStack` với tiêu đề lớn và vuốt cạnh để quay lại, `TabView`, `List`/`Form`/`Section`, sheet, alert
+- [x] **0.6** Cuộn với quán tính và độ nảy kiểu iOS, `LazyVStack` hàng cao bằng nhau
+- [x] **0.7** Animation: lò xo, đường cong, `withAnimation`, `.animation(_:value:)`, transition
+- [x] **0.8** Cử chỉ: chạm, chạm đúp, nhấn giữ, kéo
+- [x] **0.9** Vẽ: hình cơ bản, `Path`, `trim`, gradient tuyến tính, bóng, cắt hình, ảnh PNG/JPEG, 60 icon
+- [x] **0.10** Sáng/tối theo hệ thống hoặc do app chọn, kể cả bàn phím iOS và icon thanh trạng thái
+- [x] **0.11** Chạy trên iOS simulator và Android emulator; `cargo xtask ios|android` không cần Xcode project hay Gradle
+- [x] **0.12** Test hành vi không cần cửa sổ, xuất ảnh PNG bằng `Snapshot`
+
+## 1. Chạy tốt trên máy thật
+
+- [ ] **1.1** Ký và cài app lên iPhone: `cargo xtask ios --device` cho máy thật, chọn team và provisioning profile
+- [ ] **1.2** Chạy showcase trên ít nhất một iPhone và hai máy Android (một máy yếu), sửa các lỗi tìm được
+- [ ] **1.3** Đo thời gian khung hình trên máy thật, gồm cả bước đưa hình lên màn hình; `--stats` cho cả Android. Đặt mức mục tiêu cho 60 Hz và 120 Hz
+- [ ] **1.4** Nhịp khung hình theo màn hình: `CADisplayLink` trên iOS, `Choreographer` trên Android, thay cho bộ hẹn giờ hiện nay. Rune: `Choreographer` và `CADisplayLink`, tính animation theo thời điểm khung hình sẽ hiện
+- [ ] **1.5** Chỉ vẽ lại vùng thay đổi, để màn hình gần như tĩnh không tốn pin
+- [~] **1.6** Vẽ bằng GPU. Đã chạy trên iOS simulator (Metal) và Android emulator (OpenGL ES). Còn phải kiểm tra Vulkan trên máy Android thật
+- [ ] **1.7** Vòng đời app: `scenePhase` (hoạt động, không hoạt động, chạy nền), giải phóng cache khi thiếu bộ nhớ, tạo lại surface an toàn
+- [ ] **1.8** Khôi phục trạng thái khi Android hủy rồi tạo lại app: tab, trang đang mở, vị trí cuộn, `@SceneStorage`
+- [ ] **1.9** Xoay màn hình, iPad và máy gập: thử mọi kích thước, có `horizontalSizeClass`
+- [ ] **1.10** Vùng an toàn và chiều cao bàn phím trên Android 8–10. App cài được từ Android 8 nhưng API đang dùng cần Android 11
+- [ ] **1.11** Cử chỉ quay lại có xem trước của Android; hiện đang tắt trong manifest. Rune: chuyển tiến độ vuốt của hệ thống thẳng vào animation chuyển trang
+- [ ] **1.12** Đo và giảm thời gian mở app, bộ nhớ và dung lượng cài đặt. APK của showcase hiện 4 MB; lần mở đầu phải biên dịch shader, nên lưu lại pipeline cache. Rune: tạo thiết bị GPU và biên dịch shader trên luồng nền ngay khi mở app, trong lúc hệ điều hành dựng cửa sổ
+- [ ] **1.13** Báo lỗi cho wgpu hoặc Google: trình điều khiển Vulkan của Android emulator crash ở lần `vkQueueSubmit` thứ hai, vì đọc `pWaitSemaphoreValues` cả khi chỉ chờ semaphore binary. Sửa xong thì bỏ nhánh dự phòng trong `gpu.rs`
+- [ ] **1.14** Thay `NativeActivity` bằng Activity và View riêng viết bằng Java, giấu trong `rustui-shell`. Đóng gói sẵn bản đã biên dịch để người viết app không cần JDK. Mở đường cho 2.1, 4.1, 1.4, 1.11 và 7.8
+
+## 2. Nhập liệu và văn bản
+
+- [ ] **2.1** Bộ gõ đầy đủ: chữ đang soạn, gợi ý, tự sửa, gõ vuốt, Telex/VNI, tiếng Trung, Nhật, Hàn. Cần `UITextInput` trên iOS và `InputConnection` trên Android. Rune: lớp `InputConnection` chỉ chuyển tiếp, còn văn bản nằm ở một nơi duy nhất là phía Rust; cách này nên theo
+- [ ] **2.2** Di chuyển con trỏ và xóa theo ký tự người dùng nhìn thấy (grapheme). Hiện đi theo từng mã Unicode, nên emoji ghép hoặc dấu rời bị tách đôi
+- [ ] **2.3** Chọn văn bản: nhấn giữ, chạm đúp, tay cầm kéo, kính lúp
+- [ ] **2.4** Cắt, sao chép, dán, chọn tất cả, với menu kiểu iOS và clipboard hệ thống
+- [ ] **2.5** Tự cuộn để ô đang gõ không bị bàn phím che; kéo xuống để ẩn bàn phím
+- [ ] **2.6** `@FocusState`, `.focused`, chuyển sang ô kế tiếp
+- [ ] **2.7** `.keyboardType`, `.submitLabel`, `.textContentType` (tự điền mật khẩu, mã OTP), `.autocorrectionDisabled`, `.textInputAutocapitalization`
+- [ ] **2.8** `TextEditor` và `TextField` nhiều dòng tự cao lên
+- [ ] **2.9** Hoàn tác và làm lại
+- [ ] **2.10** Phím tắt với bàn phím cứng: phím bổ trợ, chọn bằng Shift, di chuyển theo từ
+- [ ] **2.11** `TextField` nhận số, tiền, ngày qua bộ định dạng
+- [ ] **2.12** `Text` phong phú: Markdown, link chạm được, `AttributedString`, ảnh lẫn trong chữ
+- [ ] **2.13** Font tùy chỉnh theo tên. `register_font` đã nạp được file nhưng `Font` chưa có cách chọn; thêm cả `Font.custom` và kiểu monospaced, serif, rounded
+- [ ] **2.14** `.lineSpacing`, `.kerning`, `.minimumScaleFactor`, `.truncationMode`, `.textSelection`
+- [ ] **2.15** Kiểm tra emoji màu và chữ phức tạp (Ả Rập, Thái, Hindi) trên cả hai nền tảng
+
+## 3. State và hiệu năng
+
+- [ ] **3.1** Chỉ chạy lại `body` của view có đọc state vừa đổi. Hiện mọi `body` chạy lại sau mỗi thay đổi. Rune: `region` và `Tracked` ghi lại phiên bản của những giá trị đã đọc, chỉ chạy lại vùng có giá trị đổi
+- [ ] **3.2** `#[observable]` cho mô hình dữ liệu dùng chung, theo dõi tới từng trường như `@Observable`, kèm `@Bindable`
+- [ ] **3.3** Bỏ qua view con khi đầu vào không đổi (`.equatable()`)
+- [ ] **3.4** `.task` và `.task(id:)` cho `async`: tự hủy khi view biến mất. Hiện chỉ có `spawn` chạy trên một luồng mới và không hủy được
+- [ ] **3.5** Chọn cách tích hợp async runtime, để dùng được các thư viện mạng dựa trên Tokio
+- [ ] **3.6** `List` chỉ tạo các hàng đang thấy, kể cả hàng cao thấp khác nhau. Rune: `virtual_rows`, chỉ cuộn thì không chạy lại `view`
+- [ ] **3.7** `LazyVStack` nhận nội dung thường và hàng cao tùy ý; `LazyHStack`, `LazyVGrid`, `LazyHGrid` tạo hàng khi cần. Hiện `LazyVGrid` tạo tất cả
+- [ ] **3.8** Nhớ kết quả layout của cây con không đổi. Rune: `memo` dùng lại cả cây con lẫn layout của nó
+- [ ] **3.9** `@AppStorage` và lưu dữ liệu đơn giản qua `UserDefaults`/`SharedPreferences`
+- [ ] **3.10** Khóa `EnvironmentKey` có giá trị mặc định; thêm `openURL`, `locale`, `dynamicTypeSize`, `scenePhase` vào environment
+- [ ] **3.11** `PreferenceKey` để con gửi dữ liệu lên cha; `onGeometryChange`
+- [ ] **3.12** Bộ benchmark trong CI: danh sách dài, cây sâu, nhiều chữ, nhiều animation; báo khi chậm đi
+- [ ] **3.13** Giá trị đổi liên tục (vị trí cuộn, mức âm lượng, kéo) gắn thẳng vào độ mờ, vị trí, tỉ lệ mà không chạy lại `body`. Rune: `Live<T>`
+- [ ] **3.14** Truy vấn nền kiểu "chỉ lấy kết quả mới nhất" có chờ gõ xong, cho ô tìm kiếm. Rune: `Latest<T>`
+
+## 4. Trợ năng và bản địa hóa
+
+- [ ] **4.1** Cây trợ năng cho VoiceOver và TalkBack. Đánh giá AccessKit trước khi tự viết. Rune: chỉ dựng cây khi trình đọc màn hình hỏi tới, sau đó chỉ gửi phần thay đổi
+- [ ] **4.2** Nhãn, giá trị, gợi ý, vai trò và hành động mặc định cho mọi thành phần có sẵn
+- [ ] **4.3** `.accessibilityLabel`, `.accessibilityValue`, `.accessibilityHint`, `.accessibilityHidden`, `.accessibilityElement(children:)`, hành động tùy chỉnh
+- [ ] **4.4** Cỡ chữ theo cài đặt hệ thống (Dynamic Type); layout không vỡ ở cỡ lớn nhất
+- [ ] **4.5** Giảm chuyển động, tăng tương phản, chữ đậm, giảm trong suốt (kính phải đục hơn)
+- [ ] **4.6** Layout phải sang trái cho tiếng Ả Rập và Do Thái, gồm cả vuốt quay lại và icon có hướng
+- [ ] **4.7** Bản dịch: chuỗi theo khóa, số nhiều, đổi ngôn ngữ khi đang chạy. Chữ có sẵn như "Back" và "OK" cũng phải dịch
+- [ ] **4.8** Định dạng ngày, số, tiền tệ theo vùng
+- [ ] **4.9** Kiểm tra tự động: thiếu nhãn, tương phản thấp, vùng chạm nhỏ hơn 44 pt
+
+## 5. Đủ bộ thành phần giao diện
+
+### Điều hướng và trình bày
+
+- [ ] **5.1** `NavigationPath` và `.navigationDestination(for:)`: mở trang từ code, quay về gốc, deep link
+- [ ] **5.2** `.fullScreenCover`, `.popover`, `.confirmationDialog`
+- [ ] **5.3** `.sheet(item:)`; nhiều mức cao và kéo giữa các mức. Hiện mỗi sheet chỉ có một mức
+- [ ] **5.4** `Menu` và `.contextMenu` có xem trước
+- [~] **5.5** Toolbar theo vị trí (trái, phải, đáy, trên bàn phím), `ToolbarSpacer`. Hiện chỉ có bên phải; các nút cạnh nhau đã dùng chung một miếng kính
+- [ ] **5.6** `.searchable` với gợi ý
+- [ ] **5.7** Tab: huy hiệu số, kiểu vuốt trang (`.page`), ẩn tab bar, chạm lại để về đầu trang
+- [ ] **5.8** `NavigationSplitView` cho iPad và máy gập
+- [ ] **5.9** Toast và banner trong app
+
+### Danh sách và cuộn
+
+- [ ] **5.10** `.refreshable`: kéo để làm mới
+- [ ] **5.11** `.swipeActions`, `.onDelete`, `.onMove`, chế độ sửa, chọn nhiều hàng
+- [ ] **5.12** Kiểu danh sách: `plain`, `grouped`, `sidebar`; đầu mục dính khi cuộn; `.listRowBackground`, `.listRowSeparator`, `.listRowInsets`
+- [ ] **5.13** `ScrollViewReader`, `.scrollPosition`, cuộn tới vị trí bằng code
+- [ ] **5.14** Cuộn theo trang và bám theo mục (`.scrollTargetBehavior`); cuộn cả hai chiều
+- [ ] **5.15** `DisclosureGroup`, `OutlineGroup`
+- [ ] **5.16** Header và footer của `Section` nhận view bất kỳ, hiện chỉ nhận chuỗi
+
+### Điều khiển
+
+- [ ] **5.17** `DatePicker`: lịch, bánh xe, thu gọn
+- [ ] **5.18** `Picker` kiểu menu, bánh xe và mở trang
+- [ ] **5.19** `ColorPicker`, `Gauge`, `ControlGroup`, `LabeledContent`, `GroupBox`, `ContentUnavailableView`
+- [ ] **5.20** `Link`, `ShareLink`
+- [ ] **5.21** `Stepper` và `Slider` cho mọi kiểu số, nhãn hai đầu, báo khi bắt đầu và kết thúc kéo
+- [ ] **5.22** Kiểu tùy chỉnh cho mọi điều khiển (`ToggleStyle`, `LabelStyle`…). Hiện chỉ `Button` có
+- [~] **5.23** `.buttonStyle(.borderless)`, `.buttonBorderShape`, nút lặp khi giữ. Đã có `.controlSize` cho nút
+
+### Layout và ảnh
+
+- [ ] **5.24** Giao thức `Layout` công khai để tự viết cách xếp; `Grid`/`GridRow`, `ViewThatFits`, `AnyLayout`
+- [ ] **5.25** Căn chỉnh tùy chỉnh (`alignmentGuide`), `lastTextBaseline`, `containerRelativeFrame`, `safeAreaInset`
+- [ ] **5.26** `AsyncImage`: tải nền, cache bộ nhớ và ổ đĩa, ảnh chờ, xử lý lỗi
+- [ ] **5.27** Giải mã ảnh ngoài luồng chính và thu nhỏ theo kích thước hiển thị
+- [ ] **5.28** WebP, GIF động, SVG, HEIC
+- [ ] **5.29** Bộ icon lớn hơn và cho app thêm icon SVG của mình. Không dùng được SF Symbols trên Android vì giấy phép
+- [ ] **5.30** Biểu đồ cơ bản kiểu Swift Charts: cột, đường, vùng, điểm
+
+## 6. Cử chỉ, animation và đồ họa
+
+- [ ] **6.1** Cảm ứng nhiều ngón. Hiện chỉ theo dõi một ngón
+- [ ] **6.2** `MagnifyGesture`, `RotateGesture`; `ScrollView` phóng to được cho ảnh
+- [ ] **6.3** Kết hợp cử chỉ: `simultaneousGesture`, `highPriorityGesture`, `sequenced`, `@GestureState`
+- [ ] **6.4** Kéo thả trong app và giữa các app
+- [ ] **6.5** Phản hồi rung (`.sensoryFeedback`), gồm cả rung có sẵn của `Toggle`, `Picker`, nhấn giữ
+- [ ] **6.6** `matchedGeometryEffect` và chuyển trang kiểu phóng to
+- [ ] **6.7** `PhaseAnimator`, `KeyframeAnimator`, `.repeatForever`, báo khi animation xong
+- [ ] **6.8** `Animatable` cho hình và view tự viết; `.contentTransition` cho số đếm; transition vào và ra khác nhau
+- [~] **6.9** `.blur` và vật liệu mờ (`.ultraThinMaterial`) cho view bất kỳ. Bar, sheet và alert đã có kính
+- [ ] **6.10** Bóng theo đúng hình của view. Hiện theo khung chữ nhật bo góc
+- [ ] **6.11** `RadialGradient`, `AngularGradient`, `mask`, `blendMode`, chỉnh độ sáng, độ bão hòa, tương phản
+- [ ] **6.12** `Canvas` vẽ trực tiếp và `TimelineView`
+- [ ] **6.13** Nét vẽ: kiểu đầu nét, nét đứt, `strokeBorder`, bo từng góc riêng
+- [ ] **6.14** `rotation3DEffect` và phối cảnh
+- [ ] **6.15** Màu dải rộng Display P3
+- [ ] **6.16** So từng cử chỉ và animation với SwiftUI thật trên máy, chỉnh thông số cho khớp
+- [x] **6.17** Liquid Glass: `glassEffect`, `GlassEffectContainer`, nút `.glass`/`.glassProminent`, kính cho tab bar, thanh điều hướng, sheet, alert, thấu kính khi kéo toggle, slider, picker và tab
+- [ ] **6.18** Chữ và icon trên kính tự đổi sáng/tối theo nội dung phía sau
+- [ ] **6.19** `glassEffectID`: kính biến hình từ nút này sang nút, menu hoặc sheet khác
+- [ ] **6.20** Tab bar thu nhỏ khi cuộn, tab tìm kiếm tách riêng, phụ kiện phía trên tab bar
+- [ ] **6.21** Nút trên thanh điều hướng đứng yên và biến hình khi chuyển trang. Hiện chúng trượt theo trang
+- [ ] **6.22** Màu nhấn chuyển sang xám khi có sheet hoặc alert ở trên
+- [ ] **6.23** `scrollEdgeEffectStyle`: mép mềm hoặc cứng, và mép dưới
+- [ ] **6.24** Góc bo liên tục đúng công thức của Apple cho kính. Hiện là xấp xỉ. Rune: hàm `sd_continuous`
+
+## 7. Kết nối với hệ điều hành
+
+- [ ] **7.1** Mẫu plugin: cách gọi API iOS và Android từ Rust, gói thành crate riêng, tự khai báo quyền và Info.plist/manifest
+- [ ] **7.2** Mở link, deep link, universal link và app link
+- [ ] **7.3** Xin quyền theo một API chung
+- [ ] **7.4** Chọn ảnh, máy ảnh, chọn file, bảng chia sẻ
+- [ ] **7.5** Thông báo cục bộ và push (APNs, FCM)
+- [ ] **7.6** Lưu trữ an toàn (Keychain, Keystore), Face ID và vân tay
+- [ ] **7.7** Thư mục dữ liệu và cache của app, SQLite, trạng thái mạng, vị trí, cảm biến
+- [ ] **7.8** Nhúng view gốc như `UIViewRepresentable`: web, bản đồ, video, quảng cáo
+- [ ] **7.9** Nhúng RustUI vào app iOS hoặc Android có sẵn
+- [ ] **7.10** Mua trong app (StoreKit, Play Billing)
+- [ ] **7.11** Tác vụ nền
+- [ ] **7.12** Widget và Live Activity: khảo sát phần nào làm được, vì iOS bắt buộc widget dùng SwiftUI
+- [ ] **7.13** Desktop chính thức: macOS, Windows, Linux với menu, nhiều cửa sổ, hover, con trỏ chuột
+- [ ] **7.14** Web qua WebAssembly
+
+## 8. Công cụ cho lập trình viên
+
+- [ ] **8.1** Hot reload: sửa `body` thấy ngay, giữ nguyên state. Rune: vá thân hàm khi app đang chạy bằng `subsecond` của Dioxus, giữ state, vị trí cuộn và animation
+- [ ] **8.2** CLI cài riêng (`cargo install`) thay cho `cargo xtask`, dùng được ngoài workspace này: `new`, `run`, `build`, `devices`, `doctor`. Rune: lệnh `new`, `dev`, `bundle`, `check`, `doctor`
+- [ ] **8.3** `rustui new`: tạo app mẫu chạy được ngay trên cả hai nền tảng
+- [ ] **8.4** Icon app, màn hình khởi động, tên hiển thị, số build, quyền và hướng xoay khai báo trong `Cargo.toml`
+- [ ] **8.5** Tài nguyên: ảnh 1x/2x/3x, màu sáng/tối, font và file đóng gói kèm app
+- [ ] **8.6** Bản phát hành: `.ipa` ký để lên App Store, `.aab` ký để lên Google Play, đủ kiến trúc máy
+- [ ] **8.7** Xem trước `#[preview]` trên máy tính, nhiều kích thước và sáng/tối cạnh nhau
+- [ ] **8.8** Trình kiểm tra: xem cây view, khung, state và số lần chạy lại `body`
+- [ ] **8.9** Lỗi biên dịch của `ui!` chỉ đúng dòng và nói cách sửa, có test cho từng lỗi
+- [ ] **8.10** Gợi ý code và định dạng bên trong `ui!`
+- [ ] **8.11** Xem log và panic của app từ CLI trên cả hai nền tảng; giữ ký hiệu để đọc được crash bản release
+- [ ] **8.12** Màn hình lỗi ở bản debug khi `body` panic, thay vì đóng app
+- [ ] **8.13** Chạy app không cần cửa sổ từ dòng lệnh: chụp PNG, xuất cây view ra JSON, chạy kịch bản chạm và gõ, để kiểm tra tự động hoặc cho AI tự xem kết quả. Đã có `Snapshot` làm nền. Rune: `--snap`, `--tree`, `--script`
+
+## 9. Chất lượng, tài liệu và phát hành
+
+- [ ] **9.1** CI: test, clippy, format, biên dịch iOS và Android cho mỗi lần push
+- [ ] **9.2** Test ảnh: so ảnh chụp với ảnh chuẩn, để giao diện không đổi ngoài ý muốn
+- [ ] **9.3** Test tự động trên simulator và emulator: chạm, cuộn, gõ, quay lại, xoay
+- [ ] **9.4** API test cho người viết app: tìm view theo nhãn, chạm, gõ, chờ animation (cần 4.1)
+- [ ] **9.5** Fuzz layout, nhập liệu và `ui!`; chạy lâu để tìm rò rỉ bộ nhớ
+- [ ] **9.6** Rà lại toàn bộ `unsafe` trong phần iOS và Android
+- [ ] **9.7** File giấy phép MIT và Apache-2.0. `Cargo.toml` đã khai báo nhưng repo chưa có file; kèm giấy phép font Inter
+- [ ] **9.8** Tài liệu API đầy đủ, mỗi thành phần có ví dụ và ảnh
+- [ ] **9.9** Hướng dẫn: bắt đầu, state, layout, điều hướng, mạng, gọi API gốc
+- [ ] **9.10** Bảng đối chiếu SwiftUI ↔ RustUI, ghi rõ phần khác và phần chưa có
+- [ ] **9.11** App mẫu thật: ghi chú có lưu trữ, tin tức có mạng, chat có danh sách dài
+- [ ] **9.12** `CHANGELOG.md`, chính sách phiên bản và phiên bản Rust tối thiểu
+- [ ] **9.13** Rà tên và chữ ký API lần cuối trước 1.0, đưa lên crates.io
+- [ ] **9.14** Đưa một app viết bằng RustUI lên App Store và Google Play
+
+## Nên làm trước
+
+1. **1.1 → 1.3:** chạy trên máy thật để kiểm tra Vulkan và đo tốc độ của kính.
+2. **1.14 → 2.1 → 2.5:** gõ tiếng Việt và ô nhập dùng được. Đây là phần thiếu dễ thấy nhất với người dùng.
+3. **3.1, 3.2, 3.6:** nền của state và danh sách. Càng để lâu, càng nhiều thành phần phải sửa theo.
+4. **9.1:** CI sớm để các phần sau không làm hỏng phần trước.

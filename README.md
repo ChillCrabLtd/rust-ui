@@ -1,0 +1,84 @@
+# RustUI
+
+Build iOS and Android apps from one Rust codebase, with syntax in the style of SwiftUI and the same interface on both platforms.
+
+## Why RustUI
+
+I wanted a UI framework that does all of this:
+
+- **One codebase for iOS and Android.**
+- **Modern, declarative syntax like SwiftUI's**, without bringing the web world into app development: no HTML, CSS or JavaScript.
+- **A safe, high-performance language.**
+- **The same UI on both platforms**, not two versions that drift apart.
+
+I found no project that brought these together, so I am building RustUI.
+
+## Example
+
+```rust
+use rustui::prelude::*;
+
+rustui::app!(Counter("Apples"));
+
+#[view]
+struct Counter {
+    title: String,
+    #[state(0)]
+    count: i32,
+}
+
+impl View for Counter {
+    fn body(self) -> impl View {
+        ui! {
+            VStack(spacing: 12) {
+                Text("{self.title}: {self.count}").font(.title.bold())
+                Button("Add one") {
+                    withAnimation(.snappy) { self.count += 1 }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding()
+        }
+    }
+}
+```
+
+When `count` changes, the interface updates to match. RustUI draws every pixel itself on the GPU, which is why the app looks the same on iOS and Android.
+
+## Try it
+
+The [showcase](examples/showcase) app shows what RustUI can do so far:
+
+```sh
+cargo run -p showcase            # in a desktop window
+cargo xtask ios                  # in the booted iOS simulator
+cargo xtask android              # on the connected device or emulator
+```
+
+| Platform | Needs |
+| --- | --- |
+| iOS simulator | Xcode, `rustup target add aarch64-apple-ios-sim` |
+| Android | SDK, NDK and build tools, `rustup target add aarch64-linux-android` |
+
+There is no Xcode or Gradle project to maintain: `cargo xtask` compiles and packages the app. For now, your own app has to live in this workspace, next to the showcase in `examples/`.
+
+## What is included
+
+- **Layout:** stacks, grids, scroll views, lazy lists, safe areas
+- **Controls:** buttons, toggles, sliders, steppers, pickers, text fields, progress views
+- **Screens:** navigation, tabs, lists, forms, sheets, alerts
+- **Look:** Liquid Glass, light and dark mode, shapes, gradients, shadows, images, about 60 icons
+- **Motion:** springs, transitions, and tap, long press and drag gestures
+- **Testing:** drive an app and take screenshots in ordinary tests, without a window
+
+## Status
+
+RustUI is at version 0.1 and not ready for production. It runs on the iOS simulator, the Android emulator and macOS, but has not been tested on physical phones, so its speed there is unknown. The main gaps:
+
+- **Text input:** keyboards that compose text, such as Vietnamese Telex, Chinese, Japanese and Korean, do not work properly. Text cannot be selected, copied or pasted, and the keyboard can cover the focused field.
+- **Accessibility:** VoiceOver and TalkBack are not supported yet.
+- **Performance:** every state change runs all views again, and `List` builds all of its rows. Use `ScrollView` with `LazyVStack` for long content.
+- **Release builds:** signing for iPhones, the App Store and Google Play is not included.
+- **Android versions:** safe areas and keyboard height need Android 11 or later.
+
+The [roadmap](TODO.md) lists what comes next (in Vietnamese).

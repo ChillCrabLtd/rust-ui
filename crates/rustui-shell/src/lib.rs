@@ -1,0 +1,391 @@
+//! Opens a window, feeds its input to a [`Host`] and shows what it draws.
+
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "ios")]
+mod ios;
+mod surface;
+
+use rustui_core::TextEvent;
+use rustui_core::geometry::{Insets, Point, Size, Vec2};
+use rustui_core::host::{Host, NextFrame};
+use rustui_core::style::ColorScheme;
+use rustui_core::task;
+use rustui_core::view::View;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use surface::Screen;
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, StartCause, TouchPhase, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, NamedKey};
+use winit::window::{Theme, Window, WindowId};
+
+#[cfg(target_os = "android")]
+pub use winit::platform::android::activity::AndroidApp;
+
+/// Runs an app until its window closes. Does not return on iOS.
+pub fn run<V: View>(root: impl Fn() -> V + 'static) {
+    start(EventLoop::builder(), root);
+}
+
+/// Runs an app from `android_main`.
+#[cfg(target_os = "android")]
+pub fn run_android<V: View>(app: AndroidApp, root: impl Fn() -> V + 'static) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    let mut builder = EventLoop::builder();
+    ANDROID.set(Some(app.clone()));
+    builder.with_android_app(app);
+    start(builder, root);
+}
+
+#[cfg(target_os = "android")]
+thread_local! {
+    static ANDROID: std::cell::RefCell<Option<AndroidApp>> = const { std::cell::RefCell::new(None) };
+}
+
+fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: impl Fn() -> V + 'static) {
+    #[cfg(target_os = "ios")]
+    ios::register_classes();
+    let events = builder.build().expect("the event loop starts once, on the main thread");
+    let proxy = events.create_proxy();
+    task::set_waker(move || {
+        let _ = proxy.send_event(());
+    });
+    let mut app = App::new(Host::new(root));
+    events.run_app(&mut app).expect("the event loop runs");
+}
+
+struct App {
+    host: Host,
+    window: Option<Arc<Window>>,
+    screen: Screen,
+    origin: Instant,
+    /// When the last frame started, to pace the next one.
+    last_frame: Option<Instant>,
+    next: NextFrame,
+    cursor: Point,
+    touch: Option<u64>,
+    keyboard_shown: bool,
+    keyboard_height: f64,
+    scheme_shown: Option<ColorScheme>,
+    stats: Option<Stats>,
+}
+
+/// Frame timings on the CPU, printed when `RUSTUI_STATS` is set. Drawing
+/// includes waiting for the display when frames are produced faster than shown.
+#[derive(Default)]
+struct Stats {
+    frames: u32,
+    build: Duration,
+    draw: Duration,
+    worst: Duration,
+}
+impl Stats {
+    fn add(&mut self, build: Duration, draw: Duration) {
+        self.frames += 1;
+        self.build += build;
+        self.draw += draw;
+        self.worst = self.worst.max(build + draw);
+        if self.frames == 60 {
+            let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+            println!("rustui: 60 frames, mean ms: layout {:.2}, draw {:.2}; worst {:.2}", ms(self.build) / 60.0, ms(self.draw) / 60.0, ms(self.worst));
+            *self = Stats::default();
+        }
+    }
+}
+
+impl App {
+    fn new(host: Host) -> Self {
+        App {
+            host,
+            window: None,
+            screen: Screen::default(),
+            origin: Instant::now(),
+            last_frame: None,
+            next: NextFrame::Now,
+            cursor: Point::ZERO,
+            touch: None,
+            keyboard_shown: false,
+            keyboard_height: 0.0,
+            scheme_shown: None,
+            stats: std::env::var_os("RUSTUI_STATS").map(|_| Stats::default()),
+        }
+    }
+
+    fn time(&self) -> f64 {
+        self.origin.elapsed().as_secs_f64()
+    }
+
+    /// Updates the host's idea of the window: size, safe area, keyboard and,
+    /// on phones, the appearance chosen in the system's settings.
+    fn measure_window(&mut self) -> Option<(PhysicalSize<u32>, f64)> {
+        let window = self.window.as_ref()?;
+        let scale = window.scale_factor();
+        let size = physical_size(window);
+        let logical = Size::new(size.width as f64 / scale, size.height as f64 / scale);
+        let (safe, keyboard) = system_ui(window, size, scale);
+        self.host.resize(logical, safe);
+        self.host.set_keyboard_height(keyboard);
+        // The back gesture hides Android's keyboard without telling the app.
+        // Giving up focus lets the next tap on the field bring it back.
+        let hidden = keyboard == 0.0 && self.keyboard_height > 0.0;
+        self.keyboard_height = keyboard;
+        if hidden && cfg!(target_os = "android") {
+            self.host.resign_focus();
+        }
+        #[cfg(target_os = "ios")]
+        self.host.set_color_scheme(ios::color_scheme());
+        #[cfg(target_os = "android")]
+        self.host.set_color_scheme(android_color_scheme(window));
+        Some((size, scale))
+    }
+
+    fn draw(&mut self) {
+        let Some((size, scale)) = self.measure_window() else { return };
+        if size.width == 0 || size.height == 0 || !self.screen.is_ready() {
+            return;
+        }
+        let started = Instant::now();
+        self.last_frame = Some(started);
+        let time = self.time();
+        let (scene, next) = self.host.frame(time);
+        self.next = next;
+        let built = Instant::now();
+        self.screen.draw(scene, scale, size.into());
+        if let Some(stats) = &mut self.stats {
+            stats.add(built - started, built.elapsed());
+        }
+        self.sync_system_ui();
+    }
+
+    fn sync_system_ui(&mut self) {
+        let Some(window) = &self.window else { return };
+        let wanted = self.host.wants_keyboard();
+        if wanted != self.keyboard_shown {
+            self.keyboard_shown = wanted;
+            window.set_ime_allowed(wanted);
+        }
+        let scheme = self.host.color_scheme();
+        if self.scheme_shown.replace(scheme) != Some(scheme) {
+            #[cfg(target_os = "ios")]
+            {
+                use winit::platform::ios::{StatusBarStyle, WindowExtIOS};
+                window.set_preferred_status_bar_style(match scheme {
+                    ColorScheme::Light => StatusBarStyle::DarkContent,
+                    ColorScheme::Dark => StatusBarStyle::LightContent,
+                });
+                ios::set_window_style(window, scheme);
+            }
+            #[cfg(target_os = "android")]
+            ANDROID.with_borrow(|app| {
+                if let Some(app) = app {
+                    android::set_bar_icons(app, scheme);
+                }
+            });
+        }
+    }
+
+    fn to_points(&self, p: PhysicalPosition<f64>) -> Point {
+        let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+        Point::new(p.x / scale, p.y / scale)
+    }
+
+    fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
+        if event.state != ElementState::Pressed {
+            return;
+        }
+        let time = self.time();
+        let named = match &event.logical_key {
+            Key::Named(NamedKey::Backspace) => Some(TextEvent::Backspace),
+            Key::Named(NamedKey::Delete) => Some(TextEvent::Delete),
+            Key::Named(NamedKey::ArrowLeft) => Some(TextEvent::Left),
+            Key::Named(NamedKey::ArrowRight) => Some(TextEvent::Right),
+            Key::Named(NamedKey::Home) => Some(TextEvent::Home),
+            Key::Named(NamedKey::End) => Some(TextEvent::End),
+            Key::Named(NamedKey::Enter) => Some(TextEvent::Submit),
+            Key::Named(NamedKey::BrowserBack | NamedKey::GoBack | NamedKey::Escape) => {
+                if !self.host.go_back(time) && cfg!(target_os = "android") {
+                    event_loop.exit();
+                }
+                return;
+            }
+            // iOS delivers return as a plain character.
+            Key::Character(c) if c == "\n" || c == "\r" => Some(TextEvent::Submit),
+            // Android reports characters without text.
+            Key::Character(c) => Some(TextEvent::Insert(event.text.as_ref().unwrap_or(c).to_string())),
+            _ => event.text.as_ref().map(|t| TextEvent::Insert(t.to_string())),
+        };
+        if let Some(e) = named {
+            self.host.text_event(e, time);
+        }
+    }
+
+    /// The shortest time between frames the display can show.
+    fn frame_interval(&self) -> Duration {
+        let monitor = self.window.as_ref().and_then(|w| w.current_monitor());
+        let mhz = monitor.and_then(|m| m.refresh_rate_millihertz()).unwrap_or(60_000).clamp(30_000, 240_000);
+        Duration::from_secs_f64(1000.0 / mhz as f64)
+    }
+}
+
+/// The whole window on every platform; winit reports the safe area on iOS.
+fn physical_size(window: &Window) -> PhysicalSize<u32> {
+    if cfg!(target_os = "ios") { window.outer_size() } else { window.inner_size() }
+}
+
+/// The safe area's insets and the height of the on-screen keyboard, in points.
+#[cfg(target_os = "ios")]
+fn system_ui(window: &Window, size: PhysicalSize<u32>, scale: f64) -> (Insets, f64) {
+    let keyboard = ios::keyboard_height();
+    let Ok(at) = window.inner_position() else { return (Insets::ZERO, keyboard) };
+    let (outer, inner) = (window.outer_position().unwrap_or_default(), window.inner_size());
+    let (x, y) = ((at.x - outer.x) as f64, (at.y - outer.y) as f64);
+    let right = size.width as f64 - x - inner.width as f64;
+    let bottom = size.height as f64 - y - inner.height as f64;
+    (Insets::new(x / scale, y / scale, right.max(0.0) / scale, bottom.max(0.0) / scale), keyboard)
+}
+#[cfg(target_os = "android")]
+fn system_ui(window: &Window, size: PhysicalSize<u32>, scale: f64) -> (Insets, f64) {
+    use winit::platform::android::WindowExtAndroid;
+    let known = ANDROID.with_borrow(|app| app.as_ref().and_then(android::insets));
+    let insets = known.unwrap_or_else(|| {
+        let r = window.content_rect();
+        let valid = r.right > r.left && r.bottom > r.top;
+        let bars = if valid { [r.left, r.top, size.width as i32 - r.right, size.height as i32 - r.bottom] } else { [0; 4] };
+        android::SystemInsets { bars, keyboard: 0 }
+    });
+    let [left, top, right, bottom] = insets.bars.map(|v| f64::from(v.max(0)) / scale);
+    (Insets::new(left, top, right, bottom), f64::from(insets.keyboard) / scale)
+}
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn system_ui(_: &Window, _: PhysicalSize<u32>, _: f64) -> (Insets, f64) {
+    (Insets::ZERO, 0.0)
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_none() {
+            // Phone-sized on desktop, where the window is a preview of the app.
+            let attributes = Window::default_attributes().with_title("rustui").with_inner_size(LogicalSize::new(402.0, 800.0));
+            let attributes = if cfg!(any(target_os = "ios", target_os = "android")) { Window::default_attributes() } else { attributes };
+            let window = Arc::new(event_loop.create_window(attributes).expect("the system can open a window"));
+            #[cfg(target_os = "ios")]
+            ios::attach_to_scene(&window);
+            if let Some(theme) = window.theme() {
+                self.host.set_color_scheme(scheme_from(theme));
+            }
+            self.window = Some(window);
+        }
+        if !self.screen.is_ready()
+            && let Some(window) = &self.window
+        {
+            match self.screen.attach(window.clone()) {
+                Ok(()) if self.stats.is_some() => println!("rustui: drawing with {}", self.screen.gpu_name().unwrap_or_default()),
+                Ok(()) => {}
+                Err(e) => panic!("this device cannot run rustui: {e}"),
+            }
+        }
+        self.next = NextFrame::Now;
+    }
+
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.host.pointer_cancel();
+        self.touch = None;
+        if cfg!(target_os = "android") {
+            // The native window is about to be destroyed.
+            self.screen.detach();
+        }
+    }
+
+    fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {}
+
+    fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
+        // Only wakes the loop; `about_to_wait` sees the queued work.
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let time = self.time();
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::RedrawRequested => self.draw(),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.next = NextFrame::Now,
+            WindowEvent::ThemeChanged(theme) => self.host.set_color_scheme(scheme_from(theme)),
+            WindowEvent::Touch(t) => {
+                let at = self.to_points(t.location);
+                match t.phase {
+                    TouchPhase::Started if self.touch.is_none() => {
+                        self.touch = Some(t.id);
+                        self.host.pointer_down(at, time);
+                    }
+                    TouchPhase::Moved if self.touch == Some(t.id) => self.host.pointer_move(at, time),
+                    TouchPhase::Ended if self.touch == Some(t.id) => {
+                        self.touch = None;
+                        self.host.pointer_up(at, time);
+                    }
+                    TouchPhase::Cancelled if self.touch == Some(t.id) => {
+                        self.touch = None;
+                        self.host.pointer_cancel();
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = self.to_points(position);
+                self.host.pointer_move(self.cursor, time);
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
+                ElementState::Pressed => self.host.pointer_down(self.cursor, time),
+                ElementState::Released => self.host.pointer_up(self.cursor, time),
+            },
+            WindowEvent::MouseWheel { delta, .. } => {
+                let delta = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => Vec2::new(f64::from(x), f64::from(y)) * 20.0,
+                    MouseScrollDelta::PixelDelta(p) => self.to_points(p).to_vec2(),
+                };
+                self.host.wheel(self.cursor, delta, time);
+            }
+            WindowEvent::KeyboardInput { event, .. } => self.key(event_loop, event),
+            WindowEvent::Ime(Ime::Commit(text)) => self.host.text_event(TextEvent::Insert(text), time),
+            _ => {}
+        }
+    }
+
+    /// Schedules the next frame. Redraws are requested from here rather than
+    /// while drawing, because iOS ignores requests made during a redraw.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // These change without an event of their own; the loop does wake up.
+        self.measure_window();
+        let Some(window) = self.window.clone().filter(|_| self.screen.is_ready()) else {
+            return event_loop.set_control_flow(ControlFlow::Wait);
+        };
+        let now = Instant::now();
+        let earliest = self.last_frame.map_or(now, |t| t + self.frame_interval());
+        let due = match self.next {
+            _ if self.host.needs_frame() => earliest,
+            NextFrame::Now => earliest,
+            NextFrame::At(t) => (self.origin + Duration::from_secs_f64(t.max(0.0))).max(earliest),
+            NextFrame::Idle => return event_loop.set_control_flow(ControlFlow::Wait),
+        };
+        if due <= now {
+            window.request_redraw();
+            event_loop.set_control_flow(ControlFlow::Wait);
+        } else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(due));
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn android_color_scheme(window: &Window) -> ColorScheme {
+    use winit::platform::android::{WindowExtAndroid, activity::ndk::configuration::UiModeNight};
+    if window.config().ui_mode_night() == UiModeNight::Yes { ColorScheme::Dark } else { ColorScheme::Light }
+}
+
+fn scheme_from(theme: Theme) -> ColorScheme {
+    match theme {
+        Theme::Light => ColorScheme::Light,
+        Theme::Dark => ColorScheme::Dark,
+    }
+}

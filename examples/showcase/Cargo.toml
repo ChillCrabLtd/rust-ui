@@ -1,0 +1,16 @@
+[package]
+name = "showcase"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustui.workspace = true
+
+# Read by `cargo xtask` when packaging.
+[package.metadata.rustui]
+title = "RustUI"
+identifier = "dev.rustui.showcase"

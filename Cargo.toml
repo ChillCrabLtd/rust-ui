@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "examples/*", "xtask"]
+default-members = ["crates/*", "examples/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+rustui = { path = "crates/rustui" }
+rustui-core = { path = "crates/rustui-core" }
+rustui-macros = { path = "crates/rustui-macros" }
+rustui-render = { path = "crates/rustui-render" }
+rustui-shell = { path = "crates/rustui-shell" }
+kurbo = "0.13.2"
+peniko = "0.6.1"
+parley = "0.14.0"
+vello_gpu = { version = "0.5.0", default-features = false, features = ["std", "text", "wgpu", "blurred_rounded_rect", "full_image_support", "gradient_sweep"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl"] }
+winit = { version = "0.30.13", features = ["android-native-activity"] }
+
+# Path processing is slow unoptimised, so dependencies are always optimised.
+[profile.dev.package."*"]
+opt-level = 3
+[profile.dev.package.rustui-render]
+opt-level = 3
+[profile.dev]
+debug = "line-tables-only"
+[profile.release]
+panic = "abort"
+strip = "symbols"

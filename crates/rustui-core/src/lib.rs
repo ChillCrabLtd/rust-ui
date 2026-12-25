@@ -1,0 +1,27 @@
+//! The platform-independent core of rustui.
+//!
+//! - [`view`]: the `View` trait and composition
+//! - [`state`]: `State`, `Binding`, `Environment`
+//! - [`views`]: built-in views and modifiers
+//! - [`host`]: runs a view tree headlessly, turning input into display lists
+
+pub mod animation;
+mod element;
+mod env;
+pub mod geometry;
+pub mod host;
+pub mod scene;
+pub mod state;
+pub mod style;
+pub mod task;
+pub mod text;
+pub mod view;
+pub mod views;
+
+#[cfg(test)]
+mod tests;
+
+pub use element::{BindCx, BuildCx, DragValue, TextEvent};
+pub use env::Dismiss;
+pub use kurbo;
+pub use peniko;

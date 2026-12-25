@@ -1,0 +1,70 @@
+//! Native apps in pure Rust, written like SwiftUI and drawn by one renderer.
+//!
+//! ```
+//! use rustui::prelude::*;
+//!
+//! #[view]
+//! struct Counter {
+//!     #[state(0)]
+//!     count: i32,
+//! }
+//!
+//! impl View for Counter {
+//!     fn body(self) -> impl View {
+//!         ui! {
+//!             VStack(spacing: 12) {
+//!                 Text("Count: {self.count}").font(.title)
+//!                 Button("Add") { self.count += 1 }
+//!                     .buttonStyle(.borderedProminent)
+//!             }
+//!         }
+//!     }
+//! }
+//! # let mut host = rustui::Snapshot::default().host(|| Counter());
+//! # host.frame(0.0);
+//! ```
+
+/// Every built-in view and modifier.
+pub use rustui_core::views as views_api;
+pub use rustui_core::{BindCx, geometry, host, kurbo, peniko, scene, state, style, task, view};
+pub use rustui_macros::{ui, view};
+pub use rustui_render as render;
+pub use rustui_render::Snapshot;
+pub use rustui_shell as shell;
+
+// Lets the macros refer to this crate as `::rustui` from its own code.
+extern crate self as rustui;
+
+/// Everything an app usually needs.
+pub mod prelude {
+    pub use crate::{ui, view};
+    pub use rustui_core::animation::{Animation, Transition};
+    pub use rustui_core::geometry::{
+        Affine, Alignment, Angle, BezPath, Edge, HorizontalAlignment, Insets, Point, Rect, Size, UnitPoint, Vec2, VerticalAlignment,
+    };
+    pub use rustui_core::state::{Binding, Environment, State, with_animation};
+    pub use rustui_core::style::{Axis, Color, ColorScheme, ControlSize, Font, FontWeight, TextAlignment};
+    pub use rustui_core::task::{run_on_main, spawn};
+    pub use rustui_core::view::{AnyView, Either, Group, Identifiable, IntoLabel, View};
+    pub use rustui_core::views::*;
+    pub use rustui_core::{Dismiss, DragValue};
+}
+
+/// Defines the entry points of an app whose root view is `$root`.
+///
+/// Use it once, in the library crate of the app. It creates `run()` for `main`
+/// on desktop and iOS, and `android_main` on Android.
+#[macro_export]
+macro_rules! app {
+    ($root:expr) => {
+        /// Runs the app; does not return on iOS.
+        pub fn run() {
+            $crate::shell::run(|| $root);
+        }
+        #[cfg(target_os = "android")]
+        #[unsafe(no_mangle)]
+        fn android_main(app: $crate::shell::AndroidApp) {
+            $crate::shell::run_android(app, || $root);
+        }
+    };
+}

@@ -1,0 +1,850 @@
+//! Modifiers: methods available on every view. As in SwiftUI, order matters.
+
+use super::shapes::{Paint, smooth_rect, solid};
+use super::*;
+use crate::animation::{Animation, Transition};
+use crate::element::*;
+use crate::env::Env;
+use crate::geometry::*;
+use crate::state::Binding;
+use crate::style::*;
+use crate::view::{AnyView, View, primitive};
+use std::any::TypeId;
+use std::cell::{Cell, RefCell};
+use std::hash::Hash;
+use std::rc::Rc;
+
+/// Wraps each node a view produces in an element.
+pub struct Modified<V, E> {
+    content: V,
+    element: E,
+}
+primitive!([V: View, E: Element] Modified<V, E>, |this, cx| {
+    let element: Rc<dyn Element> = Rc::new(this.element);
+    let kids = cx.collect("m", |cx| this.content.build(cx));
+    for (i, k) in kids.into_iter().enumerate() {
+        let id = cx.id.child((TypeId::of::<E>(), i));
+        cx.out.push(Node::shared(id, element.clone(), vec![k]));
+    }
+});
+
+/// Changes the environment of a view.
+pub struct EnvModified<V, F> {
+    content: V,
+    change: F,
+}
+primitive!([V: View, F: FnOnce(&mut Env) + 'static] EnvModified<V, F>, |this, cx| {
+    cx.with_env(this.change, |cx| this.content.build(cx));
+});
+
+/// Runs code while a view is being built.
+pub struct Hooked<V, F> {
+    content: V,
+    hook: F,
+}
+primitive!([V: View, F: FnOnce(&mut BuildCx) + 'static] Hooked<V, F>, |this, cx| {
+    cx.scope("hook", |cx| (this.hook)(cx));
+    // A scope of its own, so hooks on the same view do not share storage.
+    cx.scope("hooked", |cx| this.content.build(cx));
+});
+
+/// Fixed or flexible dimensions, for [`ViewExt::frame`].
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    width: Option<f64>,
+    height: Option<f64>,
+    min: (Option<f64>, Option<f64>),
+    ideal: (Option<f64>, Option<f64>),
+    max: (Option<f64>, Option<f64>),
+    alignment: Alignment,
+}
+impl Default for Frame {
+    fn default() -> Self {
+        Frame { width: None, height: None, min: (None, None), ideal: (None, None), max: (None, None), alignment: Alignment::CENTER }
+    }
+}
+impl Frame {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn width(mut self, v: impl Into<f64>) -> Self {
+        self.width = Some(v.into());
+        self
+    }
+    pub fn height(mut self, v: impl Into<f64>) -> Self {
+        self.height = Some(v.into());
+        self
+    }
+    pub fn min_width(mut self, v: impl Into<f64>) -> Self {
+        self.min.0 = Some(v.into());
+        self
+    }
+    pub fn min_height(mut self, v: impl Into<f64>) -> Self {
+        self.min.1 = Some(v.into());
+        self
+    }
+    pub fn ideal_width(mut self, v: impl Into<f64>) -> Self {
+        self.ideal.0 = Some(v.into());
+        self
+    }
+    pub fn ideal_height(mut self, v: impl Into<f64>) -> Self {
+        self.ideal.1 = Some(v.into());
+        self
+    }
+    /// `f64::INFINITY` makes the view take all the width it is offered.
+    pub fn max_width(mut self, v: impl Into<f64>) -> Self {
+        self.max.0 = Some(v.into());
+        self
+    }
+    pub fn max_height(mut self, v: impl Into<f64>) -> Self {
+        self.max.1 = Some(v.into());
+        self
+    }
+    pub fn alignment(mut self, alignment: Alignment) -> Self {
+        self.alignment = alignment;
+        self
+    }
+
+    fn propose(fixed: Option<f64>, min: Option<f64>, ideal: Option<f64>, max: Option<f64>, p: Option<f64>) -> Option<f64> {
+        fixed.or_else(|| p.or(ideal).map(|v| v.min(max.unwrap_or(f64::INFINITY)).max(min.unwrap_or(0.0))))
+    }
+    fn resolve(fixed: Option<f64>, min: Option<f64>, max: Option<f64>, p: Option<f64>, child: f64) -> f64 {
+        if let Some(v) = fixed {
+            return v;
+        }
+        if min.is_none() && max.is_none() {
+            return child;
+        }
+        let (lo, hi) = (min.unwrap_or(child), max.unwrap_or(child));
+        p.unwrap_or(child).min(hi.max(lo)).max(lo.min(hi))
+    }
+    fn child_proposal(&self, p: Proposal) -> Proposal {
+        Proposal {
+            width: Self::propose(self.width, self.min.0, self.ideal.0, self.max.0, p.width),
+            height: Self::propose(self.height, self.min.1, self.ideal.1, self.max.1, p.height),
+        }
+    }
+}
+impl Element for Frame {
+    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
+        let q = self.child_proposal(p);
+        let c = n.children[0].measure(q, cx);
+        // An unspecified proposal resolves to the ideal size, when there is one.
+        let (pw, ph) = (p.width.or(self.ideal.0), p.height.or(self.ideal.1));
+        Size::new(Self::resolve(self.width, self.min.0, self.max.0, pw, c.width), Self::resolve(self.height, self.min.1, self.max.1, ph, c.height))
+    }
+    fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
+        let q = self.child_proposal(Proposal::exact(size));
+        let s = n.children[0].measure(q, cx);
+        n.children[0].place(self.alignment.offset(size, s), q, cx);
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+struct Padding(Insets);
+impl Element for Padding {
+    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
+        let s = n.children[0].measure(p.inset(self.0), cx);
+        Size::new((s.width + self.0.x_value()).max(0.0), (s.height + self.0.y_value()).max(0.0))
+    }
+    fn place(&self, n: &mut Node, _: Size, p: Proposal, cx: &mut LayoutCx) {
+        n.children[0].place(Point::new(self.0.x0, self.0.y0), p.inset(self.0), cx);
+    }
+    fn first_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
+        let s = n.children[0].measure(Proposal::exact(size).inset(self.0), cx);
+        self.0.y0 + n.children[0].first_baseline(s, cx)
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+struct FixedSize(bool, bool);
+impl FixedSize {
+    fn proposal(&self, p: Proposal) -> Proposal {
+        Proposal { width: p.width.filter(|_| !self.0), height: p.height.filter(|_| !self.1) }
+    }
+}
+impl Element for FixedSize {
+    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
+        n.children[0].measure(self.proposal(p), cx)
+    }
+    fn place(&self, n: &mut Node, _: Size, p: Proposal, cx: &mut LayoutCx) {
+        n.children[0].place(Point::ZERO, self.proposal(p), cx);
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+struct AspectRatio {
+    ratio: Option<f64>,
+    fill: bool,
+}
+impl AspectRatio {
+    fn proposal(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Proposal {
+        let ratio = self.ratio.unwrap_or_else(|| {
+            let s = n.children[0].measure(Proposal::UNSPECIFIED, cx);
+            if s.height > 0.0 { s.width / s.height } else { 1.0 }
+        });
+        let from_width = |w: f64| Size::new(w, w / ratio);
+        let from_height = |h: f64| Size::new(h * ratio, h);
+        let size = match (p.width, p.height) {
+            (Some(w), Some(h)) if (w / ratio <= h) != self.fill => from_width(w),
+            (Some(_), Some(h)) => from_height(h),
+            (Some(w), None) => from_width(w),
+            (None, Some(h)) => from_height(h),
+            (None, None) => return p,
+        };
+        Proposal::exact(size)
+    }
+}
+impl Element for AspectRatio {
+    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
+        let q = self.proposal(n, p, cx);
+        n.children[0].measure(q, cx)
+    }
+    fn place(&self, n: &mut Node, _: Size, p: Proposal, cx: &mut LayoutCx) {
+        let q = self.proposal(n, p, cx);
+        n.children[0].place(Point::ZERO, q, cx);
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+struct Priority(f64);
+impl Element for Priority {
+    fn priority(&self) -> Option<f64> {
+        Some(self.0)
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+/// A view with others behind or in front of it. The primary view alone decides
+/// the size.
+pub struct Layered<V, W> {
+    content: V,
+    other: W,
+    alignment: Alignment,
+    behind: bool,
+}
+primitive!([V: View, W: View] Layered<V, W>, |this, cx| {
+    let kids = cx.collect("p", |cx| this.content.build(cx));
+    // Built once per node the primary view produces; almost always one.
+    let single = kids.len() == 1;
+    let mut other = cx.with_env(|e| e.stack = None, |cx| cx.collect("o", |cx| this.other.build(cx)));
+    let base = if single { kids } else { vec![Node::new(cx.id.child("group"), GroupEl, kids)] };
+    let el = LayeredEl { alignment: this.alignment, behind: this.behind };
+    let mut children = base;
+    children.append(&mut other);
+    cx.push(el, children);
+});
+struct GroupEl;
+impl Element for GroupEl {}
+struct LayeredEl {
+    alignment: Alignment,
+    behind: bool,
+}
+impl Element for LayeredEl {
+    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
+        n.children[0].measure(p, cx)
+    }
+    fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
+        let q = Proposal::exact(size);
+        for (i, c) in n.children.iter_mut().enumerate() {
+            if i == 0 {
+                c.place(Point::ZERO, p, cx);
+            } else {
+                let s = c.measure(q, cx);
+                c.place(self.alignment.offset(size, s), q, cx);
+            }
+        }
+    }
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        let (first, rest) = n.children.split_first().expect("a layered view has a primary child");
+        if !self.behind {
+            first.paint(cx);
+        }
+        rest.iter().for_each(|c| c.paint(cx));
+        if self.behind {
+            first.paint(cx);
+        }
+    }
+    fn first_child_in_front(&self) -> bool {
+        self.behind
+    }
+    fn is_modifier(&self) -> bool {
+        // Only layout priority and transitions are forwarded, from the first child.
+        true
+    }
+}
+
+struct Opacity(f64);
+impl Element for Opacity {
+    fn animatable(&self, out: &mut Vec<f64>) {
+        out.push(self.0);
+    }
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        let alpha = cx.data[0];
+        if alpha >= 1.0 {
+            n.paint_children(cx);
+        } else if alpha > 0.0 {
+            cx.push_opacity(alpha);
+            n.paint_children(cx);
+            cx.pop();
+        }
+    }
+    fn ignores_hits(&self) -> bool {
+        self.0 <= 0.0
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+/// Moves, scales or rotates without affecting layout.
+struct Transform {
+    offset: Vec2,
+    scale: Vec2,
+    degrees: f64,
+    anchor: UnitPoint,
+}
+impl Default for Transform {
+    fn default() -> Self {
+        Transform { offset: Vec2::ZERO, scale: Vec2::new(1.0, 1.0), degrees: 0.0, anchor: Alignment::CENTER }
+    }
+}
+impl Element for Transform {
+    fn animatable(&self, out: &mut Vec<f64>) {
+        out.extend([self.offset.x, self.offset.y, self.scale.x, self.scale.y, self.degrees]);
+    }
+    fn child_transform(&self, _: &Node, size: Size, data: &[f64]) -> Affine {
+        let own = [self.offset.x, self.offset.y, self.scale.x, self.scale.y, self.degrees];
+        let d = if data.len() == 5 { data } else { &own };
+        let c = self.anchor.point(size).to_vec2();
+        // A zero scale would not be invertible for hit testing.
+        let nonzero = |v: f64| if v.abs() < 1e-4 { 1e-4 } else { v };
+        Affine::translate((d[0], d[1]))
+            * Affine::translate(c)
+            * Affine::rotate(d[4].to_radians())
+            * Affine::scale_non_uniform(nonzero(d[2]), nonzero(d[3]))
+            * Affine::translate(-c)
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+struct Position(Point);
+impl Element for Position {
+    fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
+        p.or_default()
+    }
+    fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
+        let q = Proposal::exact(size);
+        let s = n.children[0].measure(q, cx);
+        n.children[0].place(self.0 - Vec2::new(s.width / 2.0, s.height / 2.0), q, cx);
+    }
+}
+
+struct Clip<S>(S);
+impl<S: Shape> Element for Clip<S> {
+    fn animatable(&self, out: &mut Vec<f64>) {
+        out.extend(self.0.animatable_data());
+    }
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        let shape = if cx.data.is_empty() { self.0.clone() } else { self.0.with_animatable_data(&cx.data) };
+        cx.push_clip(shape.path(cx.bounds()));
+        n.paint_children(cx);
+        cx.pop();
+    }
+    fn clips_hits(&self) -> bool {
+        true
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+/// A drop shadow, for [`ViewExt::shadow`]. It follows the view's rounded
+/// bounds, not its contents.
+#[derive(Clone, Copy, Debug)]
+pub struct Shadow {
+    color: Color,
+    radius: f64,
+    offset: Vec2,
+    corner_radius: f64,
+}
+impl Default for Shadow {
+    fn default() -> Self {
+        Shadow { color: Color::BLACK.opacity(0.33), radius: 8.0, offset: Vec2::ZERO, corner_radius: 12.0 }
+    }
+}
+impl Shadow {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+    pub fn radius(mut self, radius: impl Into<f64>) -> Self {
+        self.radius = radius.into();
+        self
+    }
+    pub fn x(mut self, x: impl Into<f64>) -> Self {
+        self.offset.x = x.into();
+        self
+    }
+    pub fn y(mut self, y: impl Into<f64>) -> Self {
+        self.offset.y = y.into();
+        self
+    }
+    /// Corner radius of the shape that casts the shadow.
+    pub fn corner_radius(mut self, radius: impl Into<f64>) -> Self {
+        self.corner_radius = radius.into();
+        self
+    }
+}
+struct ShadowEl {
+    shadow: Shadow,
+    color: [f32; 4],
+}
+impl Element for ShadowEl {
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        let radius = self.shadow.corner_radius.min(cx.size.width.min(cx.size.height) / 2.0);
+        cx.shadow(cx.bounds() + self.shadow.offset, radius, self.shadow.radius, self.color);
+        n.paint_children(cx);
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+struct Border {
+    paint: Paint,
+    width: f64,
+}
+impl Element for Border {
+    fn animatable(&self, out: &mut Vec<f64>) {
+        self.paint.animatable(out);
+    }
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        let brush = self.paint.brush(cx.bounds(), &cx.data);
+        n.paint_children(cx);
+        let half = self.width / 2.0;
+        cx.stroke(cx.bounds().inset(-half).to_path(0.1), self.width, brush);
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+struct IgnoresSafeArea(Edge);
+impl Element for IgnoresSafeArea {
+    fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
+        let o = cx.overflow(size, self.0);
+        let area = Size::new(size.width + o.x_value(), size.height + o.y_value());
+        let q = Proposal { width: p.width.map(|w| w + o.x_value()), height: p.height.map(|h| h + o.y_value()) };
+        let full = cx.full;
+        let safe = Rect::new(cx.safe.x0 - o.x0, cx.safe.y0 - o.y0, cx.safe.x1 + o.x1, cx.safe.y1 + o.y1).intersect(full);
+        cx.with_safe(safe, |cx| {
+            let s = n.children[0].measure(q, cx);
+            let at = Alignment::CENTER.offset(area, s) - Vec2::new(o.x0, o.y0);
+            n.children[0].place(at, q, cx);
+        });
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+pub(crate) struct GestureEl(pub Gesture);
+impl Element for GestureEl {
+    fn gesture(&self, _: &Node) -> Option<Gesture> {
+        Some(self.0.clone())
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+struct HitTesting(bool);
+impl Element for HitTesting {
+    fn ignores_hits(&self) -> bool {
+        !self.0
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+struct TransitionEl(Transition);
+impl Element for TransitionEl {
+    fn transition(&self) -> Option<Transition> {
+        Some(self.0)
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+pub(crate) struct TransactionEl(pub Option<Animation>);
+impl Element for TransactionEl {
+    fn transaction(&self) -> Option<Animation> {
+        self.0
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+/// `.animation(_, value)`: animates changes below it when `value` changes.
+pub struct Animated<V, T> {
+    content: V,
+    animation: Animation,
+    value: T,
+}
+primitive!([V: View, T: PartialEq + 'static] Animated<V, T>, |this, cx| {
+    let last = cx.local(|| RefCell::new(None::<T>));
+    let changed = last.borrow().as_ref().is_some_and(|v| *v != this.value);
+    *last.borrow_mut() = Some(this.value);
+    let element = TransactionEl(changed.then_some(this.animation));
+    Modified { content: this.content, element }.build(cx);
+});
+
+pub struct Identified<V, K> {
+    content: V,
+    key: K,
+}
+primitive!([V: View, K: Hash + 'static] Identified<V, K>, |this, cx| {
+    cx.scope(("id", this.key), |cx| this.content.build(cx));
+});
+
+/// Whether content fits inside or covers the space it is offered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentMode {
+    Fit,
+    Fill,
+}
+impl ContentMode {
+    pub const FIT: Self = Self::Fit;
+    pub const FILL: Self = Self::Fill;
+}
+
+macro_rules! env_modifiers {
+    ($($(#[$doc:meta])* $name:ident($($arg:ident: $ty:ty),*) |$env:ident| $change:expr;)*) => {$(
+        $(#[$doc])*
+        fn $name(self, $($arg: $ty),*) -> impl View {
+            EnvModified { content: self, change: move |$env: &mut Env| { $change; } }
+        }
+    )*};
+}
+
+/// Lets an action that changes what it captured be called through a shared
+/// reference. Actions never call themselves, so the borrow cannot fail.
+pub(crate) fn shared(action: impl FnMut() + 'static) -> Rc<dyn Fn()> {
+    let action = RefCell::new(action);
+    Rc::new(move || (action.borrow_mut())())
+}
+
+/// Building blocks of the modifiers below.
+pub(crate) trait ElementExt: View {
+    fn element<E: Element>(self, element: E) -> Modified<Self, E> {
+        Modified { content: self, element }
+    }
+    fn hook<F: FnOnce(&mut BuildCx) + 'static>(self, hook: F) -> Hooked<Self, F> {
+        Hooked { content: self, hook }
+    }
+}
+impl<V: View> ElementExt for V {}
+
+/// Modifiers for every view.
+pub trait ViewExt: View {
+    // Layout
+
+    /// Accepts `()` for the default, a length, an [`Edge`], or `(edge, length)`.
+    fn padding(self, padding: impl IntoPadding) -> impl View {
+        self.element(Padding(padding.into_insets()))
+    }
+    fn frame(self, frame: Frame) -> impl View {
+        self.element(frame)
+    }
+    /// Keeps the ideal size, whatever is offered.
+    fn fixed_size(self) -> impl View {
+        self.element(FixedSize(true, true))
+    }
+    fn fixed_size_axes(self, horizontal: bool, vertical: bool) -> impl View {
+        self.element(FixedSize(horizontal, vertical))
+    }
+    /// Views with a higher priority choose their size first in a stack.
+    fn layout_priority(self, priority: impl Into<f64>) -> impl View {
+        self.element(Priority(priority.into()))
+    }
+    fn aspect_ratio(self, ratio: impl Into<f64>, mode: ContentMode) -> impl View {
+        self.element(AspectRatio { ratio: Some(ratio.into()), fill: mode == ContentMode::Fill })
+    }
+    fn scaled_to_fit(self) -> impl View {
+        self.element(AspectRatio { ratio: None, fill: false })
+    }
+    fn scaled_to_fill(self) -> impl View {
+        self.element(AspectRatio { ratio: None, fill: true })
+    }
+    fn position(self, x: impl Into<f64>, y: impl Into<f64>) -> impl View {
+        self.element(Position(Point::new(x.into(), y.into())))
+    }
+    fn ignores_safe_area(self) -> impl View {
+        self.element(IgnoresSafeArea(Edge::ALL))
+    }
+    fn ignores_safe_area_edges(self, edges: Edge) -> impl View {
+        self.element(IgnoresSafeArea(edges))
+    }
+
+    // Layers and appearance
+
+    fn background<W: View>(self, background: W) -> Layered<Self, W> {
+        self.background_aligned(Alignment::CENTER, background)
+    }
+    fn background_aligned<W: View>(self, alignment: Alignment, background: W) -> Layered<Self, W> {
+        Layered { content: self, other: background, alignment, behind: true }
+    }
+    fn overlay<W: View>(self, overlay: W) -> Layered<Self, W> {
+        self.overlay_aligned(Alignment::CENTER, overlay)
+    }
+    fn overlay_aligned<W: View>(self, alignment: Alignment, overlay: W) -> Layered<Self, W> {
+        Layered { content: self, other: overlay, alignment, behind: false }
+    }
+    /// Places the view on Liquid Glass of the given outline, such as
+    /// `Capsule()` or `RoundedRectangle(20)`.
+    fn glass_effect(self, glass: Glass, outline: impl Into<GlassOutline>) -> impl View {
+        GlassModified { content: self, glass, outline: outline.into() }
+    }
+    fn clip_shape(self, shape: impl Shape) -> impl View {
+        self.element(Clip(shape))
+    }
+    fn clipped(self) -> impl View {
+        self.element(Clip(Rectangle()))
+    }
+    fn corner_radius(self, radius: impl Into<f64>) -> impl View {
+        self.element(Clip(RoundedRectangle(radius)))
+    }
+    fn shadow(self, shadow: Shadow) -> impl View {
+        ShadowModified { content: self, shadow }
+    }
+    fn border(self, style: impl Into<Fill>, width: impl Into<f64>) -> impl View {
+        BorderModified { content: self, fill: style.into(), width: width.into() }
+    }
+    fn opacity(self, opacity: impl Into<f64>) -> impl View {
+        self.element(Opacity(opacity.into()))
+    }
+    /// Keeps the view's space but neither shows it nor lets it be touched.
+    fn hidden(self) -> impl View {
+        self.element(Opacity(0.0))
+    }
+    fn offset(self, x: impl Into<f64>, y: impl Into<f64>) -> impl View {
+        self.element(Transform { offset: Vec2::new(x.into(), y.into()), ..Transform::default() })
+    }
+    fn scale_effect(self, scale: impl Into<f64>) -> impl View {
+        let s = scale.into();
+        self.element(Transform { scale: Vec2::new(s, s), ..Transform::default() })
+    }
+    fn rotation_effect(self, degrees: impl Into<f64>) -> impl View {
+        self.element(Transform { degrees: degrees.into(), ..Transform::default() })
+    }
+
+    // Environment
+
+    env_modifiers! {
+        font(font: Font) |e| e.font = font;
+        font_weight(weight: FontWeight) |e| e.weight = Some(weight);
+        bold() |e| e.weight = Some(FontWeight::BOLD);
+        italic() |e| e.italic = true;
+        foreground_style(color: Color) |e| e.foreground = Some(color);
+        /// The accent colour of controls.
+        tint(color: Color) |e| e.tint = color;
+        line_limit(lines: usize) |e| e.line_limit = Some(lines);
+        multiline_text_alignment(alignment: TextAlignment) |e| e.text_alignment = alignment;
+        button_style(style: ButtonStyle) |e| e.button_style = style;
+        picker_style(style: PickerStyle) |e| e.picker_style = style;
+        control_size(size: ControlSize) |e| e.control_size = size;
+        /// Overrides the appearance for this view and what it contains.
+        color_scheme(scheme: ColorScheme) |e| e.scheme = scheme;
+    }
+    /// Supplies a value to `#[environment]` fields of the same type below.
+    fn environment<T: 'static>(self, value: T) -> impl View {
+        let value: Rc<dyn std::any::Any> = Rc::new(value);
+        EnvModified { content: self, change: move |e: &mut Env| e.insert(value, TypeId::of::<T>()) }
+    }
+    /// Stops interaction and dims controls.
+    fn disabled(self, disabled: bool) -> impl View {
+        EnvModified { content: self.element(HitTesting(!disabled)), change: move |e: &mut Env| e.disabled |= disabled }
+    }
+
+    // Interaction
+
+    fn on_tap_gesture(self, action: impl FnMut() + 'static) -> impl View {
+        let action = shared(action);
+        self.element(GestureEl(Gesture { tap: Some(Rc::new(move |_| action())), tap_count: 1, ..Gesture::default() }))
+    }
+    fn on_double_tap_gesture(self, action: impl FnMut() + 'static) -> impl View {
+        let action = shared(action);
+        self.element(GestureEl(Gesture { tap: Some(Rc::new(move |_| action())), tap_count: 2, ..Gesture::default() }))
+    }
+    fn on_long_press_gesture(self, action: impl FnMut() + 'static) -> impl View {
+        self.element(GestureEl(Gesture { long_press: Some((0.5, shared(action))), ..Gesture::default() }))
+    }
+    /// Follows a finger once it has moved 10 points.
+    fn on_drag_gesture(self, changed: impl Fn(DragValue) + 'static, ended: impl Fn(DragValue) + 'static) -> impl View {
+        let drag = Drag { axis: None, min_distance: 10.0, leading_edge: None, changed: Rc::new(changed), ended: Rc::new(ended) };
+        self.element(GestureEl(Gesture { drag: Some(drag), ..Gesture::default() }))
+    }
+    fn allows_hit_testing(self, enabled: bool) -> impl View {
+        self.element(HitTesting(enabled))
+    }
+
+    // Lifecycle
+
+    /// Runs once, after the view first appears.
+    fn on_appear(self, action: impl Fn() + 'static) -> impl View {
+        self.hook(move |cx| {
+            cx.scope("appear", |cx| {
+                if cx.first_appearance() {
+                    cx.store.callbacks.push(Rc::new(action));
+                }
+            })
+        })
+    }
+    fn on_disappear(self, action: impl Fn() + 'static) -> impl View {
+        self.hook(move |cx| cx.scope("disappear", |cx| cx.on_disappear(Rc::new(action))))
+    }
+    /// Calls `action(old, new)` when `value` changes between updates.
+    fn on_change<T: PartialEq + Clone + 'static>(self, value: T, action: impl Fn(T, T) + 'static) -> impl View {
+        self.hook(move |cx| {
+            let last = cx.local(|| RefCell::new(None::<T>));
+            let old = last.borrow_mut().replace(value.clone());
+            if let Some(old) = old.filter(|o| *o != value) {
+                cx.store.callbacks.push(Rc::new(move || action(old.clone(), value.clone())));
+            }
+        })
+    }
+
+    // Identity and animation
+
+    /// Ties the view's identity to `key`: a new key means a new view, with
+    /// fresh state.
+    fn id<K: Hash + 'static>(self, key: K) -> Identified<Self, K> {
+        Identified { content: self, key }
+    }
+    /// Animates changes in this view whenever `value` differs from last time.
+    fn animation<T: PartialEq + 'static>(self, animation: Animation, value: T) -> impl View {
+        Animated { content: self, animation, value }
+    }
+    fn transition(self, transition: Transition) -> impl View {
+        self.element(TransitionEl(transition))
+    }
+
+    // Containers
+
+    fn navigation_title(self, title: impl ToString) -> impl View {
+        let title = title.to_string();
+        self.hook(move |cx| {
+            if let Some(nav) = &cx.env.nav {
+                *nav.info.title.borrow_mut() = title;
+            }
+        })
+    }
+    fn navigation_bar_title_display_mode(self, mode: TitleDisplayMode) -> impl View {
+        self.hook(move |cx| {
+            if let Some(nav) = &cx.env.nav {
+                nav.info.inline.set(mode == TitleDisplayMode::Inline);
+            }
+        })
+    }
+    /// Sets the appearance of the whole window.
+    fn preferred_color_scheme(self, scheme: impl Into<Option<ColorScheme>>) -> impl View {
+        let scheme = scheme.into();
+        self.hook(move |cx| cx.store.preferred_scheme = scheme)
+    }
+    /// Places `items` at the trailing end of the navigation bar.
+    fn toolbar(self, items: impl View) -> impl View {
+        self.hook(move |cx| {
+            if let Some(nav) = &cx.env.nav {
+                *nav.info.toolbar.borrow_mut() = Some(AnyView::new(items));
+            }
+        })
+    }
+    /// Names this child of a [`TabView`](super::TabView) in its tab bar.
+    fn tab_item(self, title: impl ToString, system_image: impl Into<String>) -> impl View {
+        let (title, icon) = (title.to_string(), system_image.into());
+        self.hook(move |cx| {
+            if let Some(items) = &cx.env.tab_items {
+                items.0.borrow_mut().push((title, icon));
+            }
+        })
+    }
+    /// Shows `content` over the screen while `is_presented` is true.
+    fn sheet<V: View>(self, is_presented: impl Into<Binding<bool>>, content: impl Fn() -> V + 'static) -> impl View {
+        let binding = is_presented.into();
+        self.hook(move |cx| presentation::build_sheet(cx, binding, move || AnyView::new(content())))
+    }
+    /// The height a sheet rests at; applied to the sheet's content.
+    fn presentation_detents(self, detent: PresentationDetent) -> impl View {
+        self.hook(move |cx| {
+            if let Some(d) = cx.env.custom::<Cell<PresentationDetent>>() {
+                d.set(detent);
+            }
+        })
+    }
+    /// Shows a modal alert. Any button closes it.
+    fn alert(self, title: impl ToString, is_presented: impl Into<Binding<bool>>, message: impl ToString, buttons: impl Into<Vec<AlertButton>>) -> impl View {
+        let alert = presentation::AlertContent { title: title.to_string(), message: message.to_string(), buttons: buttons.into() };
+        let binding = is_presented.into();
+        self.hook(move |cx| presentation::build_alert(cx, binding, alert))
+    }
+}
+impl<V: View> ViewExt for V {}
+
+struct ShadowModified<V> {
+    content: V,
+    shadow: Shadow,
+}
+primitive!([V: View] ShadowModified<V>, |this, cx| {
+    let color = this.shadow.color.resolve(cx.env.scheme);
+    this.content.element(ShadowEl { shadow: this.shadow, color }).build(cx);
+});
+struct BorderModified<V> {
+    content: V,
+    fill: Fill,
+    width: f64,
+}
+primitive!([V: View] BorderModified<V>, |this, cx| {
+    let paint = Paint::new(&this.fill, cx.env.scheme);
+    this.content.element(Border { paint, width: this.width }).build(cx);
+});
+
+/// Draws a rounded card behind its child; shared by several controls.
+pub(crate) struct Card {
+    pub color: [f32; 4],
+    pub radii: [f64; 4],
+}
+impl Element for Card {
+    fn animatable(&self, out: &mut Vec<f64>) {
+        out.extend(self.color.map(f64::from));
+    }
+    fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        let c = [cx.data[0] as f32, cx.data[1] as f32, cx.data[2] as f32, cx.data[3] as f32];
+        cx.fill(smooth_rect(cx.bounds(), self.radii), solid(c));
+        n.paint_children(cx);
+    }
+    fn is_opaque(&self) -> bool {
+        true
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}

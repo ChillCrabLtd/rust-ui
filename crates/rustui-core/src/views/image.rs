@@ -1,0 +1,256 @@
+//! Bitmaps and the built-in icon set.
+
+use crate::element::*;
+use crate::geometry::*;
+use crate::scene::DrawOp;
+use crate::style::Color;
+use crate::view::{View, primitive};
+use kurbo::{Cap, Join, Stroke, StrokeOpts};
+use peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
+use std::sync::Arc;
+
+#[derive(Clone)]
+enum Source {
+    Icon(String),
+    Bitmap(ImageData),
+}
+
+/// A picture, or a named icon that behaves like text.
+#[derive(Clone)]
+pub struct Image {
+    source: Source,
+    resizable: bool,
+}
+impl Image {
+    /// An icon from the built-in set, named after the matching SF Symbol.
+    /// See [`ICON_NAMES`].
+    pub fn system(name: impl Into<String>) -> Self {
+        Image { source: Source::Icon(name.into()), resizable: false }
+    }
+    /// Decodes PNG or JPEG data.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let decoded = image::load_from_memory(bytes).map_err(|e| e.to_string())?.into_rgba8();
+        let (width, height) = decoded.dimensions();
+        Ok(Self::from_rgba(decoded.into_raw(), width, height))
+    }
+    /// Uses 8-bit RGBA pixels with straight alpha.
+    ///
+    /// # Panics
+    /// If `pixels` does not hold `width * height` pixels.
+    pub fn from_rgba(pixels: Vec<u8>, width: u32, height: u32) -> Self {
+        assert_eq!(pixels.len(), width as usize * height as usize * 4, "pixel buffer does not match the image size");
+        let data = Blob::new(Arc::new(pixels));
+        let image = ImageData { data, format: ImageFormat::Rgba8, alpha_type: ImageAlphaType::Alpha, width, height };
+        Image { source: Source::Bitmap(image), resizable: false }
+    }
+    /// Lets the image take the size it is offered instead of its own.
+    pub fn resizable(mut self) -> Self {
+        self.resizable = true;
+        self
+    }
+}
+/// The filled version of an icon, if the set has one.
+pub(crate) fn filled(name: &str) -> String {
+    let fill = format!("{name}.fill");
+    if ICON_NAMES.contains(&&fill[..]) { fill } else { name.to_string() }
+}
+primitive!([] Image, |this, cx| {
+    match this.source {
+        Source::Bitmap(image) => cx.push(BitmapEl { image, resizable: this.resizable }, vec![]),
+        Source::Icon(name) => {
+            let font = cx.env.resolved_font();
+            let color = cx.env.foreground.unwrap_or(Color::PRIMARY).resolve(cx.env.scheme);
+            let icon = icon(&name);
+            debug_assert!(icon.is_some(), "no icon named {name:?}; see ICON_NAMES");
+            cx.push(IconEl { icon, size: font.size * if cx.env.in_bar { 1.45 } else { 1.18 }, weight: font.weight.0, resizable: this.resizable, color }, vec![]);
+        }
+    }
+});
+
+struct BitmapEl {
+    image: ImageData,
+    resizable: bool,
+}
+impl Element for BitmapEl {
+    fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
+        let own = Size::new(self.image.width as f64, self.image.height as f64);
+        if self.resizable { Size::new(p.width.unwrap_or(own.width), p.height.unwrap_or(own.height)) } else { own }
+    }
+    fn paint(&self, _: &Node, cx: &mut PaintCx) {
+        cx.scene.ops.push(DrawOp::Image { image: self.image.clone(), rect: cx.bounds(), transform: cx.transform });
+    }
+    fn is_opaque(&self) -> bool {
+        true
+    }
+}
+
+/// Artwork on a 24 by 24 grid: outlines that are stroked and areas that are filled.
+#[derive(Clone, Copy)]
+struct Icon {
+    stroke: &'static str,
+    fill: &'static str,
+}
+
+struct IconEl {
+    icon: Option<Icon>,
+    size: f64,
+    weight: u16,
+    resizable: bool,
+    color: [f32; 4],
+}
+impl Element for IconEl {
+    fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
+        if self.resizable {
+            let s = match (p.width, p.height) {
+                (Some(w), Some(h)) => w.min(h),
+                (Some(v), None) | (None, Some(v)) => v,
+                _ => self.size,
+            };
+            return Size::new(s, s);
+        }
+        Size::new(self.size, self.size)
+    }
+    fn first_baseline(&self, _: &Node, size: Size, _: &mut LayoutCx) -> f64 {
+        size.height * 0.81
+    }
+    fn animatable(&self, out: &mut Vec<f64>) {
+        out.extend(self.color.map(f64::from));
+    }
+    fn paint(&self, _: &Node, cx: &mut PaintCx) {
+        let Some(icon) = self.icon else { return };
+        let mut color = [0.0; 4];
+        color.iter_mut().zip(&cx.data).for_each(|(c, v)| *c = *v as f32);
+        let brush = super::shapes::solid(color);
+        let scale = Affine::scale_non_uniform(cx.size.width / 24.0, cx.size.height / 24.0);
+        cx.with_transform(scale, |cx| {
+            // Merged into a single path so translucent colours do not double up.
+            let mut path = BezPath::from_svg(icon.fill).expect("icon data is valid");
+            if !icon.stroke.is_empty() {
+                let width = 1.0 + self.weight as f64 / 500.0;
+                let style = Stroke::new(width).with_caps(Cap::Round).with_join(Join::Round);
+                let line = BezPath::from_svg(icon.stroke).expect("icon data is valid");
+                path.extend(kurbo::stroke(line.elements().iter().copied(), &style, &StrokeOpts::default(), 0.02));
+            }
+            cx.fill(path, brush);
+        });
+    }
+    fn is_opaque(&self) -> bool {
+        true
+    }
+}
+
+macro_rules! icons {
+    ($($name:literal: $stroke:expr, $fill:expr;)*) => {
+        /// Every name `Image::system` accepts.
+        pub const ICON_NAMES: &[&str] = &[$($name),*];
+        fn icon(name: &str) -> Option<Icon> {
+            match name {
+                $($name => Some(Icon { stroke: $stroke, fill: $fill }),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+const CIRCLE: &str = "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z";
+const HEART: &str =
+    "M12 20.3C6 16.2 3 12.9 3 9C3 6.2 5.1 4.2 7.6 4.2C9.4 4.2 11 5.1 12 6.8C13 5.1 14.6 4.2 16.4 4.2C18.9 4.2 21 6.2 21 9C21 12.9 18 16.2 12 20.3Z";
+const STAR: &str = "M12 3L14.7 8.9L21.1 9.6L16.3 13.9L17.7 20.2L12 17L6.3 20.2L7.7 13.9L2.9 9.6L9.3 8.9Z";
+const HOUSE: &str = "M3 11.5L12 4L21 11.5M5.5 9.8V20H18.5V9.8M10 20V14.5H14V20";
+const BELL: &str = "M12 3.5C8.7 3.5 6.7 5.9 6.7 9.2C6.7 13.8 4.5 15.2 4.5 17H19.5C19.5 15.2 17.3 13.8 17.3 9.2C17.3 5.9 15.3 3.5 12 3.5Z";
+const PERSON: &str = "M16 7.8A4 4 0 1 1 8 7.8A4 4 0 1 1 16 7.8ZM4.5 20C4.5 16.4 7.8 14.3 12 14.3C16.2 14.3 19.5 16.4 19.5 20Z";
+const MOON: &str = "M20 14.3A8.5 8.5 0 1 1 9.7 4A7 7 0 0 0 20 14.3Z";
+const CART: &str = "M2.8 4H5.2L7.6 15.5H18.2L20.4 7H5.9";
+const FOLDER: &str = "M3 7.2C3 6 3.8 5.2 5 5.2H9L11 7.2H19C20.2 7.2 21 8 21 9.2V17C21 18.2 20.2 19 19 19H5C3.8 19 3 18.2 3 17Z";
+const BOOKMARK: &str = "M6.5 3.8H17.5V20.5L12 16L6.5 20.5Z";
+const PLAY: &str = "M7.5 4.8L19 12L7.5 19.2Z";
+const LOCK: &str = "M6 11H18V20H6Z";
+const BUBBLE: &str = "M12 4C7 4 3 7.2 3 11.2C3 13.6 4.4 15.7 6.6 17L6 20.5L10.2 18.3C10.8 18.4 11.4 18.4 12 18.4C17 18.4 21 15.2 21 11.2C21 7.2 17 4 12 4Z";
+
+icons! {
+    "plus": "M12 4.5V19.5M4.5 12H19.5", "";
+    "minus": "M4.5 12H19.5", "";
+    "xmark": "M5.5 5.5L18.5 18.5M18.5 5.5L5.5 18.5", "";
+    "checkmark": "M4.5 12.8L9.8 18.2L19.5 6", "";
+    "chevron.right": "M9 5L16 12L9 19", "";
+    "chevron.left": "M15 5L8 12L15 19", "";
+    "chevron.down": "M5 9L12 16L19 9", "";
+    "chevron.up": "M5 15L12 8L19 15", "";
+    "chevron.up.chevron.down": "M7 9.5L12 4.5L17 9.5M7 14.5L12 19.5L17 14.5", "";
+    "arrow.left": "M20 12H4M10.5 5.5L4 12L10.5 18.5", "";
+    "arrow.right": "M4 12H20M13.5 5.5L20 12L13.5 18.5", "";
+    "arrow.up": "M12 20V4M5.5 10.5L12 4L18.5 10.5", "";
+    "arrow.down": "M12 4V20M5.5 13.5L12 20L18.5 13.5", "";
+    "arrow.clockwise": "M19.5 12A7.5 7.5 0 1 1 16.8 6.2M17.3 2.8V6.7H13.4", "";
+    "circle": CIRCLE, "";
+    "circle.fill": "", CIRCLE;
+    "checkmark.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM8 12.5L11 15.5L16.2 9", "";
+    "plus.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 8V16M8 12H16", "";
+    "xmark.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM9 9L15 15M15 9L9 15", "";
+    "info.circle": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 11V16.5M12 7.8V7.9", "";
+    "exclamationmark.triangle": "M12 4L21.5 19.5H2.5ZM12 10V14M12 16.8V16.9", "";
+    "square": "M5 4H19Q20 4 20 5V19Q20 20 19 20H5Q4 20 4 19V5Q4 4 5 4Z", "";
+    "heart": HEART, "";
+    "heart.fill": "", HEART;
+    "sparkles": "", "M10 5C10.8 10 12 11.2 17 12C12 12.8 10.8 14 10 19C9.2 14 8 12.8 3 12C8 11.2 9.2 10 10 5ZM18 3C18.3 5 19 5.7 21 6C19 6.3 18.3 7 18 9C17.7 7 17 6.3 15 6C17 5.7 17.7 5 18 3ZM18.5 15C18.8 17 19.5 17.7 21.5 18C19.5 18.3 18.8 19 18.5 21C18.2 19 17.5 18.3 15.5 18C17.5 17.7 18.2 17 18.5 15Z";
+    "star": STAR, "";
+    "star.fill": "", STAR;
+    "house": HOUSE, "";
+    "house.fill": "M3 11.5L12 4L21 11.5", "M12 5L19 10.8V20.3H14.2V14.5H9.8V20.3H5V10.8Z";
+    "bell": "M12 3.5C8.7 3.5 6.7 5.9 6.7 9.2C6.7 13.8 4.5 15.2 4.5 17H19.5C19.5 15.2 17.3 13.8 17.3 9.2C17.3 5.9 15.3 3.5 12 3.5ZM10 20C10.8 20.9 13.2 20.9 14 20", "";
+    "bell.fill": "M10 20C10.8 20.9 13.2 20.9 14 20", BELL;
+    "person": PERSON, "";
+    "person.fill": "", PERSON;
+    "magnifyingglass": "M17 10.5A6.5 6.5 0 1 1 4 10.5A6.5 6.5 0 1 1 17 10.5ZM15.3 15.3L20.5 20.5", "";
+    "gearshape": "M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12ZM12 2.8V5.6M12 18.4V21.2M2.8 12H5.6M18.4 12H21.2M5.5 5.5L7.5 7.5M16.5 16.5L18.5 18.5M5.5 18.5L7.5 16.5M16.5 7.5L18.5 5.5M18.4 12A6.4 6.4 0 1 1 5.6 12A6.4 6.4 0 1 1 18.4 12Z", "";
+    "gearshape.fill": "", "M18.6 12A6.6 6.6 0 1 1 5.4 12A6.6 6.6 0 1 1 18.6 12ZM15 12A3 3 0 1 0 9 12A3 3 0 1 0 15 12ZM17.98 12.20L21.20 14.35L20.17 16.84L16.37 16.08ZM16.08 16.37L16.84 20.17L14.35 21.20L12.20 17.98ZM11.80 17.98L9.65 21.20L7.16 20.17L7.92 16.37ZM7.63 16.08L3.83 16.84L2.80 14.35L6.02 12.20ZM6.02 11.80L2.80 9.65L3.83 7.16L7.63 7.92ZM7.92 7.63L7.16 3.83L9.65 2.80L11.80 6.02ZM12.20 6.02L14.35 2.80L16.84 3.83L16.08 7.63ZM16.37 7.92L20.17 7.16L21.20 9.65L17.98 11.80Z";
+    "ellipsis": "", "M7 12A1.8 1.8 0 1 1 3.4 12A1.8 1.8 0 1 1 7 12ZM13.8 12A1.8 1.8 0 1 1 10.2 12A1.8 1.8 0 1 1 13.8 12ZM20.6 12A1.8 1.8 0 1 1 17 12A1.8 1.8 0 1 1 20.6 12Z";
+    "list.bullet": "M9 6H20.5M9 12H20.5M9 18H20.5M4.2 6V6.01M4.2 12V12.01M4.2 18V18.01", "";
+    "trash": "M4 6.5H20M9 6.2V4H15V6.2M6 6.5L7 20.5H17L18 6.5M10 10.5V16.5M14 10.5V16.5", "";
+    "pencil": "M4.5 19.5L5.5 15.3L16 4.8L19.2 8L8.7 18.5Z", "";
+    "envelope": "M3.5 6H20.5V18.5H3.5ZM4 6.5L12 13L20 6.5", "";
+    "lock": "M6 11H18V20H6ZM8 11V8A4 4 0 0 1 16 8V11", "";
+    "lock.fill": "M8 11V8A4 4 0 0 1 16 8V11", LOCK;
+    "moon": MOON, "";
+    "moon.fill": "", MOON;
+    "sun.max": "M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12ZM12 2.5V4.6M12 19.4V21.5M2.5 12H4.6M19.4 12H21.5M5.3 5.3L6.8 6.8M17.2 17.2L18.7 18.7M5.3 18.7L6.8 17.2M17.2 6.8L18.7 5.3", "";
+    "photo": "M3.5 5H20.5V19H3.5ZM3.8 16.5L9 11.5L13 15.5L15.5 13L20.2 17.5M16.5 9V9.01", "";
+    "play.fill": "", PLAY;
+    "pause.fill": "", "M7 5H10.2V19H7ZM13.8 5H17V19H13.8Z";
+    "bolt.fill": "", "M13.5 2.5L5 13.5H11L10 21.5L19 10H12.8Z";
+    "cart": CART, "M10 19A1.5 1.5 0 1 1 7 19A1.5 1.5 0 1 1 10 19ZM18.5 19A1.5 1.5 0 1 1 15.5 19A1.5 1.5 0 1 1 18.5 19Z";
+    "folder": FOLDER, "";
+    "folder.fill": "", FOLDER;
+    "bookmark": BOOKMARK, "";
+    "bookmark.fill": "", BOOKMARK;
+    "message": BUBBLE, "";
+    "message.fill": "", BUBBLE;
+    "wifi": "M3 9.8C8 5 16 5 21 9.8M6 13.2C9.4 10 14.6 10 18 13.2M9 16.5C10.8 15 13.2 15 15 16.5M12 19.4V19.41", "";
+    "square.grid.2x2": "M4 4H10.2V10.2H4ZM13.8 4H20V10.2H13.8ZM4 13.8H10.2V20H4ZM13.8 13.8H20V20H13.8Z", "";
+    "square.grid.2x2.fill": "", "M5.7 4H8.7Q10.4 4 10.4 5.7V8.7Q10.4 10.4 8.7 10.4H5.7Q4 10.4 4 8.7V5.7Q4 4 5.7 4ZM15.3 4H18.3Q20 4 20 5.7V8.7Q20 10.4 18.3 10.4H15.3Q13.6 10.4 13.6 8.7V5.7Q13.6 4 15.3 4ZM5.7 13.6H8.7Q10.4 13.6 10.4 15.3V18.3Q10.4 20 8.7 20H5.7Q4 20 4 18.3V15.3Q4 13.6 5.7 13.6ZM15.3 13.6H18.3Q20 13.6 20 15.3V18.3Q20 20 18.3 20H15.3Q13.6 20 13.6 18.3V15.3Q13.6 13.6 15.3 13.6Z";
+    "calendar": "M4 5.5H20V20H4ZM4 10H20M8 3.5V7M16 3.5V7", "";
+    "clock": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 6.8V12L15.5 14", "";
+    "square.and.arrow.up": "M12 15V3.5M7.8 7.5L12 3.5L16.2 7.5M8 10.5H5V20.5H19V10.5H16", "";
+}
+
+/// An icon next to a title.
+#[allow(non_snake_case)]
+pub fn Label(title: impl crate::view::IntoLabel, system_image: impl Into<String>) -> impl View {
+    super::HStack((Image::system(system_image), title.into_label())).spacing(8.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_parses_and_stays_on_its_grid() {
+        for name in ICON_NAMES {
+            let i = icon(name).unwrap();
+            for data in [i.stroke, i.fill] {
+                let b = BezPath::from_svg(data).unwrap_or_else(|e| panic!("{name}: {e}")).bounding_box();
+                assert!(b.x0 >= 0.0 && b.y0 >= 0.0 && b.x1 <= 24.0 && b.y1 <= 24.0, "{name} leaves the grid: {b:?}");
+            }
+        }
+    }
+}

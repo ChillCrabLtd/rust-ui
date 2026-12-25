@@ -1,0 +1,12 @@
+[package]
+name = "rustui"
+description = "Native apps in pure Rust: SwiftUI's syntax and layout, one renderer on iOS, Android and desktop."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rustui-core.workspace = true
+rustui-macros.workspace = true
+rustui-render.workspace = true
+rustui-shell.workspace = true
