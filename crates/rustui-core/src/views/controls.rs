@@ -12,10 +12,12 @@ use crate::platform::{ImpactWeight, SensoryFeedback, feedback};
 use crate::resource::{Locale, spoken};
 use crate::state::{Binding, with_animation};
 use crate::style::*;
+use crate::task::{Task, Tied, sleep};
 use crate::view::{AnyView, IntoLabel, View, component, primitive};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
+use std::time::Duration;
 
 /// The parts of a button a custom style arranges.
 pub struct ButtonConfiguration {
@@ -48,6 +50,78 @@ impl ButtonStyle {
     pub const GLASS_PROMINENT: Self = Self::GlassProminent;
     pub fn custom<V: View>(make_body: impl Fn(ButtonConfiguration) -> V + 'static) -> Self {
         ButtonStyle::Custom(Rc::new(move |c| AnyView::new(make_body(c))))
+    }
+}
+
+/// The outline of buttons that have one; set it with `.button_border_shape(..)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ButtonBorderShape {
+    #[default]
+    Automatic,
+    Capsule,
+    /// With corners that go with the size of the button, or with this radius.
+    RoundedRectangle(Option<f64>),
+    /// For a button that is only an icon.
+    Circle,
+}
+impl ButtonBorderShape {
+    pub const AUTOMATIC: Self = Self::Automatic;
+    pub const CAPSULE: Self = Self::Capsule;
+    pub const ROUNDED_RECTANGLE: Self = Self::RoundedRectangle(None);
+    pub const CIRCLE: Self = Self::Circle;
+    /// `.roundedRectangle(radius: 4)` in `ui!`.
+    pub fn rounded_rectangle(radius: impl Into<f64>) -> Self {
+        Self::RoundedRectangle(Some(radius.into()))
+    }
+}
+/// Whether holding a button runs its action again and again; set it with
+/// `.button_repeat_behavior(..)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonRepeatBehavior {
+    /// Only steppers do.
+    #[default]
+    Automatic,
+    Enabled,
+    Disabled,
+}
+impl ButtonRepeatBehavior {
+    pub const AUTOMATIC: Self = Self::Automatic;
+    pub const ENABLED: Self = Self::Enabled;
+    pub const DISABLED: Self = Self::Disabled;
+}
+/// Runs an action while a finger stays on a button.
+#[derive(Default)]
+struct Repeater {
+    task: Cell<Option<Tied>>,
+    /// As of when the button was last built, as the action may change that.
+    action: RefCell<Option<Rc<dyn Fn()>>>,
+    /// The action has run, so lifting the finger does nothing.
+    ran: Cell<bool>,
+}
+impl Repeater {
+    fn start(self: &Rc<Self>) {
+        let this = Rc::downgrade(self);
+        self.ran.set(false);
+        self.task.set(Some(Tied(Task::new(async move {
+            for i in 0.. {
+                // As measured: slow for five, fast for fifteen, then faster.
+                sleep(Duration::from_millis(if i < 5 {
+                    500
+                } else if i < 20 {
+                    100
+                } else {
+                    50
+                }))
+                .await;
+                let Some(this) = this.upgrade() else { return };
+                this.ran.set(true);
+                let action = this.action.borrow().clone();
+                action.iter().for_each(|f| f());
+            }
+        }))));
+    }
+    fn stop(&self) {
+        self.task.take();
     }
 }
 
@@ -124,11 +198,21 @@ component!([L: View] Button<L>, |this, cx| {
         let row = super::popups::row(AnyView::new(this.label), &env.rows, is_pressed, color, this.mark, &env);
         return row.element(ButtonEl { gesture, disabled: env.disabled }).accessibility_add_traits(chosen).build(cx);
     }
+    let repeater = cx.local(Repeater::default);
+    let repeats = env.button_repeat_behavior == ButtonRepeatBehavior::Enabled && !env.disabled;
+    let (run, held) = (action, repeater.clone());
+    // Nothing is left to do once it is disabled.
+    repeater.action.replace(repeats.then(|| run.clone()));
     let gesture = Gesture {
-        tap: Some(Rc::new(move |_| action())),
+        tap: Some(Rc::new(move |_| {
+            if !held.ran.take() {
+                run();
+            }
+        })),
         tap_count: 1,
         press: Some(Rc::new(move |down| {
             state.set(down);
+            if down && repeats { repeater.start() } else { repeater.stop() }
         })),
         fills_row: true,
         ..Gesture::default()
@@ -145,8 +229,26 @@ component!([L: View] Button<L>, |this, cx| {
     if env.control_size == ControlSize::Small && font == Font::BODY {
         font = Font::SUBHEADLINE;
     }
+    let shape = env.button_border_shape;
     let padded = move |v: AnyView| {
-        v.font(font).padding((Edge::HORIZONTAL, across)).padding((Edge::VERTICAL, down)).frame(Frame::new().min_width(height).min_height(height))
+        if shape == ButtonBorderShape::Circle {
+            let side = match height {
+                ..=30.0 => 25.5,
+                ..=36.0 => 31.0,
+                ..=44.0 => 44.0,
+                _ => 47.0,
+            };
+            return AnyView::new(v.font(font).padding(4).frame(Frame::new().min_width(side).min_height(side)));
+        }
+        let v = v.font(font).padding((Edge::HORIZONTAL, across)).padding((Edge::VERTICAL, down)).frame(Frame::new().min_width(height).min_height(height));
+        AnyView::new(v)
+    };
+    let outline = match (shape, env.control_size) {
+        (ButtonBorderShape::RoundedRectangle(Some(radius)), _) => GlassOutline::Rect(radius),
+        (ButtonBorderShape::RoundedRectangle(None), ControlSize::Small) => GlassOutline::Rect(6.0),
+        (ButtonBorderShape::RoundedRectangle(None), ControlSize::Regular) => GlassOutline::Rect(7.0),
+        (ButtonBorderShape::RoundedRectangle(None), ControlSize::Large) => GlassOutline::Rect(10.0),
+        _ => GlassOutline::Capsule,
     };
     let label = AnyView::new(this.label);
     let body = match &env.button_style {
@@ -154,24 +256,24 @@ component!([L: View] Button<L>, |this, cx| {
         ButtonStyle::Plain => AnyView::new(label.opacity(dim)),
         ButtonStyle::Bordered => {
             let back = if is_pressed { Color::FILL } else { Color::TERTIARY_FILL };
-            AnyView::new(padded(label).foreground_style(tint).background(Capsule().fill(back)))
+            AnyView::new(padded(label).foreground_style(tint).background(outline.fill(back)))
         }
         ButtonStyle::BorderedProminent => {
             let (front, back) = if env.disabled { (Color::TERTIARY, Color::TERTIARY_FILL) } else { (Color::WHITE, prominent) };
             let grey = if env.tinted || env.disabled || this.destructive { None } else { Some(INACTIVE_FILL) };
-            AnyView::new(padded(label).foreground_style(front).background(AccentFill(back.opacity(press), grey)))
+            AnyView::new(padded(label).foreground_style(front).background(AccentFill(back.opacity(press), grey, outline)))
         }
         ButtonStyle::Glass => {
             let front = if env.disabled || this.destructive { tint } else { env.foreground.unwrap_or(Color::PRIMARY) };
-            AnyView::new(padded(label).foreground_style(front).glass_effect(Glass::REGULAR.interactive(), Capsule()))
+            AnyView::new(padded(label).foreground_style(front).glass_effect(Glass::REGULAR.interactive(), outline))
         }
         ButtonStyle::GlassProminent if env.disabled => {
-            AnyView::new(padded(label).foreground_style(tint).glass_effect(Glass::REGULAR, Capsule()))
+            AnyView::new(padded(label).foreground_style(tint).glass_effect(Glass::REGULAR, outline))
         }
         ButtonStyle::GlassProminent => {
             let glass = Glass::REGULAR.tint(prominent).interactive();
             let glass = if env.tinted || this.destructive { glass } else { glass.accent() };
-            AnyView::new(padded(label).foreground_style(Color::WHITE).glass_effect(glass, Capsule()))
+            AnyView::new(padded(label).foreground_style(Color::WHITE).glass_effect(glass, outline))
         }
         ButtonStyle::Custom(make) => make(ButtonConfiguration { label, is_pressed }),
     };
@@ -197,16 +299,17 @@ fn greyed([r, g, b, a]: [f32; 4], dark: bool) -> [f32; 4] {
     let v = if dark { 0.02 } else { 0.18 } + 0.8 * light;
     [v, v, v, a]
 }
-/// A capsule in the accent colour, and what it fades to behind something else.
+/// A button in the accent colour, and what it fades to behind something else.
 #[derive(Clone)]
-struct AccentFill(Color, Option<Color>);
+struct AccentFill(Color, Option<Color>, GlassOutline);
 primitive!([] AccentFill, |this, cx| {
     let scheme = cx.env.look();
-    cx.push(AccentEl { color: this.0.resolve(scheme), grey: this.1.map(|g| g.resolve(scheme)) }, vec![]);
+    cx.push(AccentEl { color: this.0.resolve(scheme), grey: this.1.map(|g| g.resolve(scheme)), outline: this.2 }, vec![]);
 });
 struct AccentEl {
     color: [f32; 4],
     grey: Option<[f32; 4]>,
+    outline: GlassOutline,
 }
 impl Element for AccentEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
@@ -218,7 +321,7 @@ impl Element for AccentEl {
     fn paint(&self, _: &Node, cx: &mut PaintCx) {
         let color = std::array::from_fn(|i| cx.data[i] as f32);
         let color = self.grey.map_or(color, |g| blend(color, g, cx.behind));
-        cx.fill(Capsule().path(cx.bounds()), solid(color));
+        cx.fill(self.outline.path(cx.bounds()), solid(color));
     }
     fn is_opaque(&self) -> bool {
         true
@@ -621,6 +724,11 @@ pub fn Stepper<T: Number>(label: impl IntoLabel, value: impl Into<Binding<T>>, r
     };
     Stepper { label: label.into_label(), actions: Rc::new(actions), step: 1.0, editing: None, value: Some(shown) }
 }
+/// A [`Stepper`] without limits: in `ui!`, `Stepper("Size", value: $size)`.
+#[allow(non_snake_case)]
+pub fn StepperUnbounded<T: Number>(label: impl IntoLabel, value: impl Into<Binding<T>>) -> Stepper<impl View> {
+    Stepper(label, value, T::from_f64(f64::NEG_INFINITY)..=T::from_f64(f64::INFINITY))
+}
 /// A [`Stepper`] that runs actions of your own: in `ui!`,
 /// `Stepper("Size", onIncrement: { .. }, onDecrement: { .. })`.
 #[allow(non_snake_case)]
@@ -663,11 +771,16 @@ component!([] StepperButtons, |this, cx| {
         };
         Button(label, run).disabled(!possible)
     };
+    let repeat = match cx.env.button_repeat_behavior {
+        ButtonRepeatBehavior::Automatic => ButtonRepeatBehavior::Enabled,
+        asked => asked,
+    };
     let divider = Color::TERTIARY.frame(Frame::new().width(1).height(18));
     HStack((half("minus", "Decrement", less), divider, half("plus", "Increment", more)))
         .spacing(0.0)
         .tint(Color::PRIMARY)
         .button_style(ButtonStyle::Automatic)
+        .button_repeat_behavior(repeat)
         .background(Capsule().fill(Color::TERTIARY_FILL))
         .build(cx);
 });

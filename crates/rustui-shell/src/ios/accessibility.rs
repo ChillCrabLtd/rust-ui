@@ -219,6 +219,11 @@ define_class!(
         fn traits(&self) -> UIAccessibilityTraits {
             self.ask(0, |_, n| traits(n) | n.field.as_ref().map_or(0, |f| input::resting_traits(f.traits().secure)))
         }
+        /// `UIAccessibilityExpandedStatus`, which VoiceOver puts into words.
+        #[unsafe(method(accessibilityExpandedStatus))]
+        fn expanded_status(&self) -> isize {
+            self.ask(0, |_, n| n.expanded.map_or(0, |open| if open { 1 } else { 2 }))
+        }
         #[unsafe(method(accessibilityFrame))]
         fn frame(&self) -> CGRect {
             self.ask(CGRect::ZERO, |v, n| to_screen(n.frame, v))

@@ -3,7 +3,7 @@
 use crate::accessibility::AccessibilitySettings;
 use crate::attributed::AttributeContainer;
 use crate::editing::{FocusLink, InputTraits};
-use crate::geometry::Insets;
+use crate::geometry::{Insets, Size};
 use crate::resource::Locale;
 use crate::state::{Binding, Observed};
 use crate::style::*;
@@ -56,6 +56,19 @@ pub struct Env {
     pub(crate) locale: Locale,
     /// Pixels per point of the screen.
     pub(crate) display_scale: f64,
+    /// How much room there is here, and in the window.
+    pub(crate) room: SizeClasses,
+    pub(crate) window: SizeClasses,
+    /// On an iPad, or in a window like one, whose menus and bars are different.
+    pub(crate) pad: bool,
+    /// The column of a split view this is in.
+    pub(crate) split: Option<Rc<crate::views::SplitPlace>>,
+    pub(crate) split_style: crate::views::NavigationSplitViewStyle,
+    /// Beside or below a tab bar at the top, which bars leave room for.
+    pub(crate) tab_bar_above: bool,
+    /// Bars go beside the page, below the clock, as on a folding iPhone: how far
+    /// down they begin.
+    pub(crate) side_bars: Option<f64>,
     pub(crate) disabled: bool,
     pub(crate) line_limit: Option<usize>,
     /// Lines that text takes the space of even when it has fewer.
@@ -77,10 +90,14 @@ pub struct Env {
     /// Set inside menus and dialogs, whose buttons are rows.
     pub(crate) rows: Rows,
     pub(crate) control_size: ControlSize,
+    pub(crate) button_border_shape: crate::views::ButtonBorderShape,
+    pub(crate) button_repeat_behavior: crate::views::ButtonRepeatBehavior,
     pub(crate) button_style: crate::views::ButtonStyle,
     pub(crate) picker_style: crate::views::PickerStyle,
     pub(crate) nav: Option<crate::views::NavContext>,
     pub(crate) tab_items: Option<crate::views::TabItems>,
+    /// The title of the group that tabs are in.
+    pub(crate) tab_section: Option<Rc<str>>,
     /// The scroll view that a lazy container is in.
     pub(crate) scroll: Option<(Axis, Rc<crate::views::ScrollState>)>,
     /// The tab bar that folds as this content scrolls.
@@ -104,6 +121,7 @@ pub struct Env {
     pub(crate) content_margins: Insets,
     pub(crate) scroll_targets: Option<crate::views::ScrollTargetBehavior>,
     pub(crate) scroll_position: Option<Rc<dyn crate::views::Position>>,
+    pub(crate) scroll_goal: Option<Binding<crate::views::ScrollPosition>>,
     pub(crate) scroll_reader: Option<crate::views::ScrollViewProxy>,
     /// Something wants to find views by their id.
     pub(crate) scroll_ids: bool,
@@ -120,6 +138,7 @@ pub struct Env {
     pub(crate) progress_view_style: crate::views::ProgressViewStyle,
     pub(crate) gauge_style: crate::views::GaugeStyle,
     pub(crate) date_picker_style: crate::views::DatePickerStyle,
+    pub(crate) menu_order: crate::views::MenuOrder,
     pub(crate) open_url: Option<crate::views::OpenUrlAction>,
     pub(crate) dismiss: Dismiss,
     /// What text fields ask of the keyboard.
@@ -150,6 +169,13 @@ impl Default for Env {
             direction: LayoutDirection::LeftToRight,
             locale: Locale("en"),
             display_scale: 1.0,
+            room: SizeClasses::default(),
+            window: SizeClasses::default(),
+            pad: false,
+            split: None,
+            split_style: Default::default(),
+            tab_bar_above: false,
+            side_bars: None,
             disabled: false,
             line_limit: None,
             min_lines: 1,
@@ -163,10 +189,13 @@ impl Default for Env {
             backdrop: Color::SYSTEM_BACKGROUND,
             rows: Rows::None,
             control_size: ControlSize::Regular,
+            button_border_shape: Default::default(),
+            button_repeat_behavior: Default::default(),
             button_style: Default::default(),
             picker_style: Default::default(),
             nav: None,
             tab_items: None,
+            tab_section: None,
             scroll: None,
             folding: None,
             list: None,
@@ -181,6 +210,7 @@ impl Default for Env {
             content_margins: Insets::ZERO,
             scroll_targets: None,
             scroll_position: None,
+            scroll_goal: None,
             scroll_reader: None,
             scroll_ids: false,
             tinted: false,
@@ -193,6 +223,7 @@ impl Default for Env {
             progress_view_style: Default::default(),
             gauge_style: Default::default(),
             date_picker_style: Default::default(),
+            menu_order: Default::default(),
             open_url: None,
             dismiss: Dismiss(None),
             input: InputTraits::default(),
@@ -218,6 +249,10 @@ impl Env {
             direction: self.direction,
             locale: self.locale.clone(),
             display_scale: self.display_scale,
+            room: self.window,
+            window: self.window,
+            pad: self.pad,
+            side_bars: self.side_bars,
             custom: self.custom.clone(),
             dismiss,
             ..Env::default()
@@ -238,6 +273,8 @@ impl Env {
             .or_else(|| give(key, self.look().contrast))
             .or_else(|| give(key, self.direction))
             .or_else(|| give(key, s.dynamic_type_size))
+            .or_else(|| give(key, Keyed::<HorizontalSizeClass>(self.room.horizontal)))
+            .or_else(|| give(key, Keyed::<VerticalSizeClass>(self.room.vertical)))
             .or_else(|| give(key, if s.bold_text { LegibilityWeight::Bold } else { LegibilityWeight::Regular }))
             .or_else(|| give(key, Keyed::<AccessibilityReduceMotion>(s.reduce_motion)))
             .or_else(|| give(key, Keyed::<AccessibilityReduceTransparency>(s.reduce_transparency)))
@@ -254,6 +291,8 @@ impl Env {
             s.dynamic_type_size = *value.downcast_ref().unwrap_or(&s.dynamic_type_size);
             s.increase_contrast = value.downcast_ref().map_or(s.increase_contrast, |c: &ColorSchemeContrast| *c == ColorSchemeContrast::Increased);
             s.bold_text = value.downcast_ref().map_or(s.bold_text, |w: &LegibilityWeight| *w == LegibilityWeight::Bold);
+            self.room.horizontal = value.downcast_ref::<Keyed<HorizontalSizeClass>>().map_or(self.room.horizontal, |k| k.0);
+            self.room.vertical = value.downcast_ref::<Keyed<VerticalSizeClass>>().map_or(self.room.vertical, |k| k.0);
             get(&mut s.reduce_motion, value.downcast_ref::<Keyed<AccessibilityReduceMotion>>().map(|k| &k.0));
             get(&mut s.reduce_transparency, value.downcast_ref::<Keyed<AccessibilityReduceTransparency>>().map(|k| &k.0));
             get(&mut s.voice_over, value.downcast_ref::<Keyed<AccessibilityVoiceOverEnabled>>().map(|k| &k.0));
@@ -355,6 +394,13 @@ impl PartialEq for Env {
             direction,
             locale,
             display_scale,
+            room,
+            window,
+            pad,
+            split,
+            split_style,
+            tab_bar_above,
+            side_bars,
             disabled,
             line_limit,
             min_lines,
@@ -373,10 +419,13 @@ impl PartialEq for Env {
             backdrop,
             rows,
             control_size,
+            button_border_shape,
+            button_repeat_behavior,
             button_style,
             picker_style,
             nav: _,
             tab_items: _,
+            tab_section,
             scroll,
             folding,
             row,
@@ -391,6 +440,7 @@ impl PartialEq for Env {
             content_margins,
             scroll_targets,
             scroll_position,
+            scroll_goal,
             scroll_reader,
             scroll_ids,
             tinted,
@@ -403,6 +453,7 @@ impl PartialEq for Env {
             progress_view_style,
             gauge_style,
             date_picker_style,
+            menu_order,
             open_url,
             dismiss,
             custom,
@@ -413,6 +464,9 @@ impl PartialEq for Env {
             && same(chart_sink.as_ref(), other.chart_sink.as_ref())
             && (font, weight, italic, foreground, tint, scheme) == (&other.font, &other.weight, &other.italic, &other.foreground, &other.tint, &other.scheme)
             && (locale, display_scale, settings, direction) == (&other.locale, &other.display_scale, &other.settings, &other.direction)
+            && (room, window, pad, tab_bar_above, split_style) == (&other.room, &other.window, &other.pad, &other.tab_bar_above, &other.split_style)
+            && (tab_section, side_bars) == (&other.tab_section, &other.side_bars)
+            && same(split.as_ref(), other.split.as_ref())
             && (disabled, line_limit, text_alignment, stack, in_list)
                 == (&other.disabled, &other.line_limit, &other.text_alignment, &other.stack, &other.in_list)
             && (in_bar, in_tabs, in_sheet, backdrop, control_size) == (&other.in_bar, &other.in_tabs, &other.in_sheet, &other.backdrop, &other.control_size)
@@ -435,6 +489,10 @@ impl PartialEq for Env {
             && same(refresh.as_ref(), other.refresh.as_ref())
             && same(tab_top.as_ref(), other.tab_top.as_ref())
             && same(scroll_position.as_ref(), other.scroll_position.as_ref())
+            && match (scroll_goal, &other.scroll_goal) {
+                (Some(a), Some(b)) => a.same_source(b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
             && match (scroll_reader, &other.scroll_reader) {
                 (Some(a), Some(b)) => a.same(b),
                 (a, b) => a.is_none() && b.is_none(),
@@ -442,6 +500,8 @@ impl PartialEq for Env {
             && (scroll_targets, scroll_ids, tinted, labels_hidden, content_transition, glass_id)
                 == (&other.scroll_targets, &other.scroll_ids, &other.tinted, &other.labels_hidden, &other.content_transition, &other.glass_id)
             && (toggle_style, label_style, progress_view_style) == (&other.toggle_style, &other.label_style, &other.progress_view_style)
+            && menu_order == &other.menu_order
+            && (button_border_shape, button_repeat_behavior) == (&other.button_border_shape, &other.button_repeat_behavior)
             && (gauge_style, date_picker_style, open_url, scroll_edges) == (&other.gauge_style, &other.date_picker_style, &other.open_url, &other.scroll_edges)
             && custom.len() == other.custom.len()
             && custom.iter().zip(&*other.custom).all(|(a, b)| a.0 == b.0 && Rc::ptr_eq(&a.1, &b.1))
@@ -509,6 +569,57 @@ settings! {
     AccessibilityReduceTransparency,
     /// Whether VoiceOver is running.
     AccessibilityVoiceOverEnabled
+}
+
+/// How much room there is in one direction, on iPhones, iPads and in windows of
+/// any size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum UserInterfaceSizeClass {
+    /// As across an iPhone, or down one that lies on its side.
+    #[default]
+    Compact,
+    Regular,
+}
+impl UserInterfaceSizeClass {
+    pub const COMPACT: Self = Self::Compact;
+    pub const REGULAR: Self = Self::Regular;
+}
+/// How much room there is across. Read it with
+/// `#[environment(HorizontalSizeClass)] width: UserInterfaceSizeClass`.
+pub struct HorizontalSizeClass;
+/// The same from top to bottom.
+pub struct VerticalSizeClass;
+impl EnvironmentKey for HorizontalSizeClass {
+    type Value = UserInterfaceSizeClass;
+    fn default_value() -> UserInterfaceSizeClass {
+        UserInterfaceSizeClass::Compact
+    }
+}
+impl EnvironmentKey for VerticalSizeClass {
+    type Value = UserInterfaceSizeClass;
+    fn default_value() -> UserInterfaceSizeClass {
+        UserInterfaceSizeClass::Regular
+    }
+}
+/// Both directions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SizeClasses {
+    pub horizontal: UserInterfaceSizeClass,
+    pub vertical: UserInterfaceSizeClass,
+}
+impl Default for SizeClasses {
+    fn default() -> Self {
+        SizeClasses { horizontal: UserInterfaceSizeClass::Compact, vertical: UserInterfaceSizeClass::Regular }
+    }
+}
+impl SizeClasses {
+    /// What iOS would say about a window of this size.
+    pub fn of(window: Size) -> Self {
+        use UserInterfaceSizeClass::{Compact, Regular};
+        // The largest iPhones have room across when they lie on their side.
+        let across = window.width >= 640.0 && window.height >= 480.0 || window.width >= 900.0;
+        SizeClasses { horizontal: if across { Regular } else { Compact }, vertical: if window.height >= 480.0 { Regular } else { Compact } }
+    }
 }
 
 /// The value for a key, stored by a type of its own.

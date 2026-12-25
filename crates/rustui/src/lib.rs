@@ -27,8 +27,8 @@
 /// Every built-in view and modifier.
 pub use rustui_core::views as views_api;
 pub use rustui_core::{
-    BindCx, accessibility, attributed, audit, editing, format, geometry, gesture, host, kurbo, peniko, picture, platform, preview, resource, scene, state,
-    storage, style, task, view,
+    BindCx, SizeClasses, accessibility, attributed, audit, editing, format, geometry, gesture, host, kurbo, peniko, picture, platform, preview, resource,
+    scene, state, storage, style, task, view,
 };
 pub use rustui_macros::{animatable, observable, preview, resources, ui, view};
 pub use rustui_render as render;
@@ -66,7 +66,10 @@ pub mod prelude {
     pub use rustui_core::task::{detached, run_on_main, sleep, spawn};
     pub use rustui_core::view::{AnyView, Either, Group, Identifiable, IndexSet, IntoLabel, RemoveAndMove, View};
     pub use rustui_core::views::*;
-    pub use rustui_core::{AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey, ScenePhase};
+    pub use rustui_core::{
+        AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey, HorizontalSizeClass, ScenePhase,
+        UserInterfaceSizeClass, VerticalSizeClass,
+    };
 }
 
 /// Defines the entry points of an app whose root view is `$root`.

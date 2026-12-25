@@ -818,6 +818,15 @@ impl Material {
     }
 }
 
+/// The pane that the sidebar of an iPad is on.
+pub(crate) fn sidebar_frost(look: Appearance) -> crate::scene::Frost {
+    let (greys, chroma) = match look.scheme {
+        ColorScheme::Light => ([0.64, 0.71, 0.779, 0.848, 0.917], 1.06),
+        ColorScheme::Dark => ([0.114, 0.21, 0.306, 0.402, 0.498], 0.8),
+    };
+    if look.reduce_transparency { Material::Regular.frost(look.scheme, true) } else { crate::scene::Frost { greys, chroma } }
+}
+
 pub(crate) struct FillEl(pub Paint);
 impl Element for FillEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {

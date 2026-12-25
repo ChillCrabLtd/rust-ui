@@ -6,7 +6,7 @@ use crate::animation::Animation;
 use crate::contest::{Contest, Outcome};
 use crate::editing::{Editor, TextEvent};
 use crate::element::*;
-use crate::env::{Env, ScenePhase};
+use crate::env::{Env, ScenePhase, SizeClasses, UserInterfaceSizeClass};
 use crate::geometry::*;
 use crate::resource::Locale;
 use crate::scene::Scene;
@@ -18,7 +18,7 @@ use crate::view::{AnyView, View};
 use crate::views;
 use std::any::TypeId;
 use std::cell::{Cell, RefCell, RefMut};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 thread_local! {
     // One per UI thread, for its whole life: loading fonts is slow.
@@ -53,6 +53,11 @@ pub struct Host {
     pub(crate) tree: Option<Node>,
     pub(crate) window: Size,
     insets: Insets,
+    /// What the system says about the window: how much room it has, and whether
+    /// it is on an iPad.
+    room: Option<(SizeClasses, bool)>,
+    /// Addresses that no view has taken yet.
+    urls: Vec<String>,
     keyboard: f64,
     system_scheme: ColorScheme,
     scheme: ColorScheme,
@@ -74,6 +79,18 @@ pub struct Host {
     pub(crate) accessibility: Option<Rc<AccessibilityTree>>,
 }
 
+/// Where bars begin beside the page: below the clock of a folding iPhone, which
+/// keeps one side free instead of the top. As measured.
+fn side_bars(window: Size, insets: Insets) -> Option<f64> {
+    const FREE: f64 = 60.0;
+    let one_side = (insets.x0 >= FREE) != (insets.x1 >= FREE);
+    (one_side && insets.y0 < 30.0).then_some(match window {
+        w if w.height < 500.0 => 82.0,
+        w if w.width < 640.0 => 174.0,
+        _ => 124.0,
+    })
+}
+
 impl Host {
     pub fn new<V: View>(root: impl Fn() -> V + 'static) -> Self {
         thread_local! {
@@ -87,6 +104,8 @@ impl Host {
             tree: None,
             window: Size::ZERO,
             insets: Insets::ZERO,
+            room: None,
+            urls: Vec::new(),
             keyboard: 0.0,
             system_scheme: ColorScheme::Light,
             scheme: ColorScheme::Light,
@@ -140,6 +159,32 @@ impl Host {
     pub fn resize(&mut self, window: Size, safe_area: Insets) {
         if (self.window, self.insets) != (window, safe_area) {
             (self.window, self.insets) = (window, safe_area);
+            self.changed = true;
+        }
+    }
+    /// Hands over an address that the app was opened with, as soon as there is a
+    /// view with `.onOpenURL`.
+    pub fn open_url(&mut self, url: impl Into<String>) {
+        self.urls.push(url.into());
+        self.changed = true;
+    }
+    fn deliver_urls(&mut self) {
+        self.store.open_url.retain(|a| a.strong_count() > 0);
+        if self.store.open_url.is_empty() {
+            return;
+        }
+        for url in std::mem::take(&mut self.urls) {
+            for action in self.store.open_url.iter().filter_map(Weak::upgrade) {
+                let (action, url) = (action.borrow().clone(), url.clone());
+                self.store.callbacks.push(Rc::new(move || action.iter().for_each(|f| f(url.clone()))));
+            }
+        }
+    }
+    /// Sets how much room the system says the window has, and whether it is on an
+    /// iPad. Without this the size of the window decides.
+    pub fn set_size_classes(&mut self, classes: SizeClasses, pad: bool) {
+        if self.room != Some((classes, pad)) {
+            self.room = Some((classes, pad));
             self.changed = true;
         }
     }
@@ -265,6 +310,7 @@ impl Host {
                 break;
             }
             self.update();
+            self.deliver_urls();
             for f in std::mem::take(&mut self.store.callbacks) {
                 f();
             }
@@ -381,7 +427,16 @@ impl Host {
     fn build(&mut self, tree: &mut Node) {
         // The content decides the appearance, which decides how to build it.
         for _ in 0..2 {
+            let (room, pad) = self.room.unwrap_or_else(|| {
+                let room = SizeClasses::of(self.window);
+                let is_large = room == SizeClasses { horizontal: UserInterfaceSizeClass::Regular, vertical: UserInterfaceSizeClass::Regular };
+                (room, is_large && side_bars(self.window, self.insets).is_none())
+            });
             let mut env = Env {
+                room,
+                window: room,
+                pad,
+                side_bars: side_bars(self.window, self.insets),
                 scheme: self.scheme,
                 settings: self.settings,
                 direction: self.locale.layout_direction(),
@@ -498,7 +553,7 @@ impl Host {
             tree.hit(at, Affine::IDENTITY, &mut hits);
         }
         let mainly = if delta.x.abs() > delta.y.abs() { Axis::Horizontal } else { Axis::Vertical };
-        let matching = hits.iter().find(|h| h.gesture.wheel.is_some() && h.gesture.drag.as_ref().is_some_and(|d| d.axis == Some(mainly)));
+        let matching = hits.iter().find(|h| h.gesture.wheel.is_some() && h.gesture.drag.as_ref().is_some_and(|d| d.axis.is_none_or(|a| a == mainly)));
         if let Some(f) = matching.and_then(|h| h.gesture.wheel.as_ref()) {
             f(delta);
         }

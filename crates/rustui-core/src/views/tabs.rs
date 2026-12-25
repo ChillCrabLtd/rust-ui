@@ -1,14 +1,14 @@
 //! A tab bar floating over the screens it switches between.
 
+use super::tab_bar::SIDEBAR;
 use super::*;
 use crate::accessibility::{AccessCx, AccessibilityAdjustmentDirection, AccessibilityTraits, combine};
 use crate::animation::Animation;
 use crate::element::*;
-use crate::env::Env;
+use crate::env::{Env, UserInterfaceSizeClass};
 use crate::geometry::*;
 use crate::resource::{Locale, LocalizedStringResource, spoken};
-use crate::state::Binding;
-use crate::state::with_animation;
+use crate::state::{Binding, Scope, with_animation};
 use crate::style::*;
 use crate::view::{AnyView, View, component, primitive};
 use std::cell::{Cell, RefCell};
@@ -27,6 +27,8 @@ const FOLDED_MARGIN: f64 = 28.0;
 const BESIDE: f64 = 14.0;
 /// Space between the bar and the accessory above it.
 const ABOVE: f64 = 8.0;
+/// The most width of an accessory at the bottom of an iPad.
+const ACCESSORY: f64 = 500.0;
 const FOLD: Animation = Animation::spring(0.42, 0.86);
 
 /// Collected from `.tab_item(..)` and [`Tab`]s.
@@ -36,6 +38,8 @@ pub(crate) struct TabItem {
     pub icon: Symbol,
     pub searches: bool,
     pub badge: Option<String>,
+    /// The title of the group it is in.
+    pub section: Option<Rc<str>>,
 }
 /// What is showing in the current tab, for a second tap on it.
 #[derive(Default)]
@@ -95,7 +99,8 @@ impl<C> Tab<C> {
 primitive!([C: View] Tab<C>, |this, cx| {
     let title = this.title.plain(&cx.env.locale);
     let badge = this.badge.map(|b| b.plain(&cx.env.locale));
-    cx.tell_tab(TabItem { title, icon: this.icon, searches: this.searches, badge });
+    let section = cx.env.tab_section.clone();
+    cx.tell_tab(TabItem { title, icon: this.icon, searches: this.searches, badge, section });
     // Shown as one view, however many the content has.
     VStack(this.content).build(cx);
 });
@@ -120,10 +125,13 @@ pub enum TabViewStyle {
     Automatic,
     /// By swiping, with a dot for every page.
     Page,
+    /// A sidebar on iPads, which can turn into a bar at the top and back.
+    SidebarAdaptable,
 }
 impl TabViewStyle {
     pub const AUTOMATIC: Self = Self::Automatic;
     pub const PAGE: Self = Self::Page;
+    pub const SIDEBAR_ADAPTABLE: Self = Self::SidebarAdaptable;
 }
 
 /// Folds a tab bar as the content scrolls down, and unfolds it when that is
@@ -201,8 +209,16 @@ component!([C: View] TabView<C>, |this, cx| {
     let items = (*cx.local(TabItems::default)).clone();
     let sink = items.clone();
     let folding = (*cx.local(|| Rc::new(Folding { folded: folded.binding(), home: Cell::new(0) }))).clone();
+    // iPads have the tabs at the top or at the side, where there is room.
+    let up = cx.env.pad && cx.env.room.horizontal == UserInterfaceSizeClass::Regular;
+    // A folding iPhone has them beside the page.
+    let beside = !up && cx.env.side_bars.is_some() && !cx.env.in_sheet;
+    let adapts = up && cx.env.tab_view_style == TabViewStyle::SidebarAdaptable;
+    let asked = cx.scope("sidebar", |cx| cx.state(None::<bool>));
+    let wide = (*cx.local(|| Rc::new(Cell::new(true)))).clone();
+    let side = adapts && asked.get().unwrap_or(wide.get());
     // VoiceOver has to find every tab.
-    let minimizes = this.minimize == TabBarMinimizeBehavior::OnScrollDown && !cx.env.settings.voice_over;
+    let minimizes = !up && !beside && this.minimize == TabBarMinimizeBehavior::OnScrollDown && !cx.env.settings.voice_over;
     let folds = minimizes.then(|| folding.clone());
     let top = (*cx.local(|| Rc::new(TabTop::default()))).clone();
     // Known once the tabs are built, which depend on it a little.
@@ -211,7 +227,10 @@ component!([C: View] TabView<C>, |this, cx| {
     items.1.take();
     items.2.take();
     let mut kids = cx.with_env(
-        |e| (e.tab_items, e.nav, e.folding, e.in_tabs, e.tab_top) = (Some(sink), None, folds, shows_bar, Some(top.clone())),
+        |e| {
+            (e.tab_items, e.nav, e.folding, e.in_tabs, e.tab_top) = (Some(sink), None, folds, shows_bar && !up && !beside, Some(top.clone()));
+            e.tab_bar_above = up && !side && shows_bar;
+        },
         |cx| cx.collect("tabs", |cx| this.content.build(cx)),
     );
     let count = kids.len();
@@ -269,9 +288,24 @@ component!([C: View] TabView<C>, |this, cx| {
         wide: count > 3 || search.is_some() || accessory.is_some(),
         screen: Cell::new(0.0),
     };
-    kids.push(Node::new(cx.id.child("bar"), bar, labels));
+    if up {
+        let show = move |on: bool| Rc::new(move || with_animation(FOLD, || asked.set(Some(on)))) as Rc<dyn Fn()>;
+        let choose = bar.choice.tap.clone().unwrap_or(bar.choice.choose.clone());
+        let titles = (*cx.scope("titles", |cx| cx.local(|| Rc::new(Slide::default())))).clone();
+        kids.push(super::tab_bar::top_bar(&items, selected, titles, choose.clone(), adapts.then(|| show(true)), cx));
+        if adapts {
+            let pane = super::tab_bar::TabSidebar { items: Rc::new(items), selected, choose, toggle: show(false) };
+            kids.append(&mut cx.collect("pane", |cx| pane.build(cx)));
+        }
+    } else if beside {
+        let choose = bar.choice.tap.clone().unwrap_or(bar.choice.choose.clone());
+        kids.push(super::tab_bar::side_bar(&items, selected, bar.slide.clone(), choose, cx));
+    } else {
+        kids.push(Node::new(cx.id.child("bar"), bar, labels));
+    }
     kids.extend(accessory.into_iter().flatten());
-    cx.push(TabEl { count, selected, search, folded: is_folded, hidden, top }, kids);
+    let owner = cx.store.scope(cx.id);
+    cx.push(TabEl { count, selected, search, folded: is_folded, hidden, top, up, beside, adapts, side, wide, owner }, kids);
 });
 
 /// How far pages have been swiped.
@@ -415,18 +449,111 @@ struct TabEl {
     /// Whether the page that shows wants no bar.
     hidden: bool,
     top: Rc<TabTop>,
+    /// The bar is at the top of the screen, or a pane at the side that comes
+    /// after it.
+    up: bool,
+    /// It is beside the page, below the clock.
+    beside: bool,
+    adapts: bool,
+    side: bool,
+    /// The window is wider than high.
+    wide: Rc<Cell<bool>>,
+    owner: Scope,
+}
+impl TabEl {
+    fn place_beside(&self, n: &mut Node, size: Size, cx: &mut LayoutCx) {
+        let around = cx.overflow(size, Edge::ALL);
+        let around = if cx.rtl { Insets { x0: around.x1, x1: around.x0, ..around } } else { around };
+        let (screens, rest) = n.children.split_at_mut(self.count);
+        let Some((bar, accessory)) = rest.split_first_mut() else { return };
+        let above = if accessory.is_empty() || self.hidden { 0.0 } else { FOLDED + 8.0 };
+        let screen = Size::new(size.width, size.height - above);
+        cx.with_safe(Rect { y1: cx.safe.y1 - above, ..cx.safe }, |cx| {
+            for c in screens {
+                let p = Proposal::exact(screen);
+                let s = c.measure(p, cx);
+                c.place(Alignment::CENTER.offset(screen, s), p, cx);
+            }
+        });
+        let s = bar.measure(Proposal::UNSPECIFIED, cx);
+        let rim = super::tab_bar::SIDE_RIM;
+        let x = if around.x1 >= around.x0 { size.width + around.x1 - rim - s.width } else { rim - around.x0 };
+        // At the edge of the screen, where the keyboard covers it.
+        bar.place(Point::new(x, size.height + around.y1 - rim - s.height), Proposal::UNSPECIFIED, cx);
+        for a in accessory {
+            let w = size.width - 2.0 * MARGIN;
+            a.place(Point::new(MARGIN, size.height - FOLDED), Proposal::exact(Size::new(w, FOLDED)), cx);
+        }
+    }
+    fn place_up(&self, n: &mut Node, size: Size, cx: &mut LayoutCx) {
+        let around = cx.overflow(size, Edge::ALL);
+        let (safe, full) = (cx.safe, cx.full);
+        let wide = full.width() > full.height();
+        if self.wide.replace(wide) != wide {
+            self.owner.refresh();
+        }
+        let start = if self.side { SIDEBAR } else { 0.0 };
+        let screen = Size::new(size.width - start, size.height);
+        let (screens, rest) = n.children.split_at_mut(self.count);
+        let Some((bar, rest)) = rest.split_first_mut() else { return };
+        let p = Proposal::exact(screen);
+        // What is beside the sidebar goes on below it.
+        cx.with_safe(Rect { x0: safe.x0 + start, ..safe }, |cx| {
+            for c in screens {
+                let s = c.measure(p, cx);
+                c.place(Point::new(start, 0.0) + Alignment::CENTER.offset(screen, s).to_vec2(), p, cx);
+            }
+        });
+        let w = bar.measure(Proposal::UNSPECIFIED, cx).width;
+        bar.place(Point::new((size.width - w) / 2.0, -1.0), Proposal::UNSPECIFIED, cx);
+        let (pane, accessory) = rest.split_at_mut(usize::from(self.adapts));
+        for c in pane {
+            let x = if self.side { 0.0 } else { -SIDEBAR - around.x0 - 80.0 };
+            let mine = Rect { x0: cx.origin.x + x, x1: cx.origin.x + x + SIDEBAR, ..safe };
+            cx.full = Rect { x0: mine.x0 - around.x0, x1: mine.x1, ..full };
+            cx.with_safe(mine, |cx| c.place(Point::new(x, 0.0), Proposal::exact(Size::new(SIDEBAR, size.height)), cx));
+            cx.full = full;
+        }
+        let covered = if around.y1 > 0.0 { cx.keyboard } else { 0.0 };
+        for a in accessory {
+            let w = (screen.width - 2.0 * MARGIN).min(ACCESSORY);
+            let y = size.height + around.y1 - covered - MARGIN - FOLDED;
+            a.place(Point::new(start + (screen.width - w) / 2.0, y), Proposal::exact(Size::new(w, FOLDED)), cx);
+        }
+    }
 }
 impl Element for TabEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         // What is painted now registers itself.
         self.top.scroll.take();
         self.top.pages.take();
-        n.paint_children(cx);
+        if !self.up {
+            return n.paint_children(cx);
+        }
+        let side = cx.data[0];
+        let (screens, rest) = n.children.split_at(self.count);
+        screens[self.selected].paint(cx);
+        let Some((bar, rest)) = rest.split_first() else { return };
+        if side < 1.0 && !self.hidden {
+            cx.push_opacity(1.0 - side);
+            bar.paint(cx);
+            cx.pop();
+        }
+        rest.iter().for_each(|c| c.paint(cx));
+    }
+    fn animatable(&self, out: &mut Vec<f64>) {
+        out.extend(self.up.then_some(if self.side { 1.0 } else { 0.0 }));
     }
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         p.or_default()
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
+        if self.up {
+            return self.place_up(n, size, cx);
+        }
+        if self.beside {
+            return self.place_beside(n, size, cx);
+        }
         let around = cx.overflow(size, Edge::ALL);
         // The keyboard covers the bar rather than raising it.
         let covered = if around.y1 > 0.0 { cx.keyboard } else { 0.0 };
@@ -466,10 +593,21 @@ impl Element for TabEl {
         }
     }
     fn child_visible(&self, _: &Node, index: usize) -> bool {
-        index == self.selected || index == self.count || (index > self.count && !self.hidden)
+        match index.checked_sub(self.count) {
+            None => index == self.selected,
+            Some(0) if self.beside => !self.hidden,
+            Some(0) => !self.up || !(self.side || self.hidden),
+            Some(1) if self.adapts => self.side,
+            Some(_) => !self.hidden,
+        }
     }
     fn access(&self, n: &Node, cx: &mut AccessCx) {
         cx.screen(("tab", self.selected));
+        if self.up {
+            // From the top to the bottom.
+            let bars = (self.count..n.children.len()).filter(|i| self.child_visible(n, *i));
+            return n.access_some(bars.chain([self.selected]), cx);
+        }
         n.access_children(cx);
     }
     fn is_opaque(&self) -> bool {

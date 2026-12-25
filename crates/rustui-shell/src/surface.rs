@@ -55,13 +55,18 @@ impl Screen {
 
     /// Draws a frame and queues it for display.
     pub fn draw(&mut self, scene: &Scene, scale: f64, size: (u32, u32)) {
-        let (Some(device), Some((window, surface))) = (&mut self.device, &self.window) else { return };
+        let (Some(device), Some((window, surface))) = (&mut self.device, &mut self.window) else { return };
         if self.size != Some(size) {
             configure(device, surface, size);
             self.size = Some(size);
         }
         use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
         let mut frame = surface.get_current_texture();
+        if matches!(frame, Lost) {
+            // Only another surface helps then.
+            let Ok(new) = device.gpu.instance.create_surface(window.clone()) else { return };
+            *surface = new;
+        }
         if matches!(frame, Outdated | Lost) {
             configure(device, surface, size);
             frame = surface.get_current_texture();

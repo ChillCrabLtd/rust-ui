@@ -208,7 +208,7 @@ impl StackEl {
 
     /// How far each child is from the start of the stack across the axis, when
     /// they line up at more than a fraction of their size.
-    fn guides(&self, n: &Node, sizes: &[Size], cx: &mut LayoutCx) -> Option<Vec<f64>> {
+    fn guides(&self, n: &Node, proposals: &[Proposal], sizes: &[Size], cx: &mut LayoutCx) -> Option<Vec<f64>> {
         let (horizontal, vertical, fraction) = match self.cross {
             Cross::Horizontal(a) => (Some(a), None, a.0),
             Cross::Vertical(a) => {
@@ -221,7 +221,10 @@ impl StackEl {
             }
         };
         let baseline = matches!(vertical, Some(VerticalAlignment::FirstTextBaseline | VerticalAlignment::LastTextBaseline));
-        let own: Vec<Option<f64>> = n.children.iter().zip(sizes).map(|(c, s)| c.guide(horizontal, vertical, *s)).collect();
+        let deep = horizontal.filter(|a| a.1.is_some());
+        let own: Vec<Option<f64>> = (n.children.iter().zip(sizes).zip(proposals))
+            .map(|((c, s), p)| deep.map_or_else(|| c.guide(horizontal, vertical, *s), |a| c.deep_guide(a, *s, *p, cx)))
+            .collect();
         if !baseline && own.iter().all(Option::is_none) {
             return None;
         }
@@ -244,7 +247,7 @@ impl Element for StackEl {
         let sizes: Vec<Size> = n.children.iter().zip(&proposals).map(|(c, q)| c.measure(*q, cx)).collect();
         let gaps: f64 = n.children.windows(2).map(|w| self.gap(&w[0], &w[1])).sum();
         let main = sizes.iter().map(|s| self.split(*s).0).sum::<f64>() + gaps;
-        let cross = match self.guides(n, &sizes, cx) {
+        let cross = match self.guides(n, &proposals, &sizes, cx) {
             Some(starts) => starts.iter().zip(&sizes).map(|(t, s)| t + self.split(*s).1).fold(0.0, f64::max),
             None => sizes.iter().map(|s| self.split(*s).1).fold(0.0, f64::max),
         };
@@ -257,7 +260,7 @@ impl Element for StackEl {
     fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
         let proposals = self.distribute(n, p, cx);
         let sizes: Vec<Size> = n.children.iter().zip(&proposals).map(|(c, q)| c.measure(*q, cx)).collect();
-        let starts = self.guides(n, &sizes, cx);
+        let starts = self.guides(n, &proposals, &sizes, cx);
         let gaps: Vec<f64> = n.children.windows(2).map(|w| self.gap(&w[0], &w[1])).chain([0.0]).collect();
         let mut at = 0.0;
         for (i, c) in n.children.iter_mut().enumerate() {
@@ -273,6 +276,26 @@ impl Element for StackEl {
             c.place(origin, proposals[i], cx);
             at += self.split(sizes[i]).0 + gaps[i];
         }
+    }
+
+    /// In the middle of those of its views, as in SwiftUI.
+    fn deep_guide(&self, n: &Node, a: HorizontalAlignment, size: Size, p: Proposal, cx: &mut LayoutCx) -> Option<f64> {
+        let proposals = self.distribute(n, p, cx);
+        let sizes: Vec<Size> = n.children.iter().zip(&proposals).map(|(c, q)| c.measure(*q, cx)).collect();
+        let starts = if self.axis == Axis::Vertical { self.guides(n, &proposals, &sizes, cx) } else { None };
+        let (mut at, mut sum, mut count) = (0.0, 0.0, 0.0);
+        for (i, c) in n.children.iter().enumerate() {
+            let start = match (&starts, self.cross) {
+                (Some(s), _) => s[i],
+                (None, Cross::Horizontal(own)) => (size.width - sizes[i].width) * own.0,
+                (None, Cross::Vertical(_)) => at,
+            };
+            if let Some(guide) = c.deep_guide(a, sizes[i], proposals[i], cx) {
+                (sum, count) = (sum + start + guide, count + 1.0);
+            }
+            at += sizes[i].width + n.children.get(i + 1).map_or(0.0, |next| self.gap(c, next));
+        }
+        (count > 0.0).then(|| sum / count)
     }
 
     fn first_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {

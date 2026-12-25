@@ -47,6 +47,9 @@ mod tests;
 mod tests_access;
 
 pub use element::{BindCx, BuildCx, DragValue};
-pub use env::{AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey, ScenePhase};
+pub use env::{
+    AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey, HorizontalSizeClass, ScenePhase,
+    SizeClasses, UserInterfaceSizeClass, VerticalSizeClass,
+};
 pub use kurbo;
 pub use peniko;

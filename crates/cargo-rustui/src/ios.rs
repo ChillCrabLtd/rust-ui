@@ -183,6 +183,14 @@ fn info_plist(app: &App) -> String {
             },
         },
     });
+    if app.portrait && app.landscape {
+        // iPads can also be held upside down, and only then share their screen.
+        orientations.push("UIInterfaceOrientationPortraitUpsideDown");
+        all["UISupportedInterfaceOrientations~ipad"] = json!(orientations);
+    }
+    if !app.url_schemes.is_empty() {
+        all["CFBundleURLTypes"] = json!([{ "CFBundleURLName": app.identifier, "CFBundleURLSchemes": app.url_schemes }]);
+    }
     if app.icon.is_some() {
         all["CFBundleIcons"] = json!({ "CFBundlePrimaryIcon": { "CFBundleIconName": "AppIcon", "CFBundleIconFiles": ["AppIcon60x60"] } });
         all["CFBundleIcons~ipad"] = json!({ "CFBundlePrimaryIcon": { "CFBundleIconName": "AppIcon", "CFBundleIconFiles": ["AppIcon60x60", "AppIcon76x76"] } });

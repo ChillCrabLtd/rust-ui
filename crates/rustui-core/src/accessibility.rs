@@ -100,6 +100,8 @@ pub struct AccessibilityNode {
     pub hint: String,
     pub identifier: String,
     pub traits: AccessibilityTraits,
+    /// Whether what it opens and closes is open. The system says so itself.
+    pub expanded: Option<bool>,
     pub children: Vec<AccessibilityNode>,
     /// The text field that this is.
     pub field: Option<Rc<Editor>>,
@@ -126,6 +128,7 @@ impl AccessibilityNode {
             hint: String::new(),
             identifier: String::new(),
             traits: AccessibilityTraits::default(),
+            expanded: None,
             children: Vec::new(),
             field: None,
             activate: None,
@@ -195,9 +198,13 @@ impl AccessibilityTree {
     pub fn node(&self, id: Id) -> Option<&AccessibilityNode> {
         self.find(|n| n.id == id)
     }
-    /// The element with this identifier or, if there is none, this label.
+    /// The element with this identifier or, if there is none, this label. A
+    /// button with several texts is also found by the first of them.
     pub fn element(&self, name: &str) -> Option<&AccessibilityNode> {
-        self.find(|n| n.identifier == name).or_else(|| self.find(|n| n.is_element() && n.label == name))
+        let begins = |n: &AccessibilityNode| n.label.strip_prefix(name).is_some_and(|rest| rest.starts_with(", "));
+        self.find(|n| n.identifier == name)
+            .or_else(|| self.find(|n| n.is_element() && n.label == name))
+            .or_else(|| self.find(|n| n.is_element() && begins(n)))
     }
     fn find(&self, matches: impl Fn(&AccessibilityNode) -> bool) -> Option<&AccessibilityNode> {
         let mut found = None;
@@ -366,10 +373,11 @@ impl AccessCx {
         self.transform = outer;
     }
     /// Remembers how to scroll to what `f` finds.
-    pub fn with_scroller(&mut self, make: impl FnOnce(Affine) -> Scroller, f: impl FnOnce(&mut Self)) {
-        self.scrollers.push(make(self.transform));
+    pub fn with_scrollers<I: Iterator<Item = Scroller>>(&mut self, make: impl FnOnce(Affine) -> I, f: impl FnOnce(&mut Self)) {
+        let around = self.scrollers.len();
+        self.scrollers.extend(make(self.transform));
         f(self);
-        self.scrollers.pop();
+        self.scrollers.truncate(around);
     }
     /// Says that this is another screen than one with another `key`.
     pub fn screen(&mut self, key: impl std::hash::Hash) {

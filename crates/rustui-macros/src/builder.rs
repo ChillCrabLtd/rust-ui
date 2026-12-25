@@ -94,6 +94,7 @@ pub fn snake(name: &str) -> String {
     match name {
         "rotation3DEffect" => return "rotation_3d_effect".into(),
         "glassEffectID" => return "glass_effect_id".into(),
+        "onOpenURL" => return "on_open_url".into(),
         "sourceID" => return "source_id".into(),
         _ => {}
     }
@@ -596,6 +597,8 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("list_row_separator" | "presentation_drag_indicator", "") => "Visibility",
         ("list_style", _) => "ListStyle",
         ("tab_view_style", _) => "TabViewStyle",
+        ("menu_order", _) => "MenuOrder",
+        ("navigation_split_view_style", _) => "NavigationSplitViewStyle",
         ("toggle_style", _) => "ToggleStyle",
         ("label_style", _) => "LabelStyle",
         ("progress_view_style", _) => "ProgressViewStyle",
@@ -624,6 +627,7 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("text_selection", _) => "TextSelectability",
         (_, "pattern") => "LinePattern",
         (_, "transaction") => "Animation",
+        (_, "pinned_views") => "PinnedScrollableViews",
         (_, "cache_policy") => "CachePolicy",
         (_, "image") => "ImageResource",
         (_, "color" | "colors") => "Color",
@@ -639,6 +643,8 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("button_style", _) => "ButtonStyle",
         ("glass_effect", _) => "Glass",
         ("control_size", _) => "ControlSize",
+        ("button_border_shape", _) => "ButtonBorderShape",
+        ("button_repeat_behavior", _) => "ButtonRepeatBehavior",
         ("picker_style", _) => "PickerStyle",
         ("transition" | "combined", _) => "Transition",
         ("animation" | "with_animation", _) => "Animation",
@@ -669,7 +675,7 @@ pub fn is_setter(callee: &str, label: &str) -> bool {
     if is_mark(callee) {
         return true;
     }
-    matches!(label, "alignment" | "spacing" | "min_length" | "shows_indicators" | "step" | "footer" | "placement" | "axis")
+    matches!(label, "alignment" | "spacing" | "pinned_views" | "min_length" | "shows_indicators" | "step" | "footer" | "placement" | "axis")
         || matches!(label, "minimum_value_label" | "maximum_value_label" | "current_value_label" | "on_editing_changed" | "displayed_components")
         || matches!(label, "horizontal_spacing" | "vertical_spacing" | "supports_opacity" | "total")
         || matches!(label, "trigger" | "repeating" | "minimum_distance" | "maximum_distance" | "coordinate_space" | "minimum_duration")
@@ -679,6 +685,7 @@ pub fn is_setter(callee: &str, label: &str) -> bool {
         || callee == "UnevenRoundedRectangle" && label.ends_with("_radius")
         || matches!((callee, label), ("AsyncImage", "scale" | "transaction") | ("UrlRequest", "cache_policy"))
         || matches!((callee, label), ("DisclosureGroup" | "Section", "is_expanded"))
+        || matches!((callee, label), ("NavigationSplitView", "column_visibility" | "preferred_compact_column"))
         || matches!((callee, label), ("TabView" | "List", "selection") | ("NavigationStack", "path") | ("ContentUnavailableView", "description" | "actions"))
 }
 
@@ -821,6 +828,7 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             Ok(quote!(#path(#(#positional),*).label(#label)#setters))
         }
         ("Stepper", _) if has("on_increment") => Ok(quote!(::rustui::views_api::StepperActions(#(#positional),*)#setters)),
+        ("Stepper", _) if has("value") && !has("in") => Ok(quote!(::rustui::views_api::StepperUnbounded(#(#positional),*)#setters)),
         ("NavigationLink", body) if has("value") => {
             if let Some(body) = body {
                 positional.insert(0, views(body)?);
@@ -943,7 +951,7 @@ fn postfix(p: &mut Parser, mut out: TokenStream) -> Result<TokenStream> {
         let parentheses = args.as_ref().map(Group::span);
         let args = args.map(|g| arguments(g.stream())).unwrap_or_default();
         // `{ actions } message: { text }`.
-        const SECOND: [&str; 5] = ["message", "animation", "keyframes", "onPressingChanged", "isTargeted"];
+        const SECOND: [&str; 6] = ["preview", "message", "animation", "keyframes", "onPressingChanged", "isTargeted"];
         let second = match (ident(p.peek()), p.look(2)) {
             (Some(i), Some(T::Group(g)))
                 if trailing.is_some() && is_punct(p.look(1), ':') && g.delimiter() == Delimiter::Brace && SECOND.iter().any(|s| i == s) =>
@@ -1205,6 +1213,10 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let v = values()?;
             quote!(#out.presentation_detents_selection(#(#v),*))
         }
+        "scroll_position" if args.len() == 1 && args[0].label.is_none() => {
+            let v = values()?;
+            quote!(#out.scroll_position_goal(#(#v),*))
+        }
         "scroll_position" if args.len() == 2 => {
             let v = values()?;
             quote!(#out.scroll_position_anchor(#(#v),*))
@@ -1309,8 +1321,19 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let (count, run) = (args[0].value(&name, "")?, action(body.unwrap_or_default(), "")?);
             quote!(#out.on_tap_gesture_count(#count, #run))
         }
+        "context_menu" if message.is_some() => {
+            let (items, preview) = (views(body.unwrap_or_default())?, views(message.map(|g| g.stream()).unwrap_or_default())?);
+            quote!(#out.context_menu_with_preview(#items, #preview))
+        }
+        "navigation_split_view_column_width" if labeled => {
+            let ideal = args.iter().find(|a| a.label("ideal")).ok_or_else(|| syn::Error::new_spanned(f, "a column needs an `ideal` width"))?;
+            let v = ideal.value(&name, "")?;
+            quote!(#out.navigation_split_view_column_width(#v))
+        }
         "environment" if args.len() == 2 => {
-            let v = values()?;
+            let key = args[0].value(&name, "")?;
+            let ty = args[0].value.to_string().ends_with("SizeClass").then_some("UserInterfaceSizeClass");
+            let v = [key, argument(args[1].value.clone(), ty)?];
             quote!(#out.environment_value(#(#v),*))
         }
         "visual_effect" | "scroll_transition" if body.is_some() => {
@@ -1457,7 +1480,7 @@ fn regroup(g: &Group, inner: TokenStream) -> T {
 // Expressions
 
 /// An argument: a view, a literal to interpolate, a `.name`, or plain Rust.
-fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStream> {
+pub fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStream> {
     let tokens: Vec<T> = ts.clone().into_iter().collect();
     match (tokens.first(), tokens.get(1)) {
         (Some(T::Punct(p)), Some(T::Ident(name))) if p.as_char() == '.' => {

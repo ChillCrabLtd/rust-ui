@@ -32,6 +32,52 @@ Các số này lấy từ app SwiftUI chạy trên simulator iPhone 18 Pro (402 
 | Menu con | Rộng bằng menu cha, tên (Semibold, mũi tên xuống) nằm đúng hàng đã mở nó. Menu cha thu còn 0,97 quanh giữa cạnh trên và mờ 50% |
 | Context menu | View được giữ phóng 1,15 lần, menu cách nó 19,5 |
 
+## iPhone Duo
+
+Đo trên simulator iPhone Duo (iOS 27.3). Gập: cửa sổ 466 × 678. Mở: 951 × 669 khi nằm ngang, 669 × 951 khi đứng. UIKit gọi cột bên cạnh là "vertical bar".
+
+| Mục | Số đo |
+|---|---|
+| Vùng an toàn | Gập, và mở nằm ngang: phải 84, đáy 34, trên 0. Mở đứng: trên 82, đáy 34, như iPhone thường |
+| Size class | Gập: ngang compact, dọc regular. Mở: cả hai regular |
+| Nút trên thanh | Chỉ có icon thì xếp dọc trong cột: viên kính rộng 48, cách mép 24, mỗi nút cách nhau 52; bắt đầu ở 124 khi mở, 174 khi gập. Nút có chữ ở lại trên thanh của trang |
+| Tab | Viên thuốc rộng 48, cao 50n + 12, chỉ có icon, cách mép và đáy 24; vùng chọn 44 × 58 |
+| Tiêu đề lớn | Chữ 28 Bold tại (20, 29), nội dung bắt đầu ở 82; cuộn đi cùng nội dung. Khi có nút quay lại (tại y 24) thì nằm cạnh nút |
+| `NavigationSplitView` | Mở nằm ngang vẫn chỉ hiện cột chi tiết lúc đầu |
+| Cửa sổ | Phải tạo bằng `initWithWindowScene:`. Tạo bằng `initWithFrame:` rồi mới gắn scene thì vùng an toàn khi mở là của chiều khác |
+
+## iPad
+
+Đo trên simulator iPad Pro 13" (1032 × 1376, iOS 27.3).
+
+| Mục | Số đo |
+|---|---|
+| Vùng an toàn | Trên 32, đáy 20 |
+| Tab ở trên | Kính cao 46, viền 4, chữ 17 Medium (đang chọn: Semibold, màu nhấn) đệm ngang 15,75; tab tìm kiếm chỉ có icon |
+| Thanh bên của tab | Rộng 280, hàng cao 48 |
+| Nút trên thanh | Cách mép 10 |
+| `NavigationSplitView` hai cột | Cột đầu 320; cửa sổ đứng thì lúc đầu chỉ hiện chi tiết |
+| `NavigationSplitView` ba cột | Cột đầu 280, giữa 340 và một vạch; cửa sổ ngang lúc đầu hiện hai cột cuối |
+| Cột đầu che lên trên | Khi phần còn lại hẹp hơn 450; phía sau tối 20%, chạm vào thì đóng |
+| Sheet | 580 × 660 ở giữa; bên trong có size class ngang compact |
+| Hộp xác nhận | Rộng 288 |
+| Menu | Rộng 224, bo 24, hàng 38, chữ Subheadline; nút ở nửa dưới màn hình thì menu mở lên trên |
+
+## Cuộn, giữ và căn chỉnh
+
+| Mục | Số đo |
+|---|---|
+| Thanh trên bàn phím (`.keyboard`) | Cao 48, sát trên bàn phím, cách hai bên 20; kính như thanh công cụ |
+| Giữ nút lặp, `Stepper` | 5 lần cách nhau 0,5 giây, 15 lần cách nhau 0,1 giây, sau đó 0,05 giây. Nhả tay không chạy thêm |
+| `.buttonBorderShape(.roundedRectangle)` | Bo 6, 7, 10 cho cỡ nhỏ, thường, lớn |
+| `.buttonBorderShape(.circle)` | Đường kính 25,5, 31, 47 |
+| `@ScaledMetric` | Theo tỉ lệ chiều cao dòng của kiểu chữ, làm tròn tới pixel |
+| `pinnedViews` | Đầu mục dừng cách chân mục đúng một khoảng `spacing`, rồi bị đẩy đi. Chân mục nằm ở đáy vùng an toàn |
+| Cuộn hai chiều | Kéo chéo được; nội dung nhỏ nằm ở góc trên bên trái |
+| `alignmentGuide` | Căn chỉnh tùy chỉnh đi xuyên stack con, lấy trung bình các view bên trong; `.leading`, `.top` thì không |
+| `.defaultFocus` | Không có tác dụng trên iPhone và iPad |
+| Tiếng Anh ở Việt Nam | `15 Nov 2023`, `15/11/2023, 05:13`, `12.345,6` |
+
 ## Danh sách
 
 | Thành phần | Số đo |

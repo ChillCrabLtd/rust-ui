@@ -272,6 +272,8 @@ impl App {
         }
         #[cfg(target_os = "ios")]
         {
+            let (classes, pad) = ios::size_classes(window);
+            host.set_size_classes(classes, pad);
             host.set_color_scheme(ios::color_scheme());
             host.set_accessibility_settings(ios::accessibility::settings());
         }
@@ -443,14 +445,8 @@ fn physical_size(window: &Window) -> PhysicalSize<u32> {
 
 /// The safe area's insets and the height of the on-screen keyboard, in points.
 #[cfg(target_os = "ios")]
-fn system_ui(window: &Window, size: PhysicalSize<u32>, scale: f64) -> (Insets, f64) {
-    let keyboard = ios::keyboard_height();
-    let Ok(at) = window.inner_position() else { return (Insets::ZERO, keyboard) };
-    let (outer, inner) = (window.outer_position().unwrap_or_default(), window.inner_size());
-    let (x, y) = ((at.x - outer.x) as f64, (at.y - outer.y) as f64);
-    let right = size.width as f64 - x - inner.width as f64;
-    let bottom = size.height as f64 - y - inner.height as f64;
-    (Insets::new(x / scale, y / scale, right.max(0.0) / scale, bottom.max(0.0) / scale), keyboard)
+fn system_ui(window: &Window, _: PhysicalSize<u32>, _: f64) -> (Insets, f64) {
+    (ios::safe_area(window), ios::keyboard_height(window))
 }
 #[cfg(target_os = "android")]
 fn system_ui(window: &Window, size: PhysicalSize<u32>, scale: f64) -> (Insets, f64) {
@@ -473,7 +469,13 @@ fn system_ui(_: &Window, _: PhysicalSize<u32>, _: f64) -> (Insets, f64) {
 /// The languages chosen in the system's settings, best first.
 #[cfg(not(target_os = "android"))]
 fn preferred_languages() -> Vec<Locale> {
-    sys_locale::get_locales().map(Locale).collect()
+    let languages = sys_locale::get_locales().map(Locale);
+    #[cfg(target_os = "ios")]
+    let languages = {
+        let twelve = ios::twelve_hours();
+        languages.map(move |l| l.with_twelve_hours(twelve))
+    };
+    languages.collect()
 }
 #[cfg(target_os = "android")]
 fn preferred_languages() -> Vec<Locale> {
@@ -488,7 +490,10 @@ impl ApplicationHandler for App {
             // Phone-sized on desktop, where the window is a preview of the app.
             let attributes = Window::default_attributes().with_title("rustui").with_inner_size(LogicalSize::new(402.0, 800.0));
             let attributes = if cfg!(any(target_os = "ios", target_os = "android")) { Window::default_attributes() } else { attributes };
-            let window = Arc::new(event_loop.create_window(attributes).expect("the system can open a window"));
+            let create = || event_loop.create_window(attributes).expect("the system can open a window");
+            #[cfg(target_os = "ios")]
+            let create = || ios::in_scene(create);
+            let window = Arc::new(create());
             #[cfg(target_os = "ios")]
             {
                 ios::attach_to_scene(&window);
@@ -525,6 +530,10 @@ impl ApplicationHandler for App {
             // The native window is about to be destroyed.
             self.screen.detach();
         }
+    }
+
+    fn memory_warning(&mut self, _: &ActiveEventLoop) {
+        rustui_core::views::forget_unused_images();
     }
 
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {}

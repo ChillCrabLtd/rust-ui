@@ -25,17 +25,61 @@ pub use inventory;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Locale {
     identifier: Rc<str>,
+    /// Whether the user wants hours up to 12 or up to 24, whatever is usual.
+    twelve_hours: Option<bool>,
 }
 thread_local! {
     static CURRENT: RefCell<Option<Locale>> = const { RefCell::new(None) };
 }
 #[allow(non_snake_case)]
 pub fn Locale(identifier: impl AsRef<str>) -> Locale {
-    Locale { identifier: identifier.as_ref().replace('_', "-").into() }
+    Locale { identifier: identifier.as_ref().replace('_', "-").into(), twelve_hours: None }
 }
 impl Locale {
     pub fn identifier(&self) -> &str {
         &self.identifier
+    }
+    /// The same with hours up to 12 or up to 24, as the user has set the device.
+    pub fn with_twelve_hours(self, twelve: impl Into<Option<bool>>) -> Self {
+        Locale { twelve_hours: twelve.into(), ..self }
+    }
+    fn region(&self) -> Option<&str> {
+        self.identifier.split('-').skip(1).find(|p| p.len() == 2 || p.len() == 3 && p.bytes().all(|b| b.is_ascii_digit()))
+    }
+    /// The region, if it is one where English is not usually written, so that
+    /// there is no English way of writing dates and numbers there.
+    fn foreign_region(&self) -> Option<&str> {
+        const ENGLISH: &str = "001 150 AE AG AI AS AT AU BB BE BI BM BS BW BZ CA CC CH CK CM CX CY CZ DE DG DK DM ER ES FI FJ FK FM FR GB GD GG GH GI GM GS GU GY HK HU \
+            ID IE IL IM IN IO IT JE JM KE KI KN KY LC LR LS MG MH MO MP MS MT MU MV MW MY NA NF NG NL NO NR NU NZ PG PH PK PL PN PR PT PW RO RW SB SC SD SE SG SH SI \
+            SK SL SS SX SZ TC TK TO TT TV TZ UG UM US VC VG VI VU WS ZA ZM ZW";
+        self.region().filter(|r| parts(&self.identifier).0 == "en" && !ENGLISH.split_whitespace().any(|e| e.eq_ignore_ascii_case(r)))
+    }
+    /// How to write dates: as iOS does, the British way in such a region.
+    pub(crate) fn for_dates(&self) -> icu_locale_core::Locale {
+        let base = self.foreign_region().map(|r| format!("en-GB-u-rg-{}zzzz", r.to_ascii_lowercase()));
+        let base = base.unwrap_or_else(|| self.identifier.to_string());
+        let hours = match self.twelve_hours {
+            Some(twelve) if !self.identifier.contains("-u-") => {
+                let start = if base.contains("-u-") { "" } else { "-u" };
+                // Keys are in alphabetical order.
+                let hours = if twelve { "hc-h12" } else { "hc-h23" };
+                match base.split_once("-u-") {
+                    Some((language, rest)) => format!("{language}-u-{hours}-{rest}"),
+                    None => format!("{base}{start}-{hours}"),
+                }
+            }
+            _ => base,
+        };
+        hours.parse().unwrap_or(icu_locale_core::locale!("en"))
+    }
+    /// How to write numbers: as everyone in such a region does.
+    pub(crate) fn for_numbers(&self) -> icu_locale_core::Locale {
+        let own = self.foreign_region().and_then(|r| {
+            let mut id: icu_locale_core::LanguageIdentifier = format!("und-{r}").parse().ok()?;
+            icu_locale::LocaleExpander::new_common().maximize(&mut id);
+            Some(id.into())
+        });
+        own.or_else(|| self.identifier.parse().ok()).unwrap_or(icu_locale_core::locale!("en"))
     }
     /// The language the app is shown in, for text made outside of views. Views
     /// read theirs from the environment.
@@ -60,7 +104,13 @@ impl Locale {
     /// else the language the app is written in.
     pub(crate) fn choose(preferred: &[Locale]) -> Locale {
         let supported = |l: &&Locale| registered().any(|c| l.best_of(c.languages).is_some());
-        let written_in = || Locale(registered().next().map_or("en", |c| c.languages[0]));
+        // In the user's region all the same.
+        let written_in = || {
+            let own = Locale(registered().next().map_or("en", |c| c.languages[0]));
+            let Some(first) = preferred.first() else { return own };
+            let region = first.region().filter(|_| own.region().is_none()).map(|r| Locale(format!("{}-{r}", own.identifier)));
+            region.unwrap_or(own).with_twelve_hours(first.twelve_hours)
+        };
         preferred.iter().find(supported).cloned().unwrap_or_else(written_in)
     }
 

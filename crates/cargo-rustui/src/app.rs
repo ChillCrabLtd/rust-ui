@@ -22,6 +22,8 @@ pub struct App {
     pub landscape: bool,
     /// Android's names of what the app asks for.
     pub permissions: Vec<String>,
+    /// Links that start with one of these and a colon open the app.
+    pub url_schemes: Vec<String>,
     /// Added to the Info.plist.
     pub info_plist: serde_json::Map<String, Value>,
     pub icon: Option<PathBuf>,
@@ -53,6 +55,13 @@ impl App {
         if let Some(other) = orientations.iter().find(|o| *o != "portrait" && *o != "landscape") {
             return Err(format!("unknown orientation {other:?}: use \"portrait\" and \"landscape\""));
         }
+        let url_schemes = list("url_schemes").unwrap_or_default();
+        let is_scheme = |s: &String| {
+            s.starts_with(|c: char| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+-.".contains(c))
+        };
+        if let Some(other) = url_schemes.iter().find(|s| !is_scheme(s)) {
+            return Err(format!("{other:?} cannot be a URL scheme: use small letters, digits, `+`, `-` and `.`, such as \"my-app\""));
+        }
         let dir = folder(p);
         Ok(App {
             lib: target("cdylib").ok_or(format!("{package} needs a library with crate-type = [\"cdylib\", \"rlib\"]"))?.replace('-', "_"),
@@ -65,6 +74,7 @@ impl App {
             portrait: orientations.iter().any(|o| o == "portrait"),
             landscape: orientations.iter().any(|o| o == "landscape"),
             permissions: list("permissions").unwrap_or_default(),
+            url_schemes,
             info_plist: settings["info_plist"].as_object().cloned().unwrap_or_default(),
             icon: icon(&dir, "icon.png")?,
             dark_icon: icon(&dir, "icon.dark.png")?,
@@ -163,6 +173,9 @@ mod tests {
         let fixed = json!({ "identifier": "com.example.app", "orientations": ["portrait"], "build": 7 });
         let app = App::from(&package("app", fixed), "/target".into()).unwrap();
         assert!(app.portrait && !app.landscape && app.build == 7);
+        let links = |s: &str| App::from(&package("app", json!({ "identifier": "com.example.app", "url_schemes": [s] })), "/target".into());
+        assert_eq!(links("my-app").unwrap().url_schemes, ["my-app"]);
+        assert!(links("my-app://").is_err() && links("MyApp").is_err());
         let wrong = json!({ "identifier": "com.example.app", "orientations": ["sideways"] });
         assert!(App::from(&package("app", wrong), "/target".into()).is_err());
     }

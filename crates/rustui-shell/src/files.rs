@@ -29,6 +29,28 @@ impl File {
         }
     }
 }
+fn to_toml(value: &StoredValue) -> Value {
+    match value {
+        StoredValue::Bool(v) => Value::Boolean(*v),
+        StoredValue::Int(v) => Value::Integer(*v),
+        StoredValue::Double(v) => Value::Float(*v),
+        StoredValue::String(v) => Value::String(v.clone()),
+        // Read as a list of numbers, which bytes accept.
+        StoredValue::Data(v) => Value::Array(v.iter().map(|b| Value::Integer((*b).into())).collect()),
+        StoredValue::List(v) => Value::Array(v.iter().map(to_toml).collect()),
+    }
+}
+fn from_toml(value: &Value) -> Option<StoredValue> {
+    Some(match value {
+        Value::Boolean(v) => StoredValue::Bool(*v),
+        Value::Integer(v) => StoredValue::Int(*v),
+        Value::Float(v) => StoredValue::Double(*v),
+        Value::String(v) => StoredValue::String(v.clone()),
+        Value::Array(v) => StoredValue::List(v.iter().map(from_toml).collect::<Option<_>>()?),
+        _ => return None,
+    })
+}
+
 /// The part of the file for the app or for its window.
 struct Part {
     file: Rc<File>,
@@ -36,15 +58,7 @@ struct Part {
 }
 impl KeyValueStore for Part {
     fn get(&self, key: &str) -> Option<StoredValue> {
-        let content = self.file.content.borrow();
-        Some(match content.get(self.name)?.get(key)? {
-            Value::Boolean(v) => StoredValue::Bool(*v),
-            Value::Integer(v) => StoredValue::Int(*v),
-            Value::Float(v) => StoredValue::Double(*v),
-            Value::String(v) => StoredValue::String(v.clone()),
-            Value::Array(bytes) => StoredValue::Data(bytes.iter().filter_map(|b| b.as_integer().map(|b| b as u8)).collect()),
-            _ => return None,
-        })
+        from_toml(self.file.content.borrow().get(self.name)?.get(key)?)
     }
     fn set(&self, key: &str, value: Option<&StoredValue>) {
         {
@@ -53,16 +67,7 @@ impl KeyValueStore for Part {
             let Some(part) = part.as_table_mut() else { return };
             match value {
                 None => part.remove(key),
-                Some(v) => part.insert(
-                    key.into(),
-                    match v {
-                        StoredValue::Bool(v) => Value::Boolean(*v),
-                        StoredValue::Int(v) => Value::Integer(*v),
-                        StoredValue::Double(v) => Value::Float(*v),
-                        StoredValue::String(v) => Value::String(v.clone()),
-                        StoredValue::Data(v) => Value::Array(v.iter().map(|b| Value::Integer((*b).into())).collect()),
-                    },
-                ),
+                Some(v) => part.insert(key.into(), to_toml(v)),
             };
         }
         self.file.write();
@@ -112,12 +117,14 @@ mod tests {
             AppStorage::new(Place::App, "name", String::new()).set("Lan");
             AppStorage::new(Place::App, "data", Vec::<u8>::new()).set(vec![1, 255]);
             AppStorage::new(Place::Scene, "size", 1.0).set(2.0);
+            AppStorage::new(Place::Scene, "path", Vec::<String>::new()).set(vec!["a".to_string(), "b".to_string()]);
         });
         assert!(std::fs::read_to_string(&path).unwrap().contains("name = \"Lan\""));
         run(|| {
             assert_eq!(AppStorage::new(Place::App, "name", String::new()).get(), "Lan");
             assert_eq!(AppStorage::new(Place::App, "data", Vec::<u8>::new()).get(), [1, 255]);
             assert_eq!(AppStorage::new(Place::Scene, "size", 1.0).get(), 2.0);
+            assert_eq!(AppStorage::new(Place::Scene, "path", Vec::<String>::new()).get(), ["a", "b"]);
             // Kept for the window, not for the app.
             assert_eq!(AppStorage::new(Place::App, "size", 1.0).get(), 1.0);
         });

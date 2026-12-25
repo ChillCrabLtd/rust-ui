@@ -70,7 +70,9 @@ impl App {
 /// Blue on grey, as iOS draws bordered buttons, the grey prompt of a search on glass,
 /// and white where the banner is pink.
 /// Apple's own audit has the same to say about such buttons.
-const PALE: [&str; 10] = [
+const PALE: [&str; 12] = [
+    "Zero",
+    "Ten",
     "Fruit",
     "Put it back",
     "0 likes",
@@ -146,6 +148,18 @@ const CONTENT: [&str; 13] = [
     "Groups that open",
 ];
 
+/// The pages about windows, and what is on them.
+const WINDOWS: [&str; 8] = [
+    "Two columns",
+    "Three columns",
+    "Pages that are kept",
+    "To an edge and back",
+    "Both ways at once",
+    "Titles that stay",
+    "On top of the keyboard",
+    "Hold to go on",
+];
+
 const TABS: [&str; 4] = ["Home", "Controls", "Motion", "Settings"];
 
 #[test]
@@ -184,6 +198,11 @@ fn every_screen_passes_the_audit() {
         app.open(page);
         issues.extend(app.audit(page));
     }
+    for page in WINDOWS {
+        let mut app = App::with(Snapshot::default(), || NavigationStack(showcase::pad::PadTour()));
+        app.open(page);
+        issues.extend(app.audit(page));
+    }
     issues.retain(|i| !PALE.iter().any(|name| i.contains(&format!("Contrast {name:?}"))));
     issues.retain(|i| !SMALL.iter().any(|name| i.contains(&format!("HitRegion {name:?}"))));
     assert!(issues.is_empty(), "{issues:#?}");
@@ -206,6 +225,12 @@ fn the_largest_text_stays_on_screen() {
         }
         for page in CONTENT {
             let mut app = App::with(shot(), move || NavigationStack(showcase::content::ContentTour()).environment(direction));
+            app.open(page);
+            app.nothing_sticks_out(page);
+        }
+        // The board is meant to stick out.
+        for page in WINDOWS.into_iter().filter(|p| *p != "Both ways at once") {
+            let mut app = App::with(shot(), move || NavigationStack(showcase::pad::PadTour()).environment(direction));
             app.open(page);
             app.nothing_sticks_out(page);
         }

@@ -9,6 +9,7 @@ use super::list::ListLook;
 use super::rows::{RowPlace, RowTrait, finish_row};
 use super::scroll::ScrollState;
 use super::stacks::DEFAULT_SPACING;
+use crate::accessibility::AccessCx;
 use crate::component::Late;
 use crate::element::*;
 use crate::env::Env;
@@ -85,6 +86,8 @@ pub struct Rows {
     wraps: Vec<(TypeId, Rc<dyn Element>)>,
     /// Whether sections are taken apart too.
     pub(crate) in_list: bool,
+    /// The same outside of a list, for headers that stay in sight.
+    pub(crate) in_sections: bool,
     /// Whether every row is its own segment, for content that is all built.
     pub(crate) expands: bool,
     traits: Vec<RowTrait>,
@@ -95,7 +98,20 @@ pub struct Rows {
 impl Rows {
     pub(crate) fn new(cx: &BuildCx, in_list: bool) -> Self {
         let (id, env) = (cx.id.child("rows"), cx.env.clone());
-        Rows { segments: vec![], count: 0, id, env, wraps: vec![], in_list, expands: false, traits: vec![], tag: None, group: 0, role: Role::Row }
+        Rows {
+            segments: vec![],
+            count: 0,
+            id,
+            env,
+            wraps: vec![],
+            in_list,
+            in_sections: in_list,
+            expands: false,
+            traits: vec![],
+            tag: None,
+            group: 0,
+            role: Role::Row,
+        }
     }
     pub(crate) fn locale(&self) -> crate::resource::Locale {
         self.env.locale.clone()
@@ -229,7 +245,7 @@ fn build_row(row: Row, cx: &mut BuildCx) {
         cx.out.extend(inner.into_iter().enumerate().map(|(i, n)| Node::shared(id.child((n.id, i)), element.clone(), vec![n])));
     }
     if let Some(list) = row.list {
-        let tag = row.segment.tag.clone().or_else(|| row.segment.target(row.index).map(|t| t.1));
+        let tag = row.segment.tag.clone().or_else(|| info.tag.borrow().clone()).or_else(|| row.segment.target(row.index).map(|t| t.1));
         let segment = &row.segment;
         let place = RowPlace {
             index: row.place,
@@ -273,6 +289,7 @@ struct Lazy {
     /// Rows without any view, and rows that are whole sections with a header
     /// and a footer or not.
     odd: RefCell<IdMap<Odd>>,
+    pins: RefCell<Vec<Pin>>,
     wants_layout: Cell<bool>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -354,9 +371,37 @@ fn column_widths(items: &[GridItem], spacing: f64, total: f64) -> Vec<f64> {
 
 #[derive(Clone)]
 pub(crate) enum Arrangement {
-    Stack { spacing: f64, alignment: f64 },
+    Stack { spacing: f64, alignment: f64, pinned: PinnedScrollableViews },
     Grid { items: Rc<Vec<GridItem>>, spacing: f64 },
     List(Rc<ListLook>),
+}
+
+/// Which parts of sections stay in sight while their rows scroll:
+/// `LazyVStack(pinnedViews: [.sectionHeaders])` in `ui!`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PinnedScrollableViews(u8);
+impl PinnedScrollableViews {
+    pub const SECTION_HEADERS: Self = Self(1);
+    pub const SECTION_FOOTERS: Self = Self(2);
+    fn has(self, role: Role) -> bool {
+        self.0 & if role == Role::Header { 1 } else { 2 } != 0 && role != Role::Row
+    }
+}
+impl IntoIterator for PinnedScrollableViews {
+    type Item = Self;
+    type IntoIter = std::iter::Once<Self>;
+    fn into_iter(self) -> Self::IntoIter {
+        std::iter::once(self)
+    }
+}
+/// A header or a footer that stays in sight.
+struct Pin {
+    child: usize,
+    role: Role,
+    at: f64,
+    length: f64,
+    /// How far down a header may move, or how far up a footer.
+    limit: f64,
 }
 
 /// Rows along `axis`, built as they come into view.
@@ -453,6 +498,63 @@ impl LazyEl {
         let at = self.rows.segments.partition_point(|s| s.first <= index) - 1;
         let same = self.rows.segments[..at].iter().rev().take_while(|s| s.group == segment.group);
         same.into_iter().find(|s| s.role == Role::Header).map(|s| s.first)
+    }
+    /// The footer of the section that a row is in, if it comes after the row.
+    fn footer_below(&self, index: usize) -> Option<usize> {
+        let (segment, _) = self.rows.segment(index);
+        let after = self.rows.segments.partition_point(|s| s.first <= index);
+        let same = self.rows.segments[after..].iter().take_while(|s| s.group == segment.group);
+        same.into_iter().find(|s| s.role == Role::Footer).map(|s| s.first).filter(|_| segment.role != Role::Footer)
+    }
+    /// Which of the children stay in sight, and between where they can be.
+    fn find_pins(&self, n: &Node, rows: &[Id]) -> Vec<Pin> {
+        let Arrangement::Stack { spacing, pinned, .. } = &self.arrangement else { return Vec::new() };
+        if *pinned == PinnedScrollableViews::default() {
+            return Vec::new();
+        }
+        let places: IdMap<usize> = rows.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        let mut out = Vec::new();
+        for (at, s) in self.rows.segments.iter().enumerate().filter(|(_, s)| pinned.has(s.role)) {
+            let id = self.rows.id(s.first);
+            let Some(child) = n.children.iter().position(|c| c.owners.last().copied().unwrap_or(c.id) == id).filter(|_| places.contains_key(&id)) else {
+                continue;
+            };
+            let (from, length) = (self.lazy.start(s.first), self.split(n.children[child].frame.size()).0);
+            let near = |mut others: Box<dyn Iterator<Item = &Segment> + '_>| others.find(|o| o.role != Role::Row).map(|o| (o.first, o.count));
+            let all = &self.rows.segments;
+            let limit = if s.role == Role::Header {
+                // Until its own footer or the next section.
+                let end = near(Box::new(all[at + 1..].iter())).map_or(self.rows.count, |o| o.0);
+                self.lazy.start(end) - spacing
+            } else {
+                near(Box::new(all[..at].iter().rev())).map_or(0.0, |o| self.lazy.start(o.0 + o.1))
+            };
+            out.push(Pin { child, role: s.role, at: from, length, limit });
+        }
+        out
+    }
+    /// Builds a row that is out of sight, but pinned.
+    fn build_pinned(&self, index: usize, n: &mut Node, old: &mut IdMap<Vec<Node>>, reuse: bool, across: f64, cx: &mut LayoutCx) {
+        let Arrangement::Stack { alignment, .. } = &self.arrangement else { return };
+        let (segment, i) = self.rows.segment(index);
+        let id = self.rows.id(index);
+        let nodes = old.remove(&id).unwrap_or_default();
+        let start = n.children.len();
+        if reuse {
+            n.children.extend(nodes);
+        } else {
+            let row = Row { segment: segment.clone(), index: i, list: None, place: Some(index) };
+            let late = Late { id, parent: self.owner.id, env: segment.env.clone(), old: nodes, from: n.id };
+            let mut new = cx.build(late, row, build_row);
+            new.iter_mut().for_each(|n| n.scrolled_in = true);
+            n.children.append(&mut new);
+        }
+        let (q, mut at) = (self.proposal(across), self.lazy.start(index));
+        for c in &mut n.children[start..] {
+            let (long, wide) = self.split(c.measure(q, cx));
+            c.place(self.point(at, (across - wide) * alignment), q, cx);
+            at += long;
+        }
     }
     fn follows_header(&self, before: Option<(usize, Option<Odd>)>, group: u32) -> bool {
         before.is_some_and(|(b, _)| {
@@ -551,7 +653,7 @@ impl Element for LazyEl {
                 ranges.push(start..n.children.len());
             }
             let length = match &self.arrangement {
-                Arrangement::Stack { spacing, alignment } => {
+                Arrangement::Stack { spacing, alignment, .. } => {
                     let q = self.proposal(across);
                     let mut length = 0.0;
                     for c in &mut n.children[ranges[0].clone()] {
@@ -632,6 +734,18 @@ impl Element for LazyEl {
             }
         }
 
+        if let Arrangement::Stack { pinned, .. } = &self.arrangement
+            && first < line
+        {
+            let header = self.header_above(first).filter(|i| pinned.has(Role::Header) && *i < first);
+            let footer = self.footer_below(line - 1).filter(|i| pinned.has(Role::Footer) && *i >= line);
+            for index in [header, footer].into_iter().flatten() {
+                let id = self.rows.id(index);
+                rows.push(id);
+                self.build_pinned(index, n, &mut old, had.contains(&id) && !fresh, across, cx);
+            }
+        }
+
         // Rows that are out of sight, or gone from the content.
         cx.leave(self.owner.id, n.id, old, &rows, || fresh.then(|| self.rows.ids()));
         *lazy.rows.borrow_mut() = rows;
@@ -644,6 +758,7 @@ impl Element for LazyEl {
                 look.state.shift_places(shift);
             }
         }
+        lazy.pins.replace(self.find_pins(n, &lazy.rows.borrow()));
         lazy.built.set((begin + shift, at + shift));
         lazy.more.set((first > 0, line < lines));
         lazy.lines.set((first, line));
@@ -674,7 +789,39 @@ impl Element for LazyEl {
         }
         match &self.arrangement {
             Arrangement::List(look) => look.paint_rows(n, self.scroll.as_ref(), cx),
+            Arrangement::Stack { .. } if !self.lazy.pins.borrow().is_empty() => {
+                let pins = self.lazy.pins.borrow();
+                for (_, c) in n.children.iter().enumerate().filter(|(i, _)| pins.iter().all(|p| p.child != *i)) {
+                    c.paint(cx);
+                }
+                for p in &*pins {
+                    cx.with_transform(self.pin_shift(p, (from, to)), |cx| n.children[p.child].paint(cx));
+                }
+            }
             _ => n.paint_children(cx),
+        }
+    }
+    fn child_takes_hits(&self, _: &Node, index: usize) -> bool {
+        // Those are where they are painted.
+        self.lazy.pins.borrow().iter().all(|p| p.child != index)
+    }
+    fn moved_children(&self, _: &Node) -> Vec<(usize, Affine)> {
+        let Some(visible) = self.lazy.visible.get() else { return Vec::new() };
+        self.lazy.pins.borrow().iter().map(|p| (p.child, self.pin_shift(p, visible))).collect()
+    }
+    /// In the order of the content, though pinned parts were built last.
+    fn access(&self, n: &Node, cx: &mut AccessCx) {
+        let moved = self.moved_children(n);
+        if moved.is_empty() {
+            return n.access_children(cx);
+        }
+        let mut order: Vec<usize> = (0..n.children.len()).collect();
+        order.sort_by(|a, b| {
+            self.split(n.children[*a].frame.origin().to_vec2().to_size()).0.total_cmp(&self.split(n.children[*b].frame.origin().to_vec2().to_size()).0)
+        });
+        for i in order {
+            let by = moved.iter().find(|m| m.0 == i).map_or(Affine::IDENTITY, |m| m.1);
+            cx.with_transform(by, |cx| n.access_some([i], cx));
         }
     }
     fn locate(&self, n: &Node, id: u64) -> Option<Rect> {
@@ -724,6 +871,13 @@ fn locate_in(n: &Node, id: u64) -> Option<Rect> {
     n.children.iter().find_map(|c| locate_in(c, id)).map(|r| r + inner)
 }
 impl LazyEl {
+    /// Moves a header or a footer into the visible part, without what is under
+    /// bars, as far as its section goes.
+    fn pin_shift(&self, p: &Pin, (from, to): (f64, f64)) -> Affine {
+        let (above, below) = self.scroll.as_ref().map_or((0.0, 0.0), |s| (s.inset() - s.collapsed(), s.inset_below()));
+        let now = if p.role == Role::Header { p.at.max((from + above).min(p.limit - p.length)) } else { p.at.min((to - below - p.length).max(p.limit)) };
+        Affine::translate(self.point(now - p.at, 0.0).to_vec2())
+    }
     fn ask_for_layout(&self) {
         self.lazy.wants_layout.set(true);
         self.owner.mark(Mark::Layout);
@@ -736,6 +890,7 @@ pub(crate) fn build_lazy(cx: &mut BuildCx, axis: Axis, arrangement: Arrangement,
     let lazy = cx.local(Lazy::default);
     let in_list = matches!(arrangement, Arrangement::List(_));
     let mut rows = Rows::new(cx, in_list);
+    rows.in_sections |= matches!(arrangement, Arrangement::Stack { pinned, .. } if pinned != PinnedScrollableViews::default());
     rows.with_env(|e| (e.stack, e.in_list) = (if in_list { None } else { Some(axis) }, in_list), |rows| content.rows(rows));
     // Rows are built during layout.
     lazy.rows.borrow().iter().for_each(|id| cx.keep(*id));
@@ -752,10 +907,11 @@ macro_rules! lazy_stack {
             content: C,
             spacing: f64,
             alignment: $alignment,
+            pinned: PinnedScrollableViews,
         }
         #[allow(non_snake_case)]
         pub fn $name<C: View>(content: C) -> $name<C> {
-            $name { content, spacing: DEFAULT_SPACING, alignment: $center }
+            $name { content, spacing: DEFAULT_SPACING, alignment: $center, pinned: PinnedScrollableViews::default() }
         }
         impl<C> $name<C> {
             pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
@@ -766,10 +922,15 @@ macro_rules! lazy_stack {
                 self.alignment = alignment;
                 self
             }
+            /// Keeps the headers or footers of sections in sight.
+            pub fn pinned_views(mut self, views: impl IntoIterator<Item = PinnedScrollableViews>) -> Self {
+                self.pinned = PinnedScrollableViews(views.into_iter().fold(0, |all, v| all | v.0));
+                self
+            }
         }
         component!([C: View] $name<C>, |this, cx| {
             let $a = this.alignment;
-            build_lazy(cx, $axis, Arrangement::Stack { spacing: this.spacing, alignment: $fraction }, this.content);
+            build_lazy(cx, $axis, Arrangement::Stack { spacing: this.spacing, alignment: $fraction, pinned: this.pinned }, this.content);
         });
     };
 }

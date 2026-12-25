@@ -19,16 +19,23 @@ use std::rc::{Rc, Weak};
 #[derive(Clone)]
 pub struct ScrollView<C> {
     axis: Axis,
+    /// Scrolls sideways as well.
+    both: bool,
     content: C,
     indicators: bool,
 }
 #[allow(non_snake_case)]
 pub fn ScrollView<C: View>(content: C) -> ScrollView<C> {
-    ScrollView { axis: Axis::Vertical, content, indicators: true }
+    ScrollView { axis: Axis::Vertical, both: false, content, indicators: true }
 }
 impl<C> ScrollView<C> {
-    pub fn axis(mut self, axis: Axis) -> Self {
-        self.axis = axis;
+    /// One axis, or `[Axis::Horizontal, Axis::Vertical]` for both. In `ui!`:
+    /// `ScrollView([.horizontal, .vertical])`.
+    pub fn axis(mut self, axes: impl IntoIterator<Item = Axis>) -> Self {
+        let (mut across, mut down) = (false, false);
+        axes.into_iter().for_each(|a| if a == Axis::Horizontal { across = true } else { down = true });
+        self.axis = if across && !down { Axis::Horizontal } else { Axis::Vertical };
+        self.both = across && down;
         self
     }
     pub fn shows_indicators(mut self, shows: bool) -> Self {
@@ -65,7 +72,9 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
     if let Some(reader) = &cx.env.scroll_reader {
         reader.add(&state);
     }
+    let sideways = this.both.then(|| cx.scope("sideways", |cx| cx.local(ScrollState::default)));
     let extras = Extras {
+        goal: cx.env.scroll_goal.clone(),
         margins,
         behavior: cx.env.scroll_targets,
         position: cx.env.scroll_position.clone(),
@@ -78,7 +87,7 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
     let inside = |e: &mut crate::env::Env| {
         (e.stack, e.scroll) = (Some(this.axis), Some(scroll));
         // These are for this scroll view, not for those inside it.
-        (e.content_margins, e.scroll_targets, e.scroll_position) = (Insets::ZERO, None, None);
+        (e.content_margins, e.scroll_targets, e.scroll_position, e.scroll_goal) = (Insets::ZERO, None, None, None);
         if vertical {
             e.refresh = None;
         }
@@ -89,7 +98,7 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
     let dark = cx.env.scheme == crate::style::ColorScheme::Dark;
     let backdrop = cx.env.backdrop.resolve(cx.env.look());
     let dismisses = cx.env.scroll_dismisses;
-    cx.push(ScrollEl { axis: this.axis, state, indicators: this.indicators, bar, folding, dark, backdrop, dismisses, passive: false, extras }, kids);
+    cx.push(ScrollEl { axis: this.axis, state, sideways, indicators: this.indicators, bar, folding, dark, backdrop, dismisses, passive: false, extras }, kids);
 });
 
 /// Position and momentum along one axis, in points.
@@ -131,6 +140,8 @@ pub(crate) struct ScrollState {
     landing: Cell<bool>,
     /// What the scroll position binding was last known to be.
     position: Cell<Option<u64>>,
+    /// The last [`ScrollPosition`] that it went to, by number.
+    goal: Cell<u64>,
     pub painted: Cell<bool>,
 }
 
@@ -147,10 +158,19 @@ impl ScrollTargetBehavior {
     pub const VIEW_ALIGNED: Self = Self::ViewAligned;
 }
 
-/// A view that a scroll view is to show.
+/// What a scroll view is to show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Goal {
+    /// A view, by the hash of its id.
+    View(u64),
+    Edge(Edge),
+    /// Distances from the start of the content.
+    At(Option<f64>, Option<f64>),
+}
+/// On the way there.
 #[derive(Clone, Copy)]
 struct Seek {
-    id: u64,
+    to: Goal,
     anchor: Option<UnitPoint>,
     animation: Option<Animation>,
     started: bool,
@@ -293,9 +313,9 @@ impl ScrollState {
         self.last_active.set(now());
         request_repaint();
     }
-    fn seek(&self, id: u64, anchor: Option<UnitPoint>, animation: Option<Animation>) {
+    fn seek(&self, to: Goal, anchor: Option<UnitPoint>, animation: Option<Animation>) {
         self.stop();
-        self.seeking.set(Some(Seek { id, anchor, animation, started: false }));
+        self.seeking.set(Some(Seek { to, anchor, animation, started: false }));
         request_repaint();
     }
     /// Scrolls by a little, as when something is dragged along the edge.
@@ -343,6 +363,10 @@ impl ScrollState {
     /// How far the view extends above its frame.
     pub fn inset(&self) -> f64 {
         self.insets.get().0
+    }
+    /// The same below its frame.
+    pub fn inset_below(&self) -> f64 {
+        self.insets.get().1
     }
 
     fn start_refresh(self: &Rc<Self>, refresh: &Refresh) {
@@ -466,6 +490,14 @@ impl Scroller {
         let (before, after) = (from - start, end - from - self.state.viewport.get());
         Some(if before > 0.0 { -(before / length).min(1.0) } else { (after / length).clamp(0.0, 1.0) })
     }
+    /// Whether there is more than fits.
+    pub fn is_longer(&self) -> bool {
+        self.state.max.get() > 0.0
+    }
+    /// Goes to the end at once.
+    pub fn show_end(&self) {
+        self.state.offset.set(self.state.max.get());
+    }
     /// Scrolls an area of the window into view.
     pub fn show(&self, area: Rect) {
         let r = self.to_window.inverse().transform_rect_bbox(area);
@@ -480,6 +512,8 @@ impl Scroller {
 pub(crate) struct ScrollEl {
     axis: Axis,
     state: Rc<ScrollState>,
+    /// The other way, if it scrolls along both axes.
+    sideways: Option<Rc<ScrollState>>,
     indicators: bool,
     /// The navigation bar that reacts to this view's position.
     bar: Option<Rc<super::NavInfo>>,
@@ -500,6 +534,7 @@ struct Extras {
     margins: Insets,
     behavior: Option<ScrollTargetBehavior>,
     position: Option<Rc<dyn Position>>,
+    goal: Option<Binding<ScrollPosition>>,
     refresh: Option<Rc<Refresh>>,
     spinner: [f32; 4],
     /// The sheet that a drag may move instead of the content.
@@ -512,8 +547,8 @@ impl ScrollEl {
     fn pick(&self, p: Point) -> f64 {
         if self.axis == Axis::Horizontal { p.x } else { p.y }
     }
-    /// The extent of a view with this id in the content, along the axis.
-    fn find(&self, n: &Node, id: u64) -> Option<(f64, f64)> {
+    /// Where a view with this id is in the content.
+    fn find(&self, n: &Node, id: u64) -> Option<Rect> {
         fn find(n: &Node, id: u64, outer: Vec2) -> Option<Rect> {
             let frame = n.frame + outer;
             if n.el.identity().is_some_and(|i| i.0 == id) {
@@ -525,8 +560,7 @@ impl ScrollEl {
             let inner = frame.origin().to_vec2() + n.el.child_transform(n, n.frame.size(), &[]).translation();
             n.children.iter().find_map(|c| find(c, id, inner))
         }
-        let r = find(&n.children[0], id, Vec2::ZERO)?;
-        Some((self.pick(r.origin()), self.pick(Point::new(r.x1, r.y1))))
+        find(&n.children[0], id, Vec2::ZERO)
     }
     /// The start of the target nearest to `at`, for views that align.
     fn target(&self, n: &Node, at: f64) -> Option<(f64, Option<Target>)> {
@@ -581,9 +615,38 @@ impl ScrollEl {
     fn follow_seek(&self, n: &Node) {
         let s = &self.state;
         let Some(mut seek) = s.seeking.get() else { return };
-        let Some((start, end)) = self.find(n, seek.id) else { return s.seeking.set(None) };
         let (view, (before, after), x) = (s.viewport.get(), s.margins.get(), s.offset.get());
+        let id = match seek.to {
+            Goal::View(id) => Some(id),
+            _ => None,
+        };
+        let found = id.map(|id| self.find(n, id));
+        if let Some(None) = found {
+            return s.seeking.set(None);
+        }
+        let area = found.flatten().unwrap_or_default();
+        let (start, end) = (self.pick(area.origin()), self.pick(Point::new(area.x1, area.y1)));
+        let across = self.axis == Axis::Horizontal;
+        if let Some(other) = self.sideways.as_ref().filter(|_| !seek.started) {
+            let to = match (seek.to, seek.anchor) {
+                (Goal::View(_), a) => Some(area.x0 + (area.width() - other.viewport.get()) * a.unwrap_or(Alignment::CENTER).0),
+                (Goal::At(x, _), _) => x,
+                (Goal::Edge(Edge::LEADING), _) => Some(0.0),
+                (Goal::Edge(Edge::TRAILING), _) => Some(other.max.get()),
+                _ => None,
+            };
+            if let Some(to) = to {
+                other.stop();
+                other.head_for(to, seek.animation);
+            }
+        }
         let to = match seek.anchor {
+            _ if id.is_none() => match seek.to {
+                Goal::At(x, y) => if across { x } else { y }.unwrap_or(s.offset.get()),
+                Goal::Edge(e) if e == if across { Edge::LEADING } else { Edge::TOP } => 0.0,
+                Goal::Edge(e) if e == if across { Edge::TRAILING } else { Edge::BOTTOM } => s.max.get(),
+                _ => s.offset.get(),
+            },
             Some(a) => start - before + (end - start - (view - before - after)) * self.pick(Point::new(a.0, a.1)),
             // Just far enough to be seen.
             None if start - before < x => start - before,
@@ -603,6 +666,21 @@ impl ScrollEl {
         seek.started = true;
         s.seeking.set(Some(seek));
     }
+    /// Follows a [`ScrollPosition`], which is nowhere once a finger scrolls.
+    fn follow_goal(&self, store: &Store) {
+        let Some(binding) = &self.extras.goal else { return };
+        let (s, position) = (&self.state, binding.get());
+        if position.number != s.goal.get() {
+            s.goal.set(position.number);
+            if let Some(goal) = position.goal {
+                s.seek(goal, position.anchor, position.animation.filter(|_| s.painted.get()));
+            }
+        } else if !position.by_user && (s.is_held() || self.sideways.as_ref().is_some_and(|s| s.is_held())) {
+            let binding = binding.clone();
+            let moved = ScrollPosition { goal: None, id: None, by_user: true, ..position };
+            store.noticed.borrow_mut().push(Rc::new(move || binding.set(moved.clone())));
+        }
+    }
     /// Follows the binding, and writes to it what is at the top.
     fn follow_position(&self, n: &Node, store: &Store) {
         let Some(position) = &self.extras.position else { return };
@@ -611,7 +689,7 @@ impl ScrollEl {
         if wanted != s.position.get() {
             s.position.set(wanted);
             if let Some(id) = wanted {
-                s.seek(id, Some(position.anchor()), s.painted.get().then_some(Animation::DEFAULT));
+                s.seek(Goal::View(id), Some(position.anchor()), s.painted.get().then_some(Animation::DEFAULT));
             }
         } else if s.seeking.get().is_none() && s.heading.get().is_none() {
             let anchor = self.pick(Point::new(position.anchor().0, position.anchor().1));
@@ -648,6 +726,7 @@ impl ScrollEl {
         ScrollEl {
             axis: Axis::Vertical,
             state,
+            sideways: None,
             indicators: true,
             bar: None,
             folding: None,
@@ -664,8 +743,19 @@ impl ScrollEl {
             Axis::Vertical => Vec2::new(0.0, v),
         }
     }
+    /// How far the content has moved.
+    fn scrolled(&self, rtl: bool) -> Vec2 {
+        let across = self.sideways.as_ref().map_or(0.0, |s| s.offset.get());
+        self.along(self.state.offset.get(), rtl) + Vec2::new(if rtl { -across } else { across }, 0.0)
+    }
+    /// Both ways that it scrolls.
+    fn scrollers(&self, rtl: bool, to_window: Affine) -> impl Iterator<Item = Scroller> {
+        let one = move |state: &Rc<ScrollState>, axis| Scroller { state: state.clone(), axis, rtl, to_window };
+        [Some(one(&self.state, self.axis)), self.sideways.as_ref().map(|s| one(s, Axis::Horizontal))].into_iter().flatten()
+    }
     fn child_proposal(&self, p: Proposal) -> Proposal {
         match self.axis {
+            _ if self.sideways.is_some() => Proposal { width: None, height: None },
             Axis::Horizontal => Proposal { width: None, ..p },
             Axis::Vertical => Proposal { height: None, ..p },
         }
@@ -677,6 +767,7 @@ impl Element for ScrollEl {
         let content = n.children[0].measure(self.child_proposal(p.inset(self.extras.margins)), cx) + self.extras.margins.size();
         cx.container = container;
         match self.axis {
+            _ if self.sideways.is_some() => Size::new(p.width.unwrap_or(content.width), p.height.unwrap_or(content.height)),
             Axis::Horizontal => Size::new(p.width.unwrap_or(content.width), content.height),
             Axis::Vertical => {
                 Size::new(p.width.map_or(content.width, |w| if w.is_finite() { w.max(content.width) } else { w }), p.height.unwrap_or(content.height))
@@ -690,6 +781,8 @@ impl Element for ScrollEl {
         let content = n.children[0].measure(q, cx) + margins.size();
         let (length, extent, at) = match self.axis {
             Axis::Horizontal => (size.width, content.width, Point::ZERO),
+            // As in SwiftUI, small content stays in the corner.
+            Axis::Vertical if self.sideways.is_some() => (size.height, content.height, Point::ZERO),
             Axis::Vertical => (size.height, content.height, Point::new((size.width - content.width) / 2.0, 0.0)),
         };
         let o = match self.axis {
@@ -706,33 +799,40 @@ impl Element for ScrollEl {
         if s.max.replace(max) != max && s.grabbed.get().is_none() && s.velocity.get() == 0.0 {
             s.offset.set(s.clamped(s.offset.get()));
         }
+        if let Some(s) = &self.sideways {
+            s.viewport.set(size.width);
+            let max = (content.width - size.width).max(0.0);
+            if s.max.replace(max) != max && !s.is_held() && s.velocity.get() == 0.0 {
+                s.offset.set(s.clamped(s.offset.get()));
+            }
+        }
         // Nothing inside touches the screen's edges in a fixed way.
         cx.with_safe(NOWHERE, |cx| n.children[0].place(at + Vec2::new(margins.x0, margins.y0), q, cx));
         cx.container = container;
     }
     fn child_transform(&self, n: &Node, _: Size, _: &[f64]) -> Affine {
-        Affine::translate(-self.along(self.state.offset.get(), n.rtl))
+        Affine::translate(-self.scrolled(n.rtl))
     }
     fn access(&self, n: &Node, cx: &mut AccessCx) {
         if self.passive {
             return n.access_children(cx);
         }
-        let scroller = |to_window: Affine| Scroller {
-            state: self.state.clone(),
-            axis: self.axis,
-            rtl: n.rtl,
-            to_window: to_window * self.child_transform(n, Size::ZERO, &[]),
-        };
-        cx.with_scroller(scroller, |cx| cx.container(n, ContainerKind::Scroll, |cx| n.access_children(cx)));
+        let scrollers = |to_window: Affine| self.scrollers(n.rtl, to_window * self.child_transform(n, Size::ZERO, &[]));
+        cx.with_scrollers(scrollers, |cx| cx.container(n, ContainerKind::Scroll, |cx| n.access_children(cx)));
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         if self.state.landing.take() {
             self.land(n);
         }
+        self.follow_goal(cx.store);
         self.follow_position(n, cx.store);
         self.follow_seek(n);
         self.state.painted.set(true);
         cx.animating |= self.state.step() | self.state.seeking.get().is_some();
+        if let Some(s) = &self.sideways {
+            s.landing.set(false);
+            cx.animating |= s.step();
+        }
         let offset = self.state.offset.get();
         // The first one is the outermost.
         if let Some(tab) = self.extras.tab.as_ref().filter(|t| t.scroll.borrow().upgrade().is_none()) {
@@ -756,13 +856,17 @@ impl Element for ScrollEl {
         let clip = Rect::new(0.0, -top, cx.size.width, cx.size.height + bottom);
         cx.push_clip(clip.to_path(0.1));
         self.paint_refresh(cx);
-        cx.with_transform(Affine::translate(-self.along(offset, n.rtl)), |cx| {
-            cx.scrollers.push(Scroller { state: self.state.clone(), axis: self.axis, rtl: n.rtl, to_window: cx.transform });
+        cx.with_transform(Affine::translate(-self.scrolled(n.rtl)), |cx| {
+            let around = cx.scrollers.len();
+            cx.scrollers.extend(self.scrollers(n.rtl, cx.transform));
             n.paint_children(cx);
-            cx.scrollers.pop();
+            cx.scrollers.truncate(around);
         });
         cx.pop();
-        self.paint_indicator(n.rtl, cx);
+        self.paint_indicator(&self.state, self.axis, n.rtl, cx);
+        if let Some(s) = &self.sideways {
+            self.paint_indicator(s, Axis::Horizontal, n.rtl, cx);
+        }
     }
     fn clips_hits(&self) -> bool {
         true
@@ -783,9 +887,11 @@ impl Element for ScrollEl {
         // Whether this drag moves the sheet around the content.
         let lifts = Rc::new(Cell::new(None));
         let (sheet_too, lifted) = (sheet.clone(), lifts.clone());
+        let across = self.sideways.clone().filter(|s| s.max.get() > 0.0);
+        let [across_drag, across_end, across_wheel, across_down] = std::array::from_fn(|_| across.clone());
         Some(Gesture {
             drag: Some(Drag {
-                axis: Some(axis),
+                axis: self.sideways.is_none().then_some(axis),
                 min_distance: 10.0,
                 leading_edge: None,
                 accepts: closing,
@@ -808,6 +914,7 @@ impl Element for ScrollEl {
                         return s.drag(by);
                     }
                     a.drag(by);
+                    across_drag.iter().for_each(|s| s.drag(v.translation.x * side));
                     if let Some(refresh) = &refresh
                         && a.refreshing.get().is_none()
                         && a.offset.get() <= -PULL
@@ -817,18 +924,26 @@ impl Element for ScrollEl {
                 }),
                 ended: Rc::new(move |v| match &sheet_too {
                     Some(s) if lifted.get() == Some(true) => s.release(pick(v.velocity)),
-                    _ => b.release(pick(v.velocity)),
+                    _ => {
+                        b.release(pick(v.velocity));
+                        across_end.iter().for_each(|s| s.release(v.velocity.x * side));
+                    }
                 }),
             }),
-            wheel: Some(Rc::new(move |v| c.wheel(if axis == Axis::Horizontal && v.x == 0.0 { 0.0 } else { pick(v) }))),
-            touch_down: Some(Rc::new(move || d.stop())),
+            wheel: Some(Rc::new(move |v| {
+                c.wheel(if axis == Axis::Horizontal && v.x == 0.0 { 0.0 } else { pick(v) });
+                across_wheel.iter().for_each(|s| s.wheel(v.x * side));
+            })),
+            touch_down: Some(Rc::new(move || {
+                d.stop();
+                across_down.iter().for_each(|s| s.stop());
+            })),
             ..Gesture::default()
         })
     }
 }
 impl ScrollEl {
-    fn paint_indicator(&self, rtl: bool, cx: &mut PaintCx) {
-        let s = &self.state;
+    fn paint_indicator(&self, s: &ScrollState, axis: Axis, rtl: bool, cx: &mut PaintCx) {
         let (max, view, offset) = (s.max.get(), s.viewport.get(), s.offset.get());
         let idle = now() - s.last_active.get();
         if !self.indicators || max <= 0.0 || s.last_active.get() == 0.0 || idle > 1.0 {
@@ -844,7 +959,7 @@ impl ScrollEl {
         let track = view - 6.0;
         let length = (track * view / (view + max) - past).max(8.0_f64).max(if past > 0.0 { 8.0 } else { 36.0 });
         let at = 3.0 + (track - length) * (offset / max).clamp(0.0, 1.0);
-        let r = match self.axis {
+        let r = match axis {
             Axis::Vertical => Rect::new(cx.size.width - 6.0, at, cx.size.width - 3.0, at + length),
             Axis::Horizontal => Rect::new(at, cx.size.height - 6.0, at + length, cx.size.height - 3.0),
         };
@@ -920,6 +1035,91 @@ component!([V: View, T: Hash + Clone + 'static] WithPosition<V, T>, |this, cx| {
     cx.with_env(|e| (e.scroll_position, e.scroll_ids) = (Some(position), true), |cx| this.content.build(cx));
 });
 
+/// Where a scroll view is to go: an edge, a view or a point. Keep it in a state,
+/// and give that to `.scrollPosition($position)`:
+/// `self.position.update(|p| p.scroll_to_edge(Edge::TOP))`.
+///
+/// It says what code asked for last, and nothing once a finger has scrolled.
+#[derive(Clone, Default)]
+pub struct ScrollPosition {
+    goal: Option<Goal>,
+    id: Option<Rc<dyn Any>>,
+    anchor: Option<UnitPoint>,
+    animation: Option<Animation>,
+    by_user: bool,
+    /// Tells apart going to the same place twice.
+    number: u64,
+}
+impl PartialEq for ScrollPosition {
+    fn eq(&self, other: &Self) -> bool {
+        (self.number, self.by_user) == (other.number, other.by_user)
+    }
+}
+impl ScrollPosition {
+    /// Starts at an edge: `#[state(ScrollPosition::at_edge(Edge::BOTTOM))]`.
+    pub fn at_edge(edge: Edge) -> Self {
+        let mut position = Self::default();
+        position.scroll_to_edge(edge);
+        position
+    }
+    /// Starts with a view, at `anchor` of the scroll view.
+    pub fn at_view(id: impl Hash + 'static, anchor: impl Into<Option<UnitPoint>>) -> Self {
+        let mut position = Self::default();
+        position.scroll_to_id(id, anchor);
+        position
+    }
+    pub fn at_point(x: impl Into<f64>, y: impl Into<f64>) -> Self {
+        let mut position = Self::default();
+        position.scroll_to_point(x, y);
+        position
+    }
+    fn go(&mut self, goal: Goal) {
+        thread_local! {
+            static NEXT: Cell<u64> = const { Cell::new(1) };
+        }
+        let animation = crate::state::current_animation();
+        *self = ScrollPosition { goal: Some(goal), animation, number: NEXT.replace(NEXT.get() + 1), ..Self::default() };
+    }
+    /// It animates inside [`with_animation`](crate::state::with_animation).
+    pub fn scroll_to_edge(&mut self, edge: Edge) {
+        self.go(Goal::Edge(edge));
+    }
+    /// Goes to the view with this `.id(..)`, or the row that `ForEach` makes for
+    /// this item: at `anchor`, or with `None` just far enough to see it.
+    pub fn scroll_to_id(&mut self, id: impl Hash + 'static, anchor: impl Into<Option<UnitPoint>>) {
+        self.go(Goal::View(hash_of(&id)));
+        (self.id, self.anchor) = (Some(Rc::new(id) as Rc<dyn Any>), anchor.into());
+    }
+    pub fn scroll_to_x(&mut self, x: impl Into<f64>) {
+        self.go(Goal::At(Some(x.into()), None));
+    }
+    pub fn scroll_to_y(&mut self, y: impl Into<f64>) {
+        self.go(Goal::At(None, Some(y.into())));
+    }
+    pub fn scroll_to_point(&mut self, x: impl Into<f64>, y: impl Into<f64>) {
+        self.go(Goal::At(Some(x.into()), Some(y.into())));
+    }
+    /// Whether a finger has scrolled since.
+    pub fn is_positioned_by_user(&self) -> bool {
+        self.by_user
+    }
+    /// The edge that code asked for.
+    pub fn edge(&self) -> Option<Edge> {
+        if let Some(Goal::Edge(e)) = self.goal { Some(e) } else { None }
+    }
+    /// The view that code asked for.
+    pub fn view_id<T: Clone + 'static>(&self) -> Option<T> {
+        self.id.as_ref()?.downcast_ref().cloned()
+    }
+}
+#[derive(Clone)]
+pub(crate) struct WithGoal<V>(pub V, pub Binding<ScrollPosition>);
+component!([V: View] WithGoal<V>, |this, cx| {
+    // Runs again when it changes, so that a frame is drawn.
+    this.1.get();
+    cx.with_env(|e| (e.scroll_goal, e.scroll_ids) = (Some(this.1), true), |cx| this.0.build(cx));
+});
+
 /// Scrolls the scroll views in a [`ScrollViewReader`].
 #[derive(Clone, Default)]
 pub struct ScrollViewProxy(Rc<RefCell<Vec<Weak<ScrollState>>>>);
@@ -937,7 +1137,7 @@ impl ScrollViewProxy {
     pub fn scroll_to(&self, id: impl Hash, anchor: impl Into<Option<UnitPoint>>) {
         let (id, anchor) = (hash_of(&id), anchor.into());
         for s in self.0.borrow().iter().filter_map(Weak::upgrade) {
-            s.seek(id, anchor, crate::state::current_animation());
+            s.seek(Goal::View(id), anchor, crate::state::current_animation());
         }
     }
     pub(crate) fn same(&self, other: &Self) -> bool {

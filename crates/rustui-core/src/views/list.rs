@@ -99,6 +99,11 @@ pub struct ListSelection {
     pub(super) holds: Rc<dyn Fn(&dyn Any) -> bool>,
     pub(super) choose: Rc<dyn Fn(&dyn Any)>,
     pub(super) many: bool,
+    /// Whether rows can stand for a value like this.
+    takes: fn(&dyn Any) -> bool,
+    /// Whether anything is selected, and how to change that.
+    pub(super) is_empty: Rc<dyn Fn() -> bool>,
+    pub(super) clear: Rc<dyn Fn()>,
     /// Compares with another one.
     same: Rc<dyn Fn(&dyn Any) -> bool>,
     source: Rc<dyn Any>,
@@ -109,17 +114,23 @@ impl PartialEq for ListSelection {
     }
 }
 impl ListSelection {
-    fn new<S: Clone + 'static>(
+    fn new<S: Clone + Default + 'static>(
         binding: Binding<S>,
         many: bool,
+        takes: fn(&dyn Any) -> bool,
+        is_empty: impl Fn(&S) -> bool + 'static,
         holds: impl Fn(&S, &dyn Any) -> bool + 'static,
         choose: impl Fn(&mut S, &dyn Any) + 'static,
     ) -> Self {
         let (read, write, mine) = (binding.clone(), binding.clone(), binding.clone());
+        let (seen, clear) = (binding.clone(), binding.clone());
         ListSelection {
             holds: Rc::new(move |v| holds(&read.get(), v)),
             choose: Rc::new(move |v| write.update(|s| choose(s, v))),
             many,
+            takes,
+            is_empty: Rc::new(move || is_empty(&seen.get())),
+            clear: Rc::new(move || clear.set(S::default())),
             same: Rc::new(move |other| other.downcast_ref::<Binding<S>>().is_some_and(|o| mine.same_source(o))),
             source: Rc::new(binding),
         }
@@ -135,7 +146,7 @@ impl<T: Clone + Eq + Hash + 'static> IntoSelection for Binding<HashSet<T>> {
                 s.insert(v.clone());
             }
         };
-        ListSelection::new(self, true, holds, choose)
+        ListSelection::new(self, true, |v| v.is::<T>(), HashSet::is_empty, holds, choose)
     }
 }
 impl<T: Clone + PartialEq + 'static> IntoSelection for Binding<Option<T>> {
@@ -146,7 +157,7 @@ impl<T: Clone + PartialEq + 'static> IntoSelection for Binding<Option<T>> {
                 *s = Some(v.clone());
             }
         };
-        ListSelection::new(self, false, holds, choose)
+        ListSelection::new(self, false, |v| v.is::<T>(), Option::is_none, holds, choose)
     }
 }
 impl<S: Clone + 'static> IntoSelection for State<S>
@@ -187,11 +198,26 @@ impl<C> List<C> {
     }
 }
 primitive!([C: View] List<C>, |this, cx| {
-    let color = if cx.env.list_style == ListStyle::Plain { Color::SYSTEM_BACKGROUND } else { Color::GROUPED_BACKGROUND };
-    let color = if cx.env.list_style == ListStyle::Plain && cx.env.in_sheet { cx.env.backdrop } else { color };
+    // In the columns of a split view it looks like the column.
+    let place = cx.env.split.clone();
+    let style = match (cx.env.list_style, &place) {
+        (ListStyle::Automatic, Some(p)) if p.is_pane() => ListStyle::Sidebar,
+        (ListStyle::Automatic, Some(p)) if p.column == NavigationSplitViewColumn::Content => ListStyle::Plain,
+        (style, _) => style,
+    };
+    let is_pane = style == ListStyle::Sidebar && place.as_ref().is_some_and(|p| p.is_pane());
+    let color = match style {
+        _ if is_pane => Color::CLEAR,
+        ListStyle::Plain if cx.env.in_sheet => cx.env.backdrop,
+        ListStyle::Plain => Color::SYSTEM_BACKGROUND,
+        _ => Color::GROUPED_BACKGROUND,
+    };
+    if let (Some(place), Some(s)) = (place, this.selection.clone().filter(|s| !s.many)) {
+        place.selects(Rc::new(move || !(s.is_empty)()), s.clear);
+    }
     let backdrop = Backdrop { color, sheet: cx.env.sheet.clone() };
     let list = ScrollView(ListContent(this.content, this.selection)).background(backdrop);
-    cx.with_env(|e| e.backdrop = color, |cx| list.build(cx));
+    cx.with_env(|e| (e.backdrop, e.list_style) = (color, style), |cx| list.build(cx));
 });
 
 /// The colour behind a list, which lets a sheet that is a pane of glass through.
@@ -283,6 +309,10 @@ pub(crate) struct ListLook {
     edge: Option<[f32; 4]>,
     pub(super) swiped: [f32; 4],
     pub(super) selected: [f32; 4],
+    /// Its rows are on the pane of a sidebar, without cards.
+    pub(super) pane: bool,
+    /// The column of a split view it is in.
+    pub(super) place: Option<Rc<SplitPlace>>,
     pub(super) page: [f32; 4],
     pub(super) selection: Option<ListSelection>,
     pub(super) sheet: Option<Rc<SheetState>>,
@@ -295,6 +325,8 @@ impl PartialEq for ListLook {
             a.as_ref().map(Rc::as_ptr) == b.as_ref().map(Rc::as_ptr)
         }
         (self.style, self.top, self.card, self.page, self.separator, self.edge) == (o.style, o.top, o.card, o.page, o.separator, o.edge)
+            && self.pane == o.pane
+            && same(&self.place, &o.place)
             && self.selection == o.selection
             && same(&self.sheet, &o.sheet)
             && same(&self.nav, &o.nav)
@@ -305,22 +337,30 @@ impl ListLook {
     fn new(cx: &BuildCx, top: f64, selection: Option<ListSelection>, state: Rc<ListState>) -> Self {
         let (scheme, style) = (cx.env.look(), cx.env.list_style);
         let plain = style == ListStyle::Plain;
+        let place = cx.env.split.clone();
+        let pane = style == ListStyle::Sidebar && place.as_ref().is_some_and(|p| p.is_pane());
         let gray = |light, dark| Color::light_dark(Color::hex(light), Color::hex(dark)).resolve(scheme);
         ListLook {
             style,
             top,
-            card: if plain { Color::CLEAR } else { Color::SECONDARY_GROUPED_BACKGROUND }.resolve(scheme),
-            glass_card: if plain { Color::CLEAR } else { Color::SECONDARY_FILL }.resolve(scheme),
+            card: if plain || pane { Color::CLEAR } else { Color::SECONDARY_GROUPED_BACKGROUND }.resolve(scheme),
+            glass_card: if plain || pane { Color::CLEAR } else { Color::SECONDARY_FILL }.resolve(scheme),
             separator: Color::SEPARATOR.resolve(scheme),
             edge: super::navigation::edge_line(scheme),
             swiped: gray(0xE5E5EA, 0x2C2C2E),
-            selected: gray(0xD1D1D6, 0x3A3A3C),
+            selected: if pane { Color::light_dark(Color::BLACK.opacity(0.085), Color::WHITE.opacity(0.13)).resolve(scheme) } else { gray(0xD1D1D6, 0x3A3A3C) },
+            pane,
+            place,
             page: cx.env.backdrop.resolve(scheme),
             selection,
             sheet: cx.env.sheet.clone(),
             nav: cx.env.nav.as_ref().map(|n| n.info.clone()),
             state,
         }
+    }
+    /// Whether a value like this can be selected by tapping its row.
+    pub(super) fn selects(&self, value: &dyn Any) -> bool {
+        self.selection.as_ref().is_some_and(|s| (s.takes)(value))
     }
     pub fn pins_headers(&self) -> bool {
         self.style == ListStyle::Plain
@@ -334,7 +374,11 @@ impl ListLook {
     }
     /// Space between the edge of a row and its text.
     pub(super) fn padding(&self, width: f64) -> f64 {
-        if self.inset() { INSET } else { super::navigation::page_margin(width) }
+        match () {
+            _ if self.inset() => INSET,
+            _ if self.place.as_ref().is_some_and(|p| p.is_middle()) => 24.0,
+            _ => super::navigation::page_margin(width),
+        }
     }
     /// Space below the last row.
     pub fn bottom(&self) -> f64 {
@@ -523,9 +567,9 @@ impl<C: View> View for Section<C> {
         }
         let Some(look) = cx.env.list.clone() else {
             // Outside a list it only groups.
-            cx.scope("header", |cx| self.header.map(|h| Heading(h, false)).build(cx));
+            cx.scope("header", |cx| self.header.build(cx));
             cx.scope("rows", |cx| self.content.build(cx));
-            return cx.scope("footer", |cx| self.footer.map(|f| Heading(f, true)).build(cx));
+            return cx.scope("footer", |cx| self.footer.build(cx));
         };
         // It is part of a view that is one row, so all of it is built.
         let parts = |cx: &mut BuildCx, key: &str, view: Option<Heading>| cx.with_env(|e| e.in_list = false, |cx| cx.collect(key, |cx| view.build(cx)));
@@ -540,10 +584,19 @@ impl<C: View> View for Section<C> {
         cx.push(el, children);
     }
     fn rows(self, to: &mut Rows) {
-        if !to.in_list {
+        if !to.in_sections {
             return to.one(self);
         }
         to.start_group();
+        if !to.in_list {
+            let part = |to: &mut Rows, key: &str, role: Role, view: Option<AnyView>| {
+                view.into_iter().for_each(|v| to.scope(key, |to| to.with_role(role, |to| to.one(v))));
+            };
+            part(to, "header", Role::Header, self.header);
+            to.scope("rows", |to| self.content.rows(to));
+            part(to, "footer", Role::Footer, self.footer);
+            return to.start_group();
+        }
         if let Some(h) = self.header {
             let header = |to: &mut Rows| to.with_env(|e| e.in_list = false, |to| to.one(Heading(h, false)));
             to.scope("header", |to| to.with_role(Role::Header, header));

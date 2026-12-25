@@ -177,6 +177,10 @@ impl Element for Padding {
         let s = n.children[0].measure(Proposal::exact(size).inset(self.0), cx);
         self.0.y0 + n.children[0].first_baseline(s, cx)
     }
+    fn deep_guide(&self, n: &Node, a: HorizontalAlignment, size: Size, p: Proposal, cx: &mut LayoutCx) -> Option<f64> {
+        let inner = (size.to_vec2() - self.0.size().to_vec2()).to_size();
+        Some(self.0.x0 + n.children[0].deep_guide(a, inner, p.inset(self.0), cx)?)
+    }
     fn is_modifier(&self) -> bool {
         true
     }
@@ -1047,6 +1051,10 @@ pub trait ViewExt: View {
         button_style(style: ButtonStyle) |e| e.button_style = style;
         picker_style(style: PickerStyle) |e| e.picker_style = style;
         control_size(size: ControlSize) |e| e.control_size = size;
+        /// The outline of buttons with a border, or of glass.
+        button_border_shape(shape: super::ButtonBorderShape) |e| e.button_border_shape = shape;
+        /// Decides whether holding a button runs its action again and again.
+        button_repeat_behavior(behavior: super::ButtonRepeatBehavior) |e| e.button_repeat_behavior = behavior;
         toggle_style(style: ToggleStyle) |e| e.toggle_style = style;
         label_style(style: LabelStyle) |e| e.label_style = style;
         progress_view_style(style: ProgressViewStyle) |e| e.progress_view_style = style;
@@ -1054,6 +1062,11 @@ pub trait ViewExt: View {
         date_picker_style(style: DatePickerStyle) |e| e.date_picker_style = style;
         list_style(style: ListStyle) |e| e.list_style = style;
         tab_view_style(style: TabViewStyle) |e| e.tab_view_style = style;
+        /// Decides in which order the rows of a menu are.
+        menu_order(order: super::MenuOrder) |e| e.menu_order = order;
+        /// Decides whether the columns of a [`NavigationSplitView`] push the last
+        /// one aside or cover it.
+        navigation_split_view_style(style: super::NavigationSplitViewStyle) |e| e.split_style = style;
         /// Leaves out the labels of controls that are next to them.
         labels_hidden() |e| e.labels_hidden = true;
         /// Sets the text size, or a range such as `..=.xxxLarge` that the
@@ -1258,6 +1271,19 @@ pub trait ViewExt: View {
         let action = Rc::new(action);
         self.hook(move |cx| cx.scope("disappear", |cx| cx.on_disappear(action)))
     }
+    /// Runs when the app is opened with an address: a link of a scheme or a
+    /// domain that belongs to the app. In `ui!`: `.onOpenURL { |url| .. }`.
+    fn on_open_url(self, action: impl Fn(String) + 'static) -> impl View {
+        let action: Rc<dyn Fn(String)> = Rc::new(action);
+        self.hook(move |cx| {
+            cx.scope("open url", |cx| {
+                let own = cx.local(crate::element::UrlAction::default);
+                if own.replace(Some(action)).is_none() {
+                    cx.store.open_url.push(Rc::downgrade(&own));
+                }
+            })
+        })
+    }
     /// Runs asynchronous work from when the view appears until it is done or the
     /// view disappears. In `ui!`: `.task { self.items = load().await }`.
     ///
@@ -1364,6 +1390,11 @@ pub trait ViewExt: View {
     fn scroll_position_anchor<T: Hash + Clone + 'static>(self, id: impl Into<Binding<Option<T>>>, anchor: UnitPoint) -> impl View {
         scroll::WithPosition { content: self, binding: id.into(), anchor }
     }
+    /// Lets code scroll the scroll view inside to an edge, a view or a point. In
+    /// `ui!`: `.scrollPosition($position)`.
+    fn scroll_position_goal(self, position: impl Into<Binding<super::ScrollPosition>>) -> impl View {
+        scroll::WithGoal(self, position.into())
+    }
     /// Space around the content of the scroll views inside.
     fn content_margins(self, margins: impl IntoPadding) -> impl View {
         let margins = margins.into_insets();
@@ -1457,6 +1488,11 @@ pub trait ViewExt: View {
 
     // Containers
 
+    /// Sets the width of the column of a split view that this is in. In `ui!` also
+    /// `.navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 320)`.
+    fn navigation_split_view_column_width(self, width: impl Into<f64>) -> impl View {
+        super::split::ColumnWidth(self, width.into())
+    }
     fn navigation_title(self, title: impl Into<LocalizedStringResource>) -> impl View {
         let title = title.into();
         self.hook(move |cx| {
@@ -1542,7 +1578,8 @@ pub trait ViewExt: View {
         let (title, icon) = (title.into(), icon.into());
         self.hook(move |cx| {
             let title = title.plain(&cx.env.locale);
-            cx.tell_tab(TabItem { title, icon, searches: false, badge: None });
+            let section = cx.env.tab_section.clone();
+            cx.tell_tab(TabItem { title, icon, searches: false, badge: None, section });
         })
     }
     /// Shows `content` over the screen while `is_presented` is true.
@@ -1662,7 +1699,12 @@ pub trait ViewExt: View {
     }
     /// Shows a menu when this view is held.
     fn context_menu(self, items: impl View) -> impl View {
-        popups::context_menu(self, items)
+        popups::context_menu(self, items, None)
+    }
+    /// The same, with another view in place of this one while the menu is open.
+    /// In `ui!`: `.contextMenu { items } preview: { view }`.
+    fn context_menu_with_preview(self, items: impl View, preview: impl View) -> impl View {
+        popups::context_menu(self, items, Some(AnyView::new(preview)))
     }
     /// Shows a modal alert. Any button closes it.
     fn alert(

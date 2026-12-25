@@ -6,7 +6,7 @@ use super::*;
 use crate::accessibility::{AccessCx, ContainerKind};
 use crate::animation::Animation;
 use crate::element::{set_focus, *};
-use crate::env::{Dismiss, Rows};
+use crate::env::{Dismiss, Rows, UserInterfaceSizeClass};
 use crate::geometry::*;
 use crate::resource::{Locale, LocalizedStringResource, spoken};
 use crate::state::{Binding, Mark, Scope, request_repaint};
@@ -35,9 +35,13 @@ impl PresentationDetent {
     pub fn fraction(fraction: impl Into<f64>) -> Self {
         Self::Fraction(fraction.into())
     }
-    /// Where the top of the sheet is in a window of this height.
-    fn top(self, highest: f64, height: f64, safe_bottom: f64) -> f64 {
+    /// Where the top of the sheet is in a window of this height. The sheets of
+    /// an iPad stay above its bottom edge.
+    fn top(self, highest: f64, height: f64, safe_bottom: f64, form: bool) -> f64 {
         match self {
+            Self::Medium if form => safe_bottom - (safe_bottom - highest) * 0.56,
+            Self::Fraction(f) if form => safe_bottom - (safe_bottom - highest) * f.clamp(0.0, 1.0),
+            Self::Height(h) if form => (safe_bottom - h).max(highest),
             Self::Large => highest,
             Self::Medium => height * 0.475,
             Self::Fraction(f) => height - (height - highest) * f.clamp(0.0, 1.0),
@@ -81,6 +85,8 @@ impl Visibility {
 
 /// Corner radius of sheets.
 const CORNER: f64 = 38.0;
+/// The size of a sheet on an iPad.
+const FORM: Size = Size::new(580.0, 660.0);
 /// Space around a sheet that does not fill the screen.
 const FLOAT: f64 = 8.0;
 
@@ -152,6 +158,8 @@ pub(crate) struct SheetState {
     limits: Cell<(f64, f64)>,
     /// Whether it was on screen when it was built last.
     was_open: Cell<bool>,
+    /// It floats in the middle of an iPad, in the size of a form.
+    form: Cell<bool>,
 }
 impl SheetState {
     fn new(binding: Binding<bool>, cover: bool) -> Self {
@@ -169,6 +177,7 @@ impl SheetState {
             grabbed: Cell::default(),
             limits: Cell::default(),
             was_open: Cell::default(),
+            form: Cell::default(),
         }
     }
     pub fn ask_for(&self, detents: &[PresentationDetent], selection: Option<&Binding<PresentationDetent>>) {
@@ -292,9 +301,14 @@ pub(crate) fn build_sheet(cx: &mut BuildCx, cover: bool, binding: Binding<bool>,
     let mut env = cx.env.detached(Dismiss(Some(Rc::new(move || binding.set(false)))));
     let background = if cover { Color::SYSTEM_BACKGROUND } else { Color::light_dark(Color::SYSTEM_BACKGROUND, Color::SECONDARY_SYSTEM_BACKGROUND) };
     (env.sheet, env.in_sheet, env.backdrop) = (Some(state.clone()), !cover, background);
+    state.form.set(!cover && env.pad && env.window.horizontal == UserInterfaceSizeClass::Regular);
+    if !cover {
+        env.room.horizontal = UserInterfaceSizeClass::Compact;
+    }
     let outer = std::mem::replace(&mut cx.env, Rc::new(env));
     let kids = cx.collect("sheet", |cx| super::VStack(content()).build(cx));
     cx.env = outer;
+    let centred = state.form.get() && state.detents.borrow().is_empty();
     if state.detents.borrow().is_empty() {
         state.detents.borrow_mut().push(PresentationDetent::Large);
     }
@@ -305,6 +319,7 @@ pub(crate) fn build_sheet(cx: &mut BuildCx, cover: bool, binding: Binding<bool>,
     let scheme = cx.env.look();
     let el = SheetEl {
         state,
+        centred,
         panel: Cell::new(Rect::ZERO),
         background: background.resolve(scheme),
         glass: Look { shadow: false, ..Look::frosted(scheme) },
@@ -343,6 +358,8 @@ pub(crate) fn build_item_sheet<T: Clone + 'static>(
 
 struct SheetEl {
     state: Rc<SheetState>,
+    /// In the middle of the window rather than at its bottom.
+    centred: bool,
     panel: Cell<Rect>,
     glass: Look,
     background: [f32; 4],
@@ -394,10 +411,14 @@ impl Element for SheetEl {
         if state.cover {
             return self.place_cover(n, size, cx);
         }
-        let highest = cx.safe.y0.max(10.0);
+        let form = state.form.get();
         // The keyboard lifts the content, not the sheet.
         let bottom = cx.safe.y1 + cx.keyboard;
-        let mut tops: Vec<_> = state.detents.borrow().iter().map(|d| (d.top(highest, size.height, bottom), *d)).collect();
+        let top = cx.safe.y0.max(10.0);
+        let tall = FORM.height.min(bottom - top);
+        // One in the middle moves up, though.
+        let highest = if self.centred { ((size.height - tall) / 2.0).min(cx.safe.y1 - FLOAT - tall).max(top) } else { top };
+        let mut tops: Vec<_> = state.detents.borrow().iter().map(|d| (d.top(highest, size.height, bottom, form), *d)).collect();
         tops.sort_by(|a, b| a.0.total_cmp(&b.0));
         let same = *state.tops.borrow() == tops && state.limits.get() == (highest, size.height);
         // Opens at the lowest.
@@ -413,7 +434,13 @@ impl Element for SheetEl {
             _ => state.at.set(Some(Tween::at(rest))),
         }
         let float = FLOAT * (1.0 - state.solidity());
-        let panel = Rect::new(float, state.top().min(state.lowest()), size.width - float, size.height - float);
+        let at = state.top().min(state.lowest());
+        let panel = if form {
+            let side = ((size.width - FORM.width) / 2.0).max(FLOAT);
+            Rect::new(side, at, size.width - side, if self.centred { at + tall } else { bottom.min(size.height - FLOAT) })
+        } else {
+            Rect::new(float, at, size.width - float, size.height - float)
+        };
         self.panel.set(panel);
         let safe = cx.safe.intersect(panel);
         let full = std::mem::replace(&mut cx.full, panel);
@@ -449,8 +476,14 @@ impl Element for SheetEl {
         cx.fill_rect(cx.bounds(), [0.0, 0.0, 0.0, dim as f32]);
         cx.with_transform(Affine::translate((0.0, shift)), |cx| {
             let solid_part = state.solidity();
+            let form = state.form.get();
+            if form {
+                cx.shadow(panel, CORNER, 80.0, [0.0, 0.0, 0.0, 0.12 * p.min(1.0) as f32]);
+            }
             let shape = if solid_part < 1.0 {
                 cx.glass(self.glass, panel, CORNER, None);
+                smooth_rect(panel, [CORNER; 4])
+            } else if form {
                 smooth_rect(panel, [CORNER; 4])
             } else {
                 smooth_rect(Rect { y1: panel.y1 + 60.0, ..panel }, [CORNER, CORNER, 0.0, 0.0])
@@ -494,7 +527,7 @@ impl Element for SheetEl {
         let (tapped, changed, ended, panel) = (self.state.clone(), self.state.clone(), self.state.clone(), self.panel.get());
         Some(Gesture {
             tap: Some(Rc::new(move |p| {
-                if p.y < panel.y0 && !tapped.locked.get() {
+                if !panel.contains(p) && !tapped.locked.get() {
                     let binding = tapped.binding.borrow().clone();
                     binding.set(false);
                 }
@@ -552,10 +585,14 @@ impl AlertButton {
 }
 
 /// The title, message and buttons of an alert or dialog.
-pub(crate) fn dialog(title: LocalizedStringResource, message: impl View, actions: impl View, stacked: bool) -> impl View {
+/// It is in the middle of a dialog on an iPad.
+pub(crate) fn dialog(title: LocalizedStringResource, message: impl View, actions: impl View, stacked: bool, middle: bool) -> impl View {
     let message = Optional(message).font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY);
-    let heading = VStack((Text(title).font(Font::HEADLINE), message)).alignment(HorizontalAlignment::LEADING).spacing(7.0);
-    let heading = heading.frame(Frame::new().max_width(f64::INFINITY).alignment(Alignment::LEADING)).padding((Edge::HORIZONTAL, 14.0));
+    let (font, side, at) =
+        if middle { (Font::BODY, HorizontalAlignment::CENTER, Alignment::CENTER) } else { (Font::HEADLINE, HorizontalAlignment::LEADING, Alignment::LEADING) };
+    let heading = VStack((Text(title).font(font), message)).alignment(side).spacing(7.0);
+    let heading = heading.multiline_text_alignment(if middle { TextAlignment::Center } else { TextAlignment::Leading });
+    let heading = heading.frame(Frame::new().max_width(f64::INFINITY).alignment(at)).padding((Edge::HORIZONTAL, 14.0));
     VStack((heading, Actions { content: actions, stacked })).spacing(19.0).padding(16.0).padding((Edge::TOP, 7.7))
 }
 
@@ -623,10 +660,10 @@ pub(crate) fn build_alert(cx: &mut BuildCx, binding: Binding<bool>, title: Local
     }
     // Large text gets most of the screen, a line for each button, and scrolls.
     let panel = if cx.env.settings.dynamic_type_size.is_accessibility_size() {
-        let content = ScrollView(dialog(title, message, actions, true)).frame(Frame::new().max_width(370));
+        let content = ScrollView(dialog(title, message, actions, true, false)).frame(Frame::new().max_width(370));
         AnyView::new(GlassPanel(content).padding((Edge::HORIZONTAL, 12.0)))
     } else {
-        AnyView::new(GlassPanel(dialog(title, message, actions, false).frame(Frame::new().width(320))))
+        AnyView::new(GlassPanel(dialog(title, message, actions, false, false).frame(Frame::new().width(320))))
     };
     let mut env = cx.env.detached(Dismiss(None));
     let close: Rc<dyn Fn()> = Rc::new(move || binding.set(false));

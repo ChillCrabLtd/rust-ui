@@ -1,5 +1,6 @@
 //! Groups that open and close, and trees made of them.
 
+use super::accessibility::opens;
 use super::*;
 use crate::animation::Animation;
 use crate::element::*;
@@ -78,10 +79,11 @@ component!([L: View] Title<L>, |this, cx| {
     let switch = move || with_animation(Animation::DEFAULT, || expanded.set(!expanded.get()));
     let label = HStack((this.label, Spacer(), arrow));
     if this.in_list {
-        Button(label, switch).button_style(ButtonStyle::Plain).build(cx);
+        opens(Button(label, switch).button_style(ButtonStyle::Plain), open).build(cx);
     } else {
         let tint = cx.env.tint;
-        Button(label.padding((Edge::VERTICAL, 4.0)).foreground_style(tint), switch).button_style(ButtonStyle::Plain).build(cx);
+        let label = label.padding((Edge::VERTICAL, 4.0)).foreground_style(tint);
+        opens(Button(label, switch).button_style(ButtonStyle::Plain), open).build(cx);
     }
 });
 

@@ -137,3 +137,17 @@ fn an_app_is_described_for_people_and_programs() {
     assert!(json.starts_with(r#"[{"kind":"element","label":"Add \"2\"","hint":"Goes up","traits":["is_button"],"frame":["#), "{json}");
     assert!(json.ends_with("]}]"), "{json}");
 }
+
+#[test]
+fn a_button_with_several_texts_is_found_by_the_first() {
+    let mut app = TestApp::new(|| {
+        ui! {
+            VStack {
+                Button {} label: { VStack { Text("Windows") Text("Columns on iPad") } }
+                Button("Windows of glass") {}
+            }
+        }
+    });
+    assert_eq!(app.find("Windows").unwrap().label, "Windows, Columns on iPad");
+    assert!(app.find("Window").is_none() && app.find("Columns on iPad").is_none());
+}

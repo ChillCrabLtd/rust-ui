@@ -166,7 +166,7 @@ macro_rules! fields {
 fields!(YMD, YM, M, MD, E, MDE, T);
 
 fn preferences(locale: &Locale) -> DateTimeFormatterPreferences {
-    locale.identifier().parse::<icu_locale_core::Locale>().unwrap_or(icu_locale_core::locale!("en")).into()
+    locale.for_dates().into()
 }
 
 /// How a language arranges dates and times.
@@ -187,7 +187,7 @@ pub(crate) enum Part {
 }
 impl Conventions {
     pub fn of(locale: &Locale) -> Self {
-        let icu: icu_locale_core::Locale = locale.identifier().parse().unwrap_or(icu_locale_core::locale!("en"));
+        let icu = locale.for_dates();
         let first_weekday = WeekInformation::try_new((&icu).into()).map_or(0, |w| w.first_weekday as i64 - 1);
         // ICU has no function for these, but a date with three different
         // numbers and a time in the evening show them.
@@ -266,6 +266,12 @@ mod tests {
         assert_eq!(write("en"), ("Nov 15, 2023".into(), "5:13 AM".into(), "November 2023".into()));
         assert_eq!(write("en-GB"), ("15 Nov 2023".into(), "05:13".into(), "November 2023".into()));
         assert_eq!(write("vi").2, "tháng 11 năm 2023");
+        // As measured on iOS, where the region is Vietnam.
+        assert_eq!(write("en-VN"), ("15 Nov 2023".into(), "05:13".into(), "November 2023".into()));
+        let hours = |l: &str, twelve: bool| date.at(17, 5).formatted_time(&Locale(l).with_twelve_hours(twelve)).replace('\u{202f}', " ");
+        assert_eq!((hours("en", false), hours("en", true)), ("17:05".into(), "5:05 PM".into()));
+        assert_eq!((hours("en-VN", true), hours("vi", true)), ("5:05 pm".into(), "5:05 CH".into()));
+        assert!(Conventions::of(&Locale("vi").with_twelve_hours(true)).twelve_hours && !Conventions::of(&Locale("en-VN")).twelve_hours);
         use Part::*;
         let of = |l: &str| Conventions::of(&Locale(l));
         assert_eq!(of("en"), Conventions { first_weekday: 6, twelve_hours: true, order: [Month, Day, Year] });

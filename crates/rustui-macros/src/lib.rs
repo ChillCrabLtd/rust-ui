@@ -23,6 +23,7 @@ use proc_macro::TokenStream;
 ///     #[environment] dismiss: Dismiss,  // supplied by an ancestor
 ///     #[environment(Density)] scale: f64, // the same, for an `EnvironmentKey`
 ///     #[gesture_state(1.0)] zoom: f64,  // goes back to 1.0 when the gesture ends
+///     #[scaled_metric(16)] gap: f64,    // grows with the text size
 ///     #[namespace] space: Namespace,    // for `.matchedGeometryEffect(id: .., in: self.space)`
 ///     #[app_storage("name", "")] name: String, // kept on the device under this key
 ///     #[scene_storage("tab")] tab: i64, // kept until the window is closed

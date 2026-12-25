@@ -416,6 +416,10 @@ impl Font {
     pub fn custom_fixed(name: impl AsRef<str>, size: impl Into<f64>) -> Self {
         Font { name: Some(known(name.as_ref())), ..Font::plain(size.into(), 0.0) }
     }
+    /// How much larger things next to text of this style are at a text size.
+    pub(crate) fn growth(&self, size: DynamicTypeSize) -> f64 {
+        self.sizes.map_or(1.0, |sizes| leading(sizes[size as usize]) / leading(sizes[DynamicTypeSize::Large as usize]))
+    }
     /// The font to draw with for a text size and weight.
     pub(crate) fn scaled(mut self, size: DynamicTypeSize, weight: LegibilityWeight) -> Self {
         if let Some(sizes) = self.sizes.take() {
@@ -520,6 +524,14 @@ pub enum Axis {
 impl Axis {
     pub const HORIZONTAL: Self = Self::Horizontal;
     pub const VERTICAL: Self = Self::Vertical;
+}
+/// For what takes one axis or both.
+impl IntoIterator for Axis {
+    type Item = Axis;
+    type IntoIter = std::iter::Once<Axis>;
+    fn into_iter(self) -> Self::IntoIter {
+        std::iter::once(self)
+    }
 }
 
 /// Which way a language is read, and so which side views start from.

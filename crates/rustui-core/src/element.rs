@@ -22,7 +22,7 @@ use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// Structural identity.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -136,6 +136,9 @@ fn rect(v: &[f64]) -> Rect {
     Rect::new(v[0], v[1], v[2], v[3])
 }
 
+/// What a view does with an address, once it said so.
+pub(crate) type UrlAction = RefCell<Option<Rc<dyn Fn(String)>>>;
+
 /// Everything that persists between rebuilds, keyed by identity.
 #[derive(Default)]
 pub(crate) struct Store {
@@ -155,6 +158,8 @@ pub(crate) struct Store {
     pub marks_seen: u64,
     presentations: IdMap<Presentation>,
     targets: IdMap<Target>,
+    /// An empty map with room for as many, for the next update.
+    spare_targets: IdMap<Target>,
     pub ghosts: Vec<Ghost>,
     text_changes: IdMap<Change>,
     flights: HashMap<MatchKey, Flight>,
@@ -178,6 +183,8 @@ pub(crate) struct Store {
     /// The text fields that can be typed in.
     pub fields: IdMap<Rc<Editor>>,
     pub callbacks: Vec<Rc<dyn Fn()>>,
+    /// What views do with addresses that open the app, as long as they exist.
+    pub open_url: Vec<Weak<UrlAction>>,
     /// The same, found while painting.
     pub noticed: RefCell<Vec<Rc<dyn Fn()>>>,
     pub released: Vec<SlotId>,
@@ -208,7 +215,8 @@ impl Store {
     /// Compares the tree with the last one, and starts animations for what
     /// moved, changed, appeared or disappeared.
     pub fn diff(&mut self, tree: &Node, animation: Option<Animation>) {
-        let mut diff = Diff { previous: std::mem::take(&mut self.targets), ..Diff::default() };
+        let mut diff = Diff { previous: std::mem::replace(&mut self.targets, std::mem::take(&mut self.spare_targets)), ..Diff::default() };
+        self.targets.reserve(diff.previous.len());
         for r in std::mem::take(&mut self.removed) {
             match r.at {
                 Some((space, fades)) => diff.gone.push((r.from, space, fades, r.nodes)),
@@ -230,6 +238,8 @@ impl Store {
             self.ghosts[before..].sort_by_key(|g| g.node.id.0);
             self.started += (self.ghosts.len() - before) as u64;
         }
+        diff.previous.clear();
+        self.spare_targets = diff.previous;
         self.match_geometry(diff.matched);
         let live = &self.targets;
         self.presentations.retain(|id, _| live.contains_key(id));
@@ -255,17 +265,19 @@ impl Store {
             diff.transactions.insert(n.id, own);
         }
         let animation = own.or(animation);
-        let mut data = Vec::new();
+        let mut data = std::mem::take(&mut diff.data);
+        data.clear();
         n.el.animatable(&mut data);
-        let before = diff.previous.get(&n.id);
-        if let (Some(old), Some(new), Some(animation)) = (before.and_then(|b| b.words.as_ref()), n.el.words(), animation)
+        let before = diff.previous.remove(&n.id);
+        if let (Some(old), Some(new), Some(animation)) = (before.as_ref().and_then(|b| b.words.as_ref()), n.el.words(), animation)
             && let Some(change) = Change::new(old, new, animation)
         {
             self.text_changes.insert(n.id, change);
             self.started += 1;
         }
-        match (before, animation) {
-            (Some(b), _) if b.frame == n.frame && b.data == data => {}
+        let same = before.as_ref().is_some_and(|b| b.frame == n.frame && b.data == data);
+        match (&before, animation) {
+            _ if same => {}
             (Some(b), animation) => {
                 let to = [&numbers(n.frame)[..], &data].concat();
                 let p = self.presentations.entry(n.id).or_insert(Presentation { motion: Motion::default(), entrance: None });
@@ -302,11 +314,21 @@ impl Store {
         let existed = before.is_some() && n.el.allows_transition();
         let space = outer * Affine::translate(n.frame.origin().to_vec2()) * n.el.child_transform(n, n.frame.size(), &data);
         // What is gone fades out where it was.
-        let was = match before {
+        let was = match &before {
+            Some(_) if same && outer == was => space,
             Some(b) => was * Affine::translate(b.frame.origin().to_vec2()) * n.el.child_transform(n, b.frame.size(), &b.data),
             None => space,
         };
-        let twin = self.targets.insert(n.id, Target { frame: n.frame, data, words: n.el.words().cloned() });
+        let target = match before {
+            // Most views stay as they are, and keep their numbers.
+            Some(mut b) if same => {
+                b.words = n.el.words().cloned();
+                diff.data = data;
+                b
+            }
+            _ => Target { frame: n.frame, data, words: n.el.words().cloned() },
+        };
+        let twin = self.targets.insert(n.id, target);
         debug_assert!(twin.is_none(), "two nodes have the same identity");
         let container = if n.el.gathers_glass() { Some(n.id) } else { container };
         if let Some(container) = container {
@@ -344,10 +366,10 @@ impl Store {
     }
 
     /// The frame and attributes to show right now, and whether they stay.
-    fn present(&self, id: Id, frame: Rect, data: &[f64]) -> (Rect, Vec<f64>, bool) {
-        let Some(p) = self.presentations.get(&id).filter(|p| p.motion.len() == data.len() + 4) else { return (frame, data.to_vec(), true) };
+    fn present(&self, id: Id, frame: Rect, data: Vec<f64>) -> (Rect, Vec<f64>, bool) {
+        let Some(p) = self.presentations.get(&id).filter(|p| p.motion.len() == data.len() + 4) else { return (frame, data, true) };
         let (all, done) = p.motion.value(now());
-        if done { (frame, data.to_vec(), true) } else { (rect(&all), all[4..].to_vec(), false) }
+        if done { (frame, data, true) } else { (rect(&all), all[4..].to_vec(), false) }
     }
 
     // Matched geometry
@@ -474,7 +496,10 @@ impl Node {
 /// What a comparison of two trees keeps track of.
 #[derive(Default)]
 struct Diff {
+    /// Without those that have been compared.
     previous: IdMap<Target>,
+    /// Room for the numbers of the view being compared.
+    data: Vec<f64>,
     /// Animations that only apply below a node.
     transactions: IdMap<Animation>,
     /// Nodes that are gone, with their parent, the placement of the space they were in, and
@@ -560,6 +585,12 @@ impl Node {
         self.placed = None;
     }
 
+    /// The same for all that is in it.
+    pub(crate) fn forget_layout_below(&mut self) {
+        self.forget_layout();
+        self.children.iter_mut().for_each(Node::forget_layout_below);
+    }
+
     pub fn measure(&self, p: Proposal, cx: &mut LayoutCx) -> Size {
         let known = |s: &&(Proposal, Option<Size>, Size)| s.0 == p && s.1.is_none_or(|c| c == cx.container);
         if let Some((_, container, s)) = self.sizes.borrow().iter().find(known) {
@@ -642,6 +673,12 @@ impl Node {
         })
     }
 
+    /// The same for an alignment of the app's own, which views deeper inside can
+    /// have a guide for.
+    pub(crate) fn deep_guide(&self, a: HorizontalAlignment, size: Size, p: Proposal, cx: &mut LayoutCx) -> Option<f64> {
+        self.el.guide(Some(a), None, size).or_else(|| self.el.deep_guide(self, a, size, p, cx))
+    }
+
     pub(crate) fn bar_slot(&self) -> Option<crate::views::Slot> {
         self.el.bar_slot()
     }
@@ -657,11 +694,15 @@ impl Node {
     }
 
     pub(crate) fn paint(&self, cx: &mut PaintCx) {
+        let p = cx.store.presentations.get(&self.id);
+        // Most of what scrolls is out of sight.
+        if p.is_none() && !cx.is_visible(self.frame) {
+            return;
+        }
         let mut data = Vec::new();
         self.el.animatable(&mut data);
-        let (frame, data, settled) = cx.store.present(self.id, self.frame, &data);
+        let (frame, data, settled) = cx.store.present(self.id, self.frame, data);
         let saved = (cx.transform, cx.drift);
-        let p = cx.store.presentations.get(&self.id);
         let entrance = p.and_then(|p| p.entrance).filter(|e| e.shown.value().1);
         if entrance.is_some() {
             // What is new appears in its place, wherever its containers still are.
@@ -706,19 +747,29 @@ impl Node {
         let local = p - self.frame.origin().to_vec2();
         let bounds = Rect::from_origin_size(Point::ZERO, self.frame.size());
         let inside = bounds.contains(local);
-        if self.el.clips_hits() && !inside {
+        if !inside && (self.children.is_empty() || self.el.clips_hits()) {
             return false;
         }
-        let mut data = Vec::new();
-        self.el.animatable(&mut data);
-        let inner = self.el.hit_transform(self, self.frame.size(), &data, local);
-        let inner_point = inner.inverse() * local;
-        let count = self.children.len();
-        // Front to back.
-        let child = (0..count)
-            .map(|i| if self.el.first_child_in_front() { i } else { count - 1 - i })
-            .filter(|i| self.el.child_visible(self, *i) && self.el.child_takes_hits(self, *i))
-            .any(|i| self.children[i].hit(inner_point, to_window * inner, out));
+        let mut child = false;
+        if !self.children.is_empty() {
+            let mut data = Vec::new();
+            self.el.animatable(&mut data);
+            let inner = self.el.hit_transform(self, self.frame.size(), &data, local);
+            let (inner_point, to_window) = if inner == Affine::IDENTITY { (local, to_window) } else { (inner.inverse() * local, to_window * inner) };
+            let count = self.children.len();
+            // Front to back.
+            let moved = self.el.moved_children(self);
+            child = moved.iter().rev().any(|(i, by)| self.children[*i].hit(by.inverse() * inner_point, to_window * *by, out));
+            child = child
+                || (0..count)
+                    .map(|i| if self.el.first_child_in_front() { i } else { count - 1 - i })
+                    .filter(|i| self.el.child_visible(self, *i) && self.el.child_takes_hits(self, *i))
+                    .any(|i| self.children[i].hit(inner_point, to_window, out));
+        }
+        // Most views are somewhere else.
+        if !child && !inside {
+            return false;
+        }
         if !child && inside && self.el.forwards_hits() {
             // A tap beside the content of a list row still activates the row.
             self.first_gesture(to_window * Affine::translate(-self.frame.origin().to_vec2()), out);
@@ -882,6 +933,12 @@ pub(crate) trait Element: 'static {
     fn guide(&self, horizontal: Option<HorizontalAlignment>, vertical: Option<VerticalAlignment>, size: Size) -> Option<f64> {
         None
     }
+    fn deep_guide(&self, n: &Node, a: HorizontalAlignment, size: Size, p: Proposal, cx: &mut LayoutCx) -> Option<f64> {
+        match &n.children[..] {
+            [only] if self.is_modifier() => only.deep_guide(a, size, p, cx),
+            _ => None,
+        }
+    }
     /// Whether it is a row of a [`Grid`](crate::views::Grid), and how its cells
     /// are aligned if it says so itself.
     fn grid_row(&self) -> Option<Option<f64>> {
@@ -902,6 +959,10 @@ pub(crate) trait Element: 'static {
         false
     }
     /// Whether children are painted in reverse, so touches reach the first one first.
+    /// Children that are painted somewhere else, in front of the others.
+    fn moved_children(&self, n: &Node) -> Vec<(usize, Affine)> {
+        Vec::new()
+    }
     fn first_child_in_front(&self) -> bool {
         false
     }
@@ -1207,6 +1268,12 @@ impl<'a, 'b> BindCx<'a, 'b> {
     }
     pub(crate) fn tick(&mut self) {
         self.cx.tick_at(now());
+    }
+    pub fn scaled_metric(&mut self, value: &mut crate::state::ScaledMetric) {
+        let env = &self.cx.env;
+        let pixels = value.base * value.style.growth(env.settings.dynamic_type_size) * env.display_scale;
+        // To whole pixels, unless it is as it was written.
+        value.now = if env.settings.dynamic_type_size == crate::style::DynamicTypeSize::Large { value.base } else { pixels.round() / env.display_scale };
     }
     pub fn environment_key<K: crate::EnvironmentKey>(&mut self, _: K, value: &mut crate::state::Environment<K::Value>) {
         let given = self.cx.env.custom::<crate::env::Keyed<K>>().map(|v| v.0.clone());

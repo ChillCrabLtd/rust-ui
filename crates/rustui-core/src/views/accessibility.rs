@@ -41,6 +41,7 @@ enum Change {
     Add(AccessibilityTraits),
     Remove(AccessibilityTraits),
     Priority(f64),
+    Expanded(bool),
     Action(AccessibilityActionKind, Rc<dyn Fn()>),
     Named(LocalizedStringResource, Rc<dyn Fn()>),
     Adjust(Rc<dyn Fn(AccessibilityAdjustmentDirection)>),
@@ -61,6 +62,10 @@ primitive!([V: View] Described<V>, rows |this, to| {
     super::modifiers::ElementExt::element(this.content, el).build(cx);
 });
 
+/// Says whether what a view opens and closes is open.
+pub(super) fn opens(content: impl View, open: bool) -> impl View {
+    Described { content, change: Change::Expanded(open) }
+}
 struct DescribedEl {
     change: Change,
     locale: Locale,
@@ -76,6 +81,7 @@ impl DescribedEl {
             Change::Add(traits) => e.traits.insert(*traits),
             Change::Remove(traits) => e.traits.remove(*traits),
             Change::Priority(priority) => e.priority = *priority,
+            Change::Expanded(open) => e.expanded = Some(*open),
             Change::Action(AccessibilityActionKind::Default, f) => {
                 e.activate = Some(f.clone());
                 e.traits.insert(AccessibilityTraits::IS_BUTTON);

@@ -11,6 +11,8 @@ enum Kind {
     /// With its first value, and the animation back to it.
     GestureState(Box<Expr>, Option<Box<Expr>>),
     Namespace,
+    /// With its size for the usual text size, and the font it grows with.
+    Scaled(Box<Expr>, TokenStream),
     /// Kept by the app or by its window, with the key and a default.
     Stored(syn::Ident, Box<Expr>, Option<Box<Expr>>),
     /// With the key, for values that have one.
@@ -121,6 +123,11 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
                 values.push(quote!(#name));
                 binds.push(quote!(cx.gesture_state(&mut self.#name);));
             }
+            Kind::Scaled(base, style) => {
+                f.ty = syn::parse_quote!(::rustui::state::ScaledMetric);
+                values.push(quote!(#name: ::rustui::state::ScaledMetric::new(#base, #style)));
+                binds.push(quote!(cx.scaled_metric(&mut self.#name);));
+            }
             Kind::Namespace => {
                 values.push(quote!(#name: ::core::default::Default::default()));
                 binds.push(quote!(cx.namespace(&mut self.#name);));
@@ -229,6 +236,21 @@ fn gesture_state(input: syn::parse::ParseStream) -> Result<Kind> {
     Ok(Kind::GestureState(initial, Some(input.parse()?)))
 }
 
+/// `16, relativeTo: .title`
+fn scaled_metric(input: syn::parse::ParseStream) -> Result<Kind> {
+    let base = input.parse()?;
+    if input.is_empty() {
+        return Ok(Kind::Scaled(base, quote!(::rustui::style::Font::BODY)));
+    }
+    input.parse::<syn::Token![,]>()?;
+    let word: syn::Ident = input.parse()?;
+    if word != "relativeTo" && word != "relative_to" {
+        return Err(syn::Error::new(word.span(), "expected `relativeTo:` and a font, such as `.title`"));
+    }
+    input.parse::<syn::Token![:]>()?;
+    Ok(Kind::Scaled(base, crate::builder::argument(input.parse()?, Some("Font"))?))
+}
+
 fn take_kind(f: &mut syn::Field) -> Result<Kind> {
     let mut kind = Kind::Plain;
     let mut error = None;
@@ -277,6 +299,14 @@ fn take_kind(f: &mut syn::Field) -> Result<Kind> {
             }
         } else if a.path().is_ident("namespace") {
             Kind::Namespace
+        } else if a.path().is_ident("scaled_metric") {
+            match a.parse_args_with(scaled_metric) {
+                Ok(kind) => kind,
+                Err(e) => {
+                    error = Some(e);
+                    return false;
+                }
+            }
         } else if a.path().is_ident("gesture_state") {
             match a.parse_args_with(gesture_state) {
                 Ok(kind) => kind,

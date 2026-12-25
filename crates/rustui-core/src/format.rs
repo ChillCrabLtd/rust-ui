@@ -419,7 +419,7 @@ pub(crate) fn rewrite(text: &str, locale: &Locale) -> String {
 }
 
 fn icu(locale: &Locale) -> icu_locale_core::Locale {
-    locale.identifier().parse().unwrap_or(icu_locale_core::locale!("en"))
+    locale.for_numbers()
 }
 fn decimal(locale: &icu_locale_core::Locale, grouping: bool) -> Option<DecimalFormatter> {
     let mut options = DecimalFormatterOptions::default();
@@ -434,7 +434,7 @@ fn moment(at: Date, date: DateStyle, time: TimeStyle, locale: &Locale) -> Option
         date: icu_calendar::Date::from_rata_die(RataDie::new(EPOCH + at.days()), Iso),
         time: Time::try_new(at.hour(), at.minute(), at.second(), 0).ok()?,
     };
-    let prefs = DateTimeFormatterPreferences::from(&icu(locale));
+    let prefs = DateTimeFormatterPreferences::from(&locale.for_dates());
     macro_rules! write {
         ($fields:expr) => {
             DateTimeFormatter::try_new(prefs, $fields).ok()?.format(&at).to_string()
@@ -467,6 +467,16 @@ mod tests {
     }
     fn plain(text: &str) -> String {
         text.replace(['\u{a0}', '\u{202f}'], " ")
+    }
+
+    #[test]
+    fn a_region_has_its_own_numbers() {
+        // As measured on iOS, with English in Vietnam and in Germany.
+        for (language, number) in [("en-VN", "12.345,6"), ("en-GB", "12,345.6"), ("en-DE", "12.345,6"), ("vi-VN", "12.345,6"), ("en-US", "12,345.6")] {
+            assert_eq!(write(FormatStyle::NUMBER, 12_345.6, language), number, "{language}");
+        }
+        let day = Date(2023, 11, 15).at(5, 13);
+        assert_eq!(plain(&moment(day, DateStyle::Numeric, TimeStyle::Shortened, &Locale("en-VN")).unwrap()), "15/11/2023, 05:13");
     }
 
     #[test]

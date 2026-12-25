@@ -695,6 +695,11 @@ impl Choice {
     /// a fractional index. With `flies`, the marker comes to a finger that
     /// lands on another cell instead of waiting for it to lift.
     pub fn gesture(&self, slide: &Rc<Slide>, flies: bool, position: impl Fn(f64) -> f64 + 'static) -> Gesture {
+        self.gesture_along(Axis::Horizontal, slide, flies, position)
+    }
+    /// The same for cells that may be below each other.
+    pub fn gesture_along(&self, axis: Axis, slide: &Rc<Slide>, flies: bool, position: impl Fn(f64) -> f64 + 'static) -> Gesture {
+        let pick = move |p: Point| if axis == Axis::Horizontal { p.x } else { p.y };
         let last = self.count.saturating_sub(1) as f64;
         let position = Rc::new(move |x: f64| position(x).clamp(0.0, last));
         let (tapped, dragged) = (self.tap.clone().unwrap_or(self.choose.clone()), self.choose.clone());
@@ -704,7 +709,7 @@ impl Choice {
             track: Some(Rc::new(move |p| match p {
                 Some(p) if flies => {
                     if !pressed.pressed.replace(true) {
-                        pressed.fly_to(a3(p.x).round());
+                        pressed.fly_to(a3(pick(p)).round());
                     }
                 }
                 None if flies => {
@@ -714,23 +719,23 @@ impl Choice {
                     pressed.refresh();
                 }
                 Some(p) => {
-                    if (a3(p.x) - pressed.position()).abs() < 0.5 {
+                    if (a3(pick(p)) - pressed.position()).abs() < 0.5 {
                         pressed.press(true);
                     }
                 }
                 None => pressed.press(false),
             })),
-            tap: Some(Rc::new(move |p| tapped(a(p.x).round() as usize))),
+            tap: Some(Rc::new(move |p| tapped(a(pick(p)).round() as usize))),
             tap_count: 1,
             drag: Some(Drag {
-                axis: Some(Axis::Horizontal),
+                axis: Some(axis),
                 min_distance: 4.0,
                 leading_edge: None,
                 accepts: None,
                 in_window: false,
-                changed: Rc::new(move |v| moved.drag_to(a2(v.location.x))),
+                changed: Rc::new(move |v| moved.drag_to(a2(pick(v.location)))),
                 ended: Rc::new(move |v| {
-                    let nearest = b(v.location.x).round();
+                    let nearest = b(pick(v.location)).round();
                     ended.release();
                     ended.rest_at(nearest);
                     dragged(nearest as usize);

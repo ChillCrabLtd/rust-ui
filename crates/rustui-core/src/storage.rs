@@ -13,10 +13,11 @@ pub enum StoredValue {
     Double(f64),
     String(String),
     Data(Vec<u8>),
+    List(Vec<StoredValue>),
 }
 
 /// A type that `#[app_storage]` and `#[scene_storage]` can keep: `bool`, whole
-/// numbers, `f64`, `String`, `Vec<u8>`, an `Option` of these, and your own:
+/// numbers, `f64`, `String`, an `Option` or a `Vec` of these, and your own:
 ///
 /// ```ignore
 /// impl AppStorageValue for Theme {
@@ -29,6 +30,17 @@ pub trait AppStorageValue: Clone + 'static {
     fn store(&self) -> Option<StoredValue>;
     /// `None` for what cannot be such a value.
     fn restore(value: &StoredValue) -> Option<Self>;
+    /// How a `Vec` is kept. Bytes are not a list of numbers.
+    #[doc(hidden)]
+    fn store_all(all: &[Self]) -> Option<StoredValue> {
+        all.iter().map(Self::store).collect::<Option<_>>().map(StoredValue::List)
+    }
+    /// All of them, or none if one cannot be read: a path with a gap leads
+    /// somewhere else.
+    #[doc(hidden)]
+    fn restore_all(value: &StoredValue) -> Option<Vec<Self>> {
+        if let StoredValue::List(all) = value { all.iter().map(Self::restore).collect() } else { None }
+    }
 }
 macro_rules! stored {
     ($($ty:ty: $this:ident => $to:expr, $($from:pat => $out:expr),+;)*) => {$(
@@ -54,13 +66,38 @@ macro_rules! stored_numbers {
         )*}
     };
 }
-stored_numbers!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+stored_numbers!(i8, i16, i32, i64, isize, u16, u32, u64, usize);
+impl AppStorageValue for u8 {
+    fn store(&self) -> Option<StoredValue> {
+        Some(StoredValue::Int((*self).into()))
+    }
+    fn restore(value: &StoredValue) -> Option<Self> {
+        i64::restore(value)?.try_into().ok()
+    }
+    fn store_all(all: &[u8]) -> Option<StoredValue> {
+        Some(StoredValue::Data(all.into()))
+    }
+    fn restore_all(value: &StoredValue) -> Option<Vec<u8>> {
+        match value {
+            StoredValue::Data(all) => Some(all.clone()),
+            StoredValue::List(all) => all.iter().map(u8::restore).collect(),
+            _ => None,
+        }
+    }
+}
+impl<T: AppStorageValue> AppStorageValue for Vec<T> {
+    fn store(&self) -> Option<StoredValue> {
+        T::store_all(self)
+    }
+    fn restore(value: &StoredValue) -> Option<Self> {
+        T::restore_all(value)
+    }
+}
 stored! {
     bool: v => StoredValue::Bool(*v), StoredValue::Bool(v) => Some(*v), StoredValue::Int(v) => Some(*v != 0);
     f64: v => StoredValue::Double(*v), StoredValue::Double(v) => Some(*v), StoredValue::Int(v) => Some(*v as f64);
     f32: v => StoredValue::Double(f64::from(*v)), StoredValue::Double(v) => Some(*v as f32), StoredValue::Int(v) => Some(*v as f32);
     String: v => StoredValue::String(v.clone()), StoredValue::String(v) => Some(v.clone());
-    Vec<u8>: v => StoredValue::Data(v.clone()), StoredValue::Data(v) => Some(v.clone());
 }
 impl<T: AppStorageValue> AppStorageValue for Option<T> {
     fn store(&self) -> Option<StoredValue> {

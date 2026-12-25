@@ -190,6 +190,7 @@ impl TestApp {
     /// so a row that is further down has to be looked for.
     fn reach(&mut self, name: &str) -> Result<Point> {
         let before = self.tree();
+        let mut last = None;
         for _ in 0..100 {
             let tree = self.tree();
             let Some(n) = tree.element(name) else {
@@ -203,11 +204,14 @@ impl TestApp {
             if window.contains(at) && n.visible_frame().contains(at) {
                 return Ok(at);
             }
-            let id = n.id;
-            self.host.perform(id, AccessibilityAction::ScrollToVisible, self.time);
+            // As near as it gets.
+            if last == Some(at) {
+                return Ok(n.point.unwrap_or(n.visible_frame().center()));
+            }
+            last = Some(at);
+            self.host.perform(n.id, AccessibilityAction::ScrollToVisible, self.time);
+            // Then looks again, as something may have moved it meanwhile.
             self.settle();
-            let n = self.tree().node(id).cloned().ok_or(format!("{name:?} went away while scrolling to it"))?;
-            return Ok(n.point.unwrap_or(n.visible_frame().center()));
         }
         Err(format!("there is no {name:?}{} on screen:\n{before:?}", self.similar(&before, name)))
     }

@@ -58,10 +58,13 @@ pub struct RowInfo {
     traits: RefCell<Vec<(Id, RowTrait)>>,
     /// Which of the views of a row asked, for when it is not built again.
     views: RefCell<IdMap<usize>>,
+    /// The value that a link in it leads to, and that it stands for.
+    pub(super) tag: RefCell<Option<Rc<dyn Any>>>,
 }
 impl RowInfo {
     pub(crate) fn clear(&self) {
         self.traits.borrow_mut().clear();
+        self.tag.take();
     }
     /// What applies to the view with this number, innermost first.
     fn of(&self, index: usize, nodes: &[Node]) -> Vec<RowTrait> {
@@ -240,7 +243,13 @@ fn card(look: &Rc<ListLook>, traits: Vec<RowTrait>, place: &RowPlace, first: boo
         accessory(cx, "handle", AnyView::new(Handle(m)));
         parts.handle = true;
     }
-    let select: Option<Rc<dyn Fn()>> = selection.filter(|s| editing || !s.0.many).map(|(s, tag)| Rc::new(move || (s.choose)(&*tag)) as Rc<dyn Fn()>);
+    let select: Option<Rc<dyn Fn()>> = selection.filter(|s| editing || !s.0.many).map(|(s, tag)| {
+        let place = look.place.clone().filter(|_| !s.many);
+        Rc::new(move || {
+            (s.choose)(&*tag);
+            place.iter().for_each(|p| p.chose());
+        }) as Rc<dyn Fn()>
+    });
     let el = RowEl {
         look: look.clone(),
         state,
@@ -792,6 +801,8 @@ impl Element for RowEl {
         color = mix(color, look.swiped, apart);
         let raised = lift.clamp(0.0, 1.0);
         let corner = if look.inset() { CORNER * (1.0 - raised) } else { 0.0 };
+        // On a pane every selected row is a pill of its own.
+        let (first, last) = if look.pane { (true, true) } else { (first, last) };
         let (t, b) = (if first { corner } else { 0.0 }, if last { corner } else { 0.0 });
         // A row in the air is a little larger, and what is below shines through.
         let middle = cx.bounds().center().to_vec2();
@@ -920,7 +931,7 @@ impl RowEl {
                 return cx.fill_rect(Rect::new(0.0, h - 1.0, w, h), color);
             }
         }
-        if self.hides.1 || (last && !look.pins_headers()) || look.state.line_is_hidden(self.index) {
+        if look.pane || self.hides.1 || (last && !look.pins_headers()) || look.state.line_is_hidden(self.index) {
             return;
         }
         let end = self.insets.map_or(look.padding(w), |i| i.x1.max(look.padding(w)));

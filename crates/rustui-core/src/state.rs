@@ -701,3 +701,34 @@ impl<T> std::ops::Deref for Environment<T> {
         self.value.as_deref().unwrap_or_else(|| panic!("no `{}` in the environment; add `.environment(..)` to an ancestor view", std::any::type_name::<T>()))
     }
 }
+
+/// A number that grows with the user's text size, like SwiftUI's
+/// `@ScaledMetric`: `#[scaled_metric(16)] space: f64`, or as much as another
+/// text style than that of the body: `#[scaled_metric(16, relativeTo: .title)]`.
+#[derive(Clone, Copy, Debug)]
+pub struct ScaledMetric {
+    pub(crate) base: f64,
+    pub(crate) style: crate::style::Font,
+    pub(crate) now: f64,
+}
+impl ScaledMetric {
+    #[doc(hidden)]
+    pub fn new(base: impl Into<f64>, style: crate::style::Font) -> Self {
+        let base = base.into();
+        ScaledMetric { base, style, now: base }
+    }
+    pub fn get(&self) -> f64 {
+        self.now
+    }
+}
+impl std::ops::Deref for ScaledMetric {
+    type Target = f64;
+    fn deref(&self) -> &f64 {
+        &self.now
+    }
+}
+impl From<ScaledMetric> for f64 {
+    fn from(value: ScaledMetric) -> f64 {
+        value.now
+    }
+}

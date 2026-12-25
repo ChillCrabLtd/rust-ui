@@ -5,6 +5,7 @@ pub mod content;
 pub mod data;
 mod glass;
 pub mod motion;
+pub mod pad;
 pub mod parts;
 pub mod resources;
 pub mod writing;
@@ -38,6 +39,7 @@ impl View for Showcase {
             }
             .tabBarMinimizeBehavior(.onScrollDown)
             .tabViewBottomAccessory(isEnabled: self.player.get()) { NowPlaying() }
+            .tabViewStyle(.sidebarAdaptable)
             .preferredColorScheme(self.dark.get().then_some(ColorScheme::Dark))
         }
     }
@@ -103,6 +105,10 @@ fn content_topic() -> Topic {
     Topic { title: "Content", subtitle: "Styled text, pictures, charts and search", icon: "doc.text", color: Color::TEAL }
 }
 
+fn windows_topic() -> Topic {
+    Topic { title: "Windows", subtitle: "Columns on iPad, and where you left off", icon: "sidebar.leading", color: Color::INDIGO }
+}
+
 #[view]
 struct HomeScreen {}
 
@@ -125,6 +131,8 @@ impl View for HomeScreen {
                         NavigationLink(TopicCard(parts_topic())) { parts::PartsTour() }
                             .buttonStyle(.plain)
                         NavigationLink(TopicCard(content_topic())) { content::ContentTour() }
+                            .buttonStyle(.plain)
+                        NavigationLink(TopicCard(windows_topic())) { pad::PadTour() }
                             .buttonStyle(.plain)
                         CounterCard("Counter")
                     }

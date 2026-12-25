@@ -10,6 +10,7 @@ use crate::resource::LocalizedStringResource;
 use crate::state::{Binding, with_animation};
 use crate::style::*;
 use crate::view::{AnyView, View, component, primitive};
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// Where an item of `.toolbar { .. }` goes.
@@ -23,6 +24,8 @@ pub enum ToolbarItemPlacement {
     /// The middle of the navigation bar, instead of the title.
     Principal,
     BottomBar,
+    /// On top of the keyboard, while there is one.
+    Keyboard,
 }
 impl ToolbarItemPlacement {
     pub const AUTOMATIC: Self = Self::Automatic;
@@ -30,6 +33,7 @@ impl ToolbarItemPlacement {
     pub const TOP_BAR_TRAILING: Self = Self::TopBarTrailing;
     pub const PRINCIPAL: Self = Self::Principal;
     pub const BOTTOM_BAR: Self = Self::BottomBar;
+    pub const KEYBOARD: Self = Self::Keyboard;
 }
 
 /// How a node takes part in a bar.
@@ -117,11 +121,31 @@ pub(crate) struct ToolbarEl {
     pub look: Look,
     pub touch: Rc<Touch>,
     pub height: f64,
+    /// Whether the items are below each other, beside the page.
+    pub column: Rc<Cell<bool>>,
 }
+/// The width of bars beside the page, and the distance of their items.
+pub(crate) const COLUMN: f64 = 48.0;
+const COLUMN_STEP: f64 = 52.0;
 impl ToolbarEl {
+    /// Whether there are only icons, which fit beside the page.
+    pub fn is_narrow(n: &Node, cx: &mut LayoutCx) -> bool {
+        !n.children.is_empty() && n.children.iter().all(|c| !Self::stands_alone(c) && c.measure(Proposal::UNSPECIFIED, cx).width <= 32.0)
+    }
+    fn column_cell(i: usize) -> Rect {
+        Rect::from_origin_size((0.0, i as f64 * COLUMN_STEP), (COLUMN, COLUMN))
+    }
     /// Frames of the items, and the size of the row. Room that is left over
     /// goes to the items that grow.
     fn frames(&self, n: &Node, room: Option<f64>, cx: &mut LayoutCx) -> (Vec<Rect>, Size) {
+        if self.column.get() {
+            let place = |(i, c): (usize, &Node)| {
+                let s = c.measure(Proposal::UNSPECIFIED, cx);
+                Rect::from_center_size(Self::column_cell(i).center(), s)
+            };
+            let height = Self::column_cell(n.children.len().saturating_sub(1)).y1;
+            return (n.children.iter().enumerate().map(place).collect(), Size::new(COLUMN, height));
+        }
         let slot = |c: &Node| c.bar_slot().unwrap_or_default();
         let p = Proposal::new(None, self.height);
         let mut cells = Vec::with_capacity(n.children.len());
@@ -163,6 +187,9 @@ impl ToolbarEl {
     /// The part of the glass that belongs to each item. Those that bring their
     /// own, and spaces, have none.
     fn cells(&self, n: &Node) -> Vec<Rect> {
+        if self.column.get() {
+            return (0..n.children.len()).map(Self::column_cell).collect();
+        }
         let glass = self.platters(n, n.frame.width());
         let mut out = vec![Rect::ZERO; n.children.len()];
         let items = on_screen(n);
@@ -180,6 +207,9 @@ impl ToolbarEl {
     }
     /// Runs of items that share glass, as rectangles.
     fn platters(&self, n: &Node, width: f64) -> Vec<Rect> {
+        if self.column.get() {
+            return n.children.len().checked_sub(1).map(|last| Self::column_cell(0).union(Self::column_cell(last))).into_iter().collect();
+        }
         let mut out: Vec<Rect> = Vec::new();
         let stands_alone = Self::stands_alone;
         let mut joined = false;
@@ -213,7 +243,7 @@ impl Element for ToolbarEl {
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
         let (frames, _) = self.frames(n, Some(size.width), cx);
         for (c, f) in n.children.iter_mut().zip(frames) {
-            let grows = c.bar_slot().is_some_and(|s| s.grows);
+            let grows = !self.column.get() && c.bar_slot().is_some_and(|s| s.grows);
             let p = if grows { Proposal::exact(f.size()) } else { Proposal::new(None, self.height) };
             c.place(f.origin(), p, cx);
         }
@@ -222,7 +252,7 @@ impl Element for ToolbarEl {
         let lift = self.touch.step(cx);
         for r in self.platters(n, cx.size.width) {
             let at = self.touch.location();
-            cx.glass(self.look, r, self.height / 2.0, r.contains(at).then_some((lift, at)));
+            cx.glass(self.look, r, r.width().min(r.height()) / 2.0, r.contains(at).then_some((lift, at)));
         }
         n.paint_children(cx);
     }

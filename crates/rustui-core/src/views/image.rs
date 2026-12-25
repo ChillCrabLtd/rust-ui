@@ -358,6 +358,8 @@ icons! {
     "chevron.forward": "M9 5L16 12L9 19", "";
     "chevron.backward": "M15 5L8 12L15 19", "";
     "chevron.down": "M5 9L12 16L19 9", "";
+    "sidebar.leading": "M6 4.5H18A3.5 3.5 0 0 1 21.5 8V16A3.5 3.5 0 0 1 18 19.5H6A3.5 3.5 0 0 1 2.5 16V8A3.5 3.5 0 0 1 6 4.5ZM9.3 4.5V19.5M5 8H6.8M5 10.7H6.8M5 13.4H6.8", "";
+    "rectangle.topthird.inset": "M6 4.5H18A3.5 3.5 0 0 1 21.5 8V16A3.5 3.5 0 0 1 18 19.5H6A3.5 3.5 0 0 1 2.5 16V8A3.5 3.5 0 0 1 6 4.5ZM6.5 8.2H17.5", "";
     "chevron.up": "M5 15L12 8L19 15", "";
     "chevron.up.chevron.down": "M7 9.5L12 4.5L17 9.5M7 14.5L12 19.5L17 14.5", "";
     "arrow.left": "M20 12H4M10.5 5.5L4 12L10.5 18.5", "";

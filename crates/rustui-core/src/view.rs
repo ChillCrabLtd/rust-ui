@@ -437,7 +437,7 @@ where
     }
     fn rows(self, to: &mut Rows) {
         let count = self.items.len();
-        if !to.expands && !(to.in_list && V::SECTIONS) {
+        if !to.expands && !(to.in_sections && V::SECTIONS) {
             return to.many(self, count);
         }
         for item in self.items.iter() {

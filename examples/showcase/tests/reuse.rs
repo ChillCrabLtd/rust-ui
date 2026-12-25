@@ -1,7 +1,7 @@
 //! Updating only what changed must look the same as building everything again.
 
 use rustui::Snapshot;
-use rustui::geometry::{KurboShape, Point, Rect, Vec2};
+use rustui::geometry::{KurboShape, Point, Rect, Size, Vec2};
 use rustui::host::Host;
 use rustui::prelude::NavigationStack;
 use rustui::scene::{DrawOp, Effect};
@@ -130,15 +130,21 @@ enum Screen {
     Parts,
     Motion,
     Content,
+    Windows,
+    /// Columns on an iPad.
+    Wide,
 }
 
 /// Plays the inputs, and returns what every frame drew.
 fn play(inputs: Vec<Input>, screen: Screen, reuse: bool) -> Vec<Vec<String>> {
     // Hosts on the same thread share the focus, so each gets its own.
     let run = move || {
-        let device = Snapshot::default();
+        let wide = Snapshot { size: Size::new(1032.0, 874.0), ..Snapshot::default() };
+        let device = if let Screen::Wide = screen { wide } else { Snapshot::default() };
         let mut h = match screen {
             Screen::App => device.host(showcase::Showcase),
+            Screen::Windows => device.host(|| NavigationStack(showcase::pad::PadTour())),
+            Screen::Wide => device.host(showcase::pad::MailApp),
             Screen::Content => device.host(|| NavigationStack(showcase::content::ContentTour())),
             Screen::Data => device.host(|| NavigationStack(showcase::data::DataTour())),
             Screen::Motion => device.host(|| NavigationStack(showcase::motion::MotionTour())),
@@ -214,6 +220,15 @@ fn nor_for_gestures_animation_and_graphics() {
 #[test]
 fn nor_for_text_pictures_charts_and_search() {
     compare(Screen::Content);
+}
+
+#[test]
+fn nor_for_scrolling_typing_and_holding() {
+    compare(Screen::Windows);
+}
+#[test]
+fn nor_for_columns_side_by_side() {
+    compare(Screen::Wide);
 }
 
 fn compare(screen: Screen) {

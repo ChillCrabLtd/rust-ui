@@ -9,25 +9,78 @@ pub mod input;
 pub mod storage;
 
 use objc2::rc::{Allocated, Retained};
-use objc2::runtime::{AnyObject, NSObject, Sel};
-use objc2::{ClassType, DefinedClass, class, define_class, msg_send};
+use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, Sel};
+use objc2::{ClassType, DefinedClass, class, define_class, msg_send, sel};
 use objc2_core_foundation::CGRect;
-use rustui_core::ScenePhase;
+use rustui_core::geometry::Insets;
 use rustui_core::host::Host;
 use rustui_core::platform::{ImpactWeight, SensoryFeedback};
 use rustui_core::style::ColorScheme;
+use rustui_core::{ScenePhase, SizeClasses, UserInterfaceSizeClass};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
 thread_local! {
-    static KEYBOARD: Cell<f64> = const { Cell::new(0.0) };
+    /// Where the keyboard is on the screen.
+    static KEYBOARD: Cell<CGRect> = const { Cell::new(CGRect::ZERO) };
 }
 
-/// Height the on-screen keyboard covers, in points.
-pub fn keyboard_height() -> f64 {
-    KEYBOARD.get()
+/// Height that the on-screen keyboard covers of the window, in points. That is
+/// less than its own when the window does not reach the bottom of the screen, and
+/// nothing when it floats.
+pub fn keyboard_height(window: &Window) -> f64 {
+    let keyboard = KEYBOARD.get();
+    if keyboard.size.height <= 0.0 {
+        return 0.0;
+    }
+    let ui_window = ui_window(window);
+    // SAFETY: called on the main thread with a live window, or null, which
+    // answers with zeros.
+    let (frame, bounds, screen): (CGRect, CGRect, CGRect) = unsafe {
+        let screen: *mut AnyObject = msg_send![class!(UIScreen), mainScreen];
+        let space: *mut AnyObject = msg_send![screen, coordinateSpace];
+        (msg_send![ui_window, convertRect: keyboard, fromCoordinateSpace: space], msg_send![ui_window, bounds], msg_send![screen, bounds])
+    };
+    let docked = keyboard.origin.y + keyboard.size.height >= screen.size.height - 1.0 && keyboard.size.width >= screen.size.width - 1.0;
+    if docked { (bounds.size.height - frame.origin.y).clamp(0.0, bounds.size.height) } else { 0.0 }
+}
+
+/// `UIEdgeInsets`.
+#[repr(C)]
+struct EdgeInsets {
+    top: f64,
+    left: f64,
+    bottom: f64,
+    right: f64,
+}
+// SAFETY: four `CGFloat`s, as UIKit declares it.
+unsafe impl objc2::Encode for EdgeInsets {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("UIEdgeInsets", &[f64::ENCODING, f64::ENCODING, f64::ENCODING, f64::ENCODING]);
+}
+/// What the system covers at the edges of the window. winit turns it to the
+/// coordinates of the screen, which lie on their side on a folding iPhone.
+pub fn safe_area(window: &Window) -> Insets {
+    let ui_window = ui_window(window);
+    if ui_window.is_null() {
+        return Insets::ZERO;
+    }
+    // SAFETY: called on the main thread with a live window.
+    let i: EdgeInsets = unsafe { msg_send![ui_window, safeAreaInsets] };
+    Insets::new(i.left, i.top, i.right, i.bottom)
+}
+
+/// How much room the system says the window has, and whether this is an iPad.
+pub fn size_classes(window: &Window) -> (SizeClasses, bool) {
+    // SAFETY: called on the main thread; messages to null answer with zeros.
+    let (across, down, idiom): (isize, isize, isize) = unsafe {
+        let traits: *mut AnyObject = msg_send![ui_window(window), traitCollection];
+        (msg_send![traits, horizontalSizeClass], msg_send![traits, verticalSizeClass], msg_send![traits, userInterfaceIdiom])
+    };
+    // UIUserInterfaceSizeClass: compact is 1, regular is 2.
+    let class = |c: isize| if c == 1 { UserInterfaceSizeClass::Compact } else { UserInterfaceSizeClass::Regular };
+    (SizeClasses { horizontal: if across == 0 { UserInterfaceSizeClass::Compact } else { class(across) }, vertical: class(down) }, idiom == 1)
 }
 
 objc2::extern_protocol!(
@@ -64,7 +117,6 @@ define_class!(
             let this: Option<Retained<Self>> = unsafe { msg_send![super(this), init] };
             if let Some(this) = &this {
                 this.observe("keyboardWillChangeFrame", unsafe { UIKeyboardWillChangeFrameNotification });
-                this.observe("memoryIsShort", unsafe { UIApplicationDidReceiveMemoryWarningNotification });
             }
             this
         }
@@ -79,10 +131,7 @@ define_class!(
                 if value.is_null() {
                     return;
                 }
-                let frame: CGRect = msg_send![value, CGRectValue];
-                let screen: *mut AnyObject = msg_send![class!(UIScreen), mainScreen];
-                let bounds: CGRect = msg_send![screen, bounds];
-                KEYBOARD.set((bounds.size.height - frame.origin.y).max(0.0));
+                KEYBOARD.set(msg_send![value, CGRectValue]);
             }
         }
     }
@@ -111,9 +160,19 @@ define_class!(
         fn state_restoration(&self, _: &AnyObject) -> Option<Retained<AnyObject>> {
             storage::scene_activity()
         }
-        #[unsafe(method(memoryIsShort:))]
-        fn memory_is_short(&self, _: &AnyObject) {
-            rustui_core::views::forget_unused_images();
+    }
+
+    // Links that open the app while it runs: of its own scheme, and universal ones.
+    impl SceneDelegate {
+        #[unsafe(method(scene:openURLContexts:))]
+        fn open_urls(&self, _: &AnyObject, contexts: *mut AnyObject) {
+            // SAFETY: UIKit passes a set of UIOpenURLContext.
+            unsafe { open_contexts(contexts) }
+        }
+        #[unsafe(method(scene:continueUserActivity:))]
+        fn continue_activity(&self, _: &AnyObject, activity: *mut AnyObject) {
+            // SAFETY: UIKit passes an NSUserActivity.
+            unsafe { open_activity(activity) }
         }
     }
 
@@ -122,7 +181,14 @@ define_class!(
 
     impl SceneDelegate {
         #[unsafe(method(scene:willConnectToSession:options:))]
-        fn will_connect(&self, scene: &AnyObject, _: &AnyObject, _: &AnyObject) {
+        fn will_connect(&self, scene: &AnyObject, _: &AnyObject, options: &AnyObject) {
+            // Links that started the app.
+            // SAFETY: UIKit passes the connection options of the scene.
+            unsafe {
+                open_contexts(msg_send![options, URLContexts]);
+                let activities: *mut AnyObject = msg_send![options, userActivities];
+                each(activities, |a| open_activity(a));
+            }
             // SAFETY: called on the main thread with the app's window scene.
             let window = unsafe {
                 let window: Allocated<AnyObject> = msg_send![class!(UIWindow), alloc];
@@ -150,7 +216,6 @@ define_class!(
 unsafe extern "C" {
     static UIKeyboardWillChangeFrameNotification: *const AnyObject;
     static UIKeyboardFrameEndUserInfoKey: *const AnyObject;
-    static UIApplicationDidReceiveMemoryWarningNotification: *const AnyObject;
 }
 
 thread_local! {
@@ -159,6 +224,41 @@ thread_local! {
 /// Tells the host about the life of the app's scene.
 pub fn watch_scene(host: &Rc<RefCell<Host>>) {
     HOST.set(Rc::downgrade(host));
+}
+/// # Safety
+/// With an NSSet or null.
+unsafe fn each(set: *mut AnyObject, f: impl Fn(*mut AnyObject)) {
+    // SAFETY: as the caller says.
+    unsafe {
+        let Some(set) = set.as_ref() else { return };
+        let all: Retained<AnyObject> = msg_send![set, allObjects];
+        let count: usize = msg_send![&*all, count];
+        (0..count).for_each(|i| f(msg_send![&*all, objectAtIndex: i]));
+    }
+}
+/// # Safety
+/// With an NSSet of UIOpenURLContext, or null.
+unsafe fn open_contexts(contexts: *mut AnyObject) {
+    // SAFETY: as the caller says.
+    unsafe { each(contexts, |c| open(msg_send![c, URL])) }
+}
+/// # Safety
+/// With an NSUserActivity.
+unsafe fn open_activity(activity: *mut AnyObject) {
+    // SAFETY: as the caller says. Only visits to web pages have an address.
+    unsafe { open(msg_send![activity, webpageURL]) }
+}
+/// Hands an NSURL to the app, or does nothing with null.
+///
+/// # Safety
+/// With an NSURL or null.
+unsafe fn open(url: *mut AnyObject) {
+    // SAFETY: as the caller says.
+    let url = unsafe { url.as_ref().and_then(|u| crate::pasteboard::text(msg_send![u, absoluteString])) };
+    let host = HOST.with_borrow(Weak::upgrade);
+    if let (Some(url), Some(mut host)) = (url, host.as_ref().and_then(|h| h.try_borrow_mut().ok())) {
+        host.open_url(url);
+    }
 }
 fn enter(phase: ScenePhase) {
     let host = HOST.with_borrow(Weak::upgrade);
@@ -192,18 +292,75 @@ pub fn register_classes() {
     let _ = SceneDelegate::class();
 }
 
-/// Moves the window winit created into the app's scene, without which iOS does
-/// not show it.
+/// The app's only scene, or null.
+fn scene() -> *mut AnyObject {
+    // SAFETY: called on the main thread; messages to null answer with null.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
+        let scenes: *mut AnyObject = msg_send![app, connectedScenes];
+        msg_send![scenes, anyObject]
+    }
+}
+
+thread_local! {
+    /// What `-[UIWindow initWithFrame:]` does, while that is replaced.
+    static INIT: Cell<Option<Imp>> = const { Cell::new(None) };
+}
+/// Has the window that `create` makes belong to the app's scene from the start.
+///
+/// winit makes one without a scene. iOS treats that as a window of an old app,
+/// wherever it goes later: on an open iPhone Duo its safe area is that of
+/// another orientation.
+pub fn in_scene<R>(create: impl FnOnce() -> R) -> R {
+    extern "C-unwind" fn init(this: *mut AnyObject, _: Sel, frame: CGRect) -> *mut AnyObject {
+        // Whatever is called from here gets the real one.
+        restore();
+        let scene = scene();
+        // SAFETY: a UIWindow that has just been allocated is initialised once,
+        // on the main thread.
+        unsafe {
+            if scene.is_null() {
+                return msg_send![this, initWithFrame: frame];
+            }
+            let window: *mut AnyObject = msg_send![this, initWithWindowScene: scene];
+            let _: () = msg_send![window, setFrame: frame];
+            window
+        }
+    }
+    fn restore() {
+        if let (Some(old), Some(method)) = (INIT.take(), class!(UIWindow).instance_method(sel!(initWithFrame:))) {
+            // SAFETY: this is the implementation that was there before.
+            unsafe { method.set_implementation(old) };
+        }
+    }
+    let find = |class: &'static AnyClass| class.instance_method(sel!(initWithFrame:));
+    let own = find(class!(UIWindow)).filter(|m| !find(class!(UIView)).is_some_and(|v| std::ptr::eq(*m, v)));
+    if let Some(method) = own {
+        let new: extern "C-unwind" fn(*mut AnyObject, Sel, CGRect) -> *mut AnyObject = init;
+        // SAFETY: the function has the signature of the method, and only the
+        // main thread makes windows.
+        INIT.set(Some(unsafe {
+            method.set_implementation(std::mem::transmute::<extern "C-unwind" fn(*mut AnyObject, Sel, CGRect) -> *mut AnyObject, Imp>(new))
+        }));
+    }
+    let made = create();
+    restore();
+    made
+}
+
+/// Moves the window winit created into the app's scene, if it is not there yet,
+/// without which iOS does not show it.
 pub fn attach_to_scene(window: &Window) {
     let ui_window = ui_window(window);
     // SAFETY: called on the main thread; the window is null or live.
     unsafe {
-        let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
-        let scenes: *mut AnyObject = msg_send![app, connectedScenes];
-        let scene: *mut AnyObject = msg_send![scenes, anyObject];
+        let scene = scene();
         storage::restore_scene(scene);
         if !ui_window.is_null() && !scene.is_null() {
-            let _: () = msg_send![ui_window, setWindowScene: scene];
+            let current: *mut AnyObject = msg_send![ui_window, windowScene];
+            if current != scene {
+                let _: () = msg_send![ui_window, setWindowScene: scene];
+            }
         }
     }
 }
@@ -246,6 +403,19 @@ fn ui_view(window: &Window) -> *mut AnyObject {
 fn ui_window(window: &Window) -> *mut AnyObject {
     // SAFETY: called on the main thread with a view winit keeps alive.
     unsafe { msg_send![ui_view(window), window] }
+}
+
+/// Whether the clock has twelve hours: what is usual in the region, unless
+/// Settings say otherwise.
+pub fn twelve_hours() -> bool {
+    use crate::pasteboard::{string, text};
+    // SAFETY: class methods with the arguments that Foundation declares.
+    let pattern = unsafe {
+        let locale: *mut AnyObject = msg_send![class!(NSLocale), autoupdatingCurrentLocale];
+        text(msg_send![class!(NSDateFormatter), dateFormatFromTemplate: string("j").as_deref(), options: 0usize, locale: locale])
+    };
+    // Such as "h a" and "HH".
+    pattern.is_some_and(|p| p.contains(['a', 'h', 'K']))
 }
 
 /// The appearance the user has chosen in Settings.

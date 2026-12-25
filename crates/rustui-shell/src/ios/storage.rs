@@ -36,6 +36,13 @@ fn to_object(value: &StoredValue) -> Option<Retained<AnyObject>> {
             StoredValue::Double(v) => msg_send![class!(NSNumber), numberWithDouble: *v],
             StoredValue::String(v) => string(v),
             StoredValue::Data(v) => msg_send![class!(NSData), dataWithBytes: v.as_ptr().cast::<c_void>(), length: v.len()],
+            StoredValue::List(v) => {
+                let list: Retained<AnyObject> = msg_send![class!(NSMutableArray), array];
+                for item in v.iter().filter_map(to_object) {
+                    let _: () = msg_send![&*list, addObject: &*item];
+                }
+                Some(list)
+            }
         }
     }
 }
@@ -64,6 +71,10 @@ unsafe fn from_object(object: *mut AnyObject) -> Option<StoredValue> {
             let (bytes, length): (*const c_void, usize) = (msg_send![object, bytes], msg_send![object, length]);
             let data = if bytes.is_null() { Vec::new() } else { std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec() };
             return Some(StoredValue::Data(data));
+        }
+        if is(class!(NSArray)) {
+            let count: usize = msg_send![object, count];
+            return (0..count).map(|i| from_object(msg_send![object, objectAtIndex: i])).collect::<Option<_>>().map(StoredValue::List);
         }
         None
     }
