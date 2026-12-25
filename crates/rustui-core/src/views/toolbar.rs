@@ -5,6 +5,7 @@ use super::modifiers::ElementExt;
 use super::*;
 use crate::element::*;
 use crate::geometry::*;
+use crate::resource::LocalizedStringResource;
 use crate::state::{Binding, with_animation};
 use crate::style::*;
 use crate::view::{View, primitive};
@@ -205,7 +206,7 @@ impl Element for ToolbarEl {
 #[derive(Clone)]
 pub(crate) struct Search {
     pub text: Binding<String>,
-    pub prompt: String,
+    pub prompt: LocalizedStringResource,
 }
 
 /// Height of a bar at the bottom of a page.

@@ -13,6 +13,7 @@ pub use wgpu;
 use glass::{Glass, Pane, Placed};
 use rustui_core::geometry::{Affine, Insets, Rect, Size};
 use rustui_core::host::Host;
+use rustui_core::resource::Locale;
 use rustui_core::scene::{DrawOp, Lens, Scene};
 use rustui_core::style::ColorScheme;
 use rustui_core::view::View;
@@ -418,11 +419,19 @@ pub struct Snapshot {
     pub safe_area: Insets,
     pub scale: f64,
     pub color_scheme: ColorScheme,
+    /// The user's language, used if the app is translated into it.
+    pub locale: Locale,
 }
 impl Default for Snapshot {
     /// The screen of a 6.3-inch iPhone.
     fn default() -> Self {
-        Snapshot { size: Size::new(402.0, 874.0), safe_area: Insets::new(0.0, 62.0, 0.0, 34.0), scale: 2.0, color_scheme: ColorScheme::Light }
+        Snapshot {
+            size: Size::new(402.0, 874.0),
+            safe_area: Insets::new(0.0, 62.0, 0.0, 34.0),
+            scale: 2.0,
+            color_scheme: ColorScheme::Light,
+            locale: Locale("en"),
+        }
     }
 }
 impl Snapshot {
@@ -431,6 +440,8 @@ impl Snapshot {
         let mut host = Host::new(root);
         host.resize(self.size, self.safe_area);
         host.set_color_scheme(self.color_scheme);
+        host.set_languages(std::slice::from_ref(&self.locale));
+        host.set_display_scale(self.scale);
         host
     }
 

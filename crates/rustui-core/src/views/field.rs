@@ -3,6 +3,7 @@
 use super::text::TextEl;
 use crate::element::*;
 use crate::geometry::*;
+use crate::resource::LocalizedStringResource;
 use crate::state::{Binding, invalidate, request_repaint};
 use crate::style::*;
 use crate::text::ShapedSpan;
@@ -12,7 +13,7 @@ use std::rc::Rc;
 
 /// A single line of editable text.
 pub struct TextField {
-    placeholder: String,
+    placeholder: LocalizedStringResource,
     text: Binding<String>,
     secure: bool,
     bordered: bool,
@@ -22,12 +23,12 @@ pub struct TextField {
     height: Option<f64>,
 }
 #[allow(non_snake_case)]
-pub fn TextField(placeholder: impl ToString, text: impl Into<Binding<String>>) -> TextField {
-    TextField { placeholder: placeholder.to_string(), text: text.into(), secure: false, bordered: false, on_submit: None, on_focus: None, height: None }
+pub fn TextField(placeholder: impl Into<LocalizedStringResource>, text: impl Into<Binding<String>>) -> TextField {
+    TextField { placeholder: placeholder.into(), text: text.into(), secure: false, bordered: false, on_submit: None, on_focus: None, height: None }
 }
 /// A text field that hides what is typed.
 #[allow(non_snake_case)]
-pub fn SecureField(placeholder: impl ToString, text: impl Into<Binding<String>>) -> TextField {
+pub fn SecureField(placeholder: impl Into<LocalizedStringResource>, text: impl Into<Binding<String>>) -> TextField {
     TextField { secure: true, ..TextField(placeholder, text) }
 }
 impl TextField {
@@ -128,7 +129,7 @@ primitive!([] TextField, |this, cx| {
     let shown = if this.secure { "•".repeat(text.chars().count()) } else { text.clone() };
     let color = if env.disabled { Color::TERTIARY } else { env.foreground.unwrap_or(Color::PRIMARY) };
     let kid = if shown.is_empty() {
-        TextEl::plain(this.placeholder, env.resolved_font(), Color::TERTIARY.resolve(env.scheme))
+        TextEl::plain(this.placeholder.resolve(&env.locale), env.resolved_font(), Color::TERTIARY.resolve(env.scheme))
     } else {
         TextEl::plain(shown.clone(), env.resolved_font(), color.resolve(env.scheme))
     };

@@ -9,6 +9,7 @@ mod surface;
 use rustui_core::TextEvent;
 use rustui_core::geometry::{Insets, Point, Size, Vec2};
 use rustui_core::host::{Host, NextFrame};
+use rustui_core::resource::Locale;
 use rustui_core::style::ColorScheme;
 use rustui_core::task;
 use rustui_core::view::View;
@@ -127,6 +128,7 @@ impl App {
         let logical = Size::new(size.width as f64 / scale, size.height as f64 / scale);
         let (safe, keyboard) = system_ui(window, size, scale);
         self.host.resize(logical, safe);
+        self.host.set_display_scale(scale);
         self.host.set_keyboard_height(keyboard);
         // The back gesture hides Android's keyboard without telling the app.
         // Giving up focus lets the next tap on the field bring it back.
@@ -140,6 +142,14 @@ impl App {
         #[cfg(target_os = "android")]
         self.host.set_color_scheme(android_color_scheme(window));
         Some((size, scale))
+    }
+
+    /// Phones keep apps running while the user changes the language in Settings.
+    fn update_languages(&mut self) {
+        let languages = preferred_languages();
+        if !languages.is_empty() {
+            self.host.set_languages(&languages);
+        }
     }
 
     fn draw(&mut self) {
@@ -264,8 +274,20 @@ fn system_ui(_: &Window, _: PhysicalSize<u32>, _: f64) -> (Insets, f64) {
     (Insets::ZERO, 0.0)
 }
 
+/// The languages chosen in the system's settings, best first.
+#[cfg(not(target_os = "android"))]
+fn preferred_languages() -> Vec<Locale> {
+    sys_locale::get_locales().map(Locale).collect()
+}
+#[cfg(target_os = "android")]
+fn preferred_languages() -> Vec<Locale> {
+    let tags = ANDROID.with_borrow(|app| app.as_ref().and_then(android::language_tags)).unwrap_or_default();
+    tags.split(',').filter(|t| !t.is_empty()).map(Locale).collect()
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.update_languages();
         if self.window.is_none() {
             // Phone-sized on desktop, where the window is a preview of the app.
             let attributes = Window::default_attributes().with_title("rustui").with_inner_size(LogicalSize::new(402.0, 800.0));
@@ -310,7 +332,12 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => self.draw(),
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.next = NextFrame::Now,
+            WindowEvent::Resized(_) => self.next = NextFrame::Now,
+            WindowEvent::ScaleFactorChanged { .. } => {
+                // winit reports every change of Android's configuration this way.
+                self.update_languages();
+                self.next = NextFrame::Now;
+            }
             WindowEvent::ThemeChanged(theme) => self.host.set_color_scheme(scheme_from(theme)),
             WindowEvent::Touch(t) => {
                 let at = self.to_points(t.location);

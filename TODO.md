@@ -92,7 +92,7 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 - [ ] **3.7** `LazyVStack` nhận nội dung thường và hàng cao tùy ý; `LazyHStack`, `LazyVGrid`, `LazyHGrid` tạo hàng khi cần. Hiện `LazyVGrid` tạo tất cả
 - [ ] **3.8** Nhớ kết quả layout của cây con không đổi. Rune: `memo` dùng lại cả cây con lẫn layout của nó
 - [ ] **3.9** `@AppStorage` và lưu dữ liệu đơn giản qua `UserDefaults`/`SharedPreferences`
-- [ ] **3.10** Khóa `EnvironmentKey` có giá trị mặc định; thêm `openURL`, `locale`, `dynamicTypeSize`, `scenePhase` vào environment
+- [~] **3.10** Khóa `EnvironmentKey` có giá trị mặc định; thêm `openURL`, `dynamicTypeSize`, `scenePhase` vào environment. Đã có `Locale`: đọc bằng `#[environment]`, thay bằng `.environment(Locale("vi"))`
 - [ ] **3.11** `PreferenceKey` để con gửi dữ liệu lên cha; `onGeometryChange`
 - [ ] **3.12** Bộ benchmark trong CI: danh sách dài, cây sâu, nhiều chữ, nhiều animation; báo khi chậm đi
 - [ ] **3.13** Giá trị đổi liên tục (vị trí cuộn, mức âm lượng, kéo) gắn thẳng vào độ mờ, vị trí, tỉ lệ mà không chạy lại `body`. Rune: `Live<T>`
@@ -106,8 +106,8 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 - [ ] **4.4** Cỡ chữ theo cài đặt hệ thống (Dynamic Type); layout không vỡ ở cỡ lớn nhất
 - [ ] **4.5** Giảm chuyển động, tăng tương phản, chữ đậm, giảm trong suốt (kính phải đục hơn)
 - [ ] **4.6** Layout phải sang trái cho tiếng Ả Rập và Do Thái, gồm cả vuốt quay lại và icon có hướng
-- [ ] **4.7** Bản dịch: chuỗi theo khóa, số nhiều, đổi ngôn ngữ khi đang chạy. Chữ có sẵn như "Back" và "OK" cũng phải dịch
-- [ ] **4.8** Định dạng ngày, số, tiền tệ theo vùng
+- [~] **4.7** Bản dịch: đã có chuỗi theo khóa từ `Localizable.xcstrings`, số nhiều theo CLDR, đổi ngôn ngữ khi đang chạy. Chữ có sẵn duy nhất hiện nay là "OK" của alert (nút quay lại chỉ có icon) và đã được dịch. Còn phải thử việc đọc ngôn ngữ hệ thống trên iOS và Android, rồi dịch thêm nhãn trợ năng khi làm 4.2. Chưa đọc: biến thể theo loại máy, nhiều bảng chuỗi, `InfoPlist.xcstrings`
+- [ ] **4.8** Định dạng ngày, số, tiền tệ theo vùng. Số trong chuỗi dịch hiện viết theo cách của Rust, không có dấu ngăn hàng nghìn
 - [ ] **4.9** Kiểm tra tự động: thiếu nhãn, tương phản thấp, vùng chạm nhỏ hơn 44 pt
 
 ## 5. Đủ bộ thành phần giao diện
@@ -204,7 +204,7 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 - [ ] **8.2** CLI cài riêng (`cargo install`) thay cho `cargo xtask`, dùng được ngoài workspace này: `new`, `run`, `build`, `devices`, `doctor`. Rune: lệnh `new`, `dev`, `bundle`, `check`, `doctor`
 - [ ] **8.3** `rustui new`: tạo app mẫu chạy được ngay trên cả hai nền tảng
 - [ ] **8.4** Icon app, màn hình khởi động, tên hiển thị, số build, quyền và hướng xoay khai báo trong `Cargo.toml`
-- [ ] **8.5** Tài nguyên: ảnh 1x/2x/3x, màu sáng/tối, font và file đóng gói kèm app
+- [~] **8.5** Tài nguyên: `rustui::resources!()` đã đọc ảnh 1x/2x/3x và màu, đều có bản sáng/tối, từ `Assets.xcassets`. Còn phải thử trên cả hai nền tảng, và thêm font (cần 2.13), file khác, ảnh template tô theo màu chữ, PDF/SVG (5.28), bản tương phản cao (4.5), màu P3 ngoài sRGB (6.15), icon app (8.4). Những thứ chưa đọc được đều báo lỗi biên dịch
 - [ ] **8.6** Bản phát hành: `.ipa` ký để lên App Store, `.aab` ký để lên Google Play, đủ kiến trúc máy
 - [ ] **8.7** Xem trước `#[preview]` trên máy tính, nhiều kích thước và sáng/tối cạnh nhau
 - [ ] **8.8** Trình kiểm tra: xem cây view, khung, state và số lần chạy lại `body`

@@ -45,6 +45,8 @@ pub struct App {
     pub title: String,
     pub identifier: String,
     pub version: String,
+    /// Languages the app is translated into, starting with its own.
+    pub languages: Vec<String>,
     pub target_dir: PathBuf,
 }
 impl App {
@@ -111,8 +113,21 @@ fn load(package: &str) -> Result<App> {
         title: setting("title").unwrap_or(package.into()),
         identifier: setting("identifier").ok_or("set `identifier` under [package.metadata.rustui]")?,
         version: p["version"].as_str().unwrap_or("0.1.0").into(),
+        languages: languages(Path::new(p["manifest_path"].as_str().unwrap_or_default()))?,
         target_dir: metadata["target_directory"].as_str().ok_or("cargo metadata has no target directory")?.into(),
     })
+}
+
+/// The languages in the string catalog of the app with this `Cargo.toml`. The
+/// system needs them to offer a language setting for the app.
+fn languages(manifest: &Path) -> Result<Vec<String>> {
+    let catalog = manifest.with_file_name("resources").join("Localizable.xcstrings");
+    let Ok(text) = std::fs::read_to_string(&catalog) else { return Ok(vec!["en".into()]) };
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", catalog.display()))?;
+    let source = json["sourceLanguage"].as_str().unwrap_or("en");
+    let localizations = json["strings"].as_object().into_iter().flat_map(|s| s.values()).filter_map(|s| s["localizations"].as_object());
+    let others: std::collections::BTreeSet<&String> = localizations.flat_map(|l| l.keys()).filter(|l| *l != source).collect();
+    Ok(std::iter::once(source).chain(others.into_iter().map(String::as_str)).map(String::from).collect())
 }
 
 pub fn cargo() -> String {

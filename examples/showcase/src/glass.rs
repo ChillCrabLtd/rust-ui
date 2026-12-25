@@ -127,7 +127,7 @@ impl View for MenusScreen {
             ZStack {
                 Backdrop()
                 VStack(spacing: 44) {
-                    Text(self.chosen.get()).font(.headline).padding().glassEffect()
+                    Text(LocalizedStringResource::from(self.chosen.get())).font(.headline).padding().glassEffect()
                     Menu("Menu") {
                         Button("Copy", systemImage: "doc.on.doc") { self.chosen = "Copied" }
                         Button("Share", systemImage: "square.and.arrow.up") { self.chosen = "Shared" }

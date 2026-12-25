@@ -145,7 +145,7 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, back:
     let mut part = |cx: &mut BuildCx, key: &str, v: AnyView| children.append(&mut cx.collect(key, |cx| v.build(cx)));
     let heading = |v: Text| AnyView::new(v.line_limit(1).foreground_style(Color::PRIMARY).allows_hit_testing(false));
     part(cx, "title", heading(Text(&title).font(Font::HEADLINE)));
-    part(cx, "large", heading(Text(if large { title.as_str() } else { "" }).font(Font::LARGE_TITLE.bold())));
+    part(cx, "large", heading(Text(if large { title } else { String::new() }).font(Font::LARGE_TITLE.bold())));
     let button = back.then(|| {
         let controller = controller.clone();
         let chevron = Image::system("chevron.left").font(Font::system(20).weight(FontWeight::MEDIUM)).foreground_style(Color::PRIMARY);

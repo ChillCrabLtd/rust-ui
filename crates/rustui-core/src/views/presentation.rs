@@ -6,6 +6,7 @@ use crate::animation::Animation;
 use crate::element::{set_focus, *};
 use crate::env::{Dismiss, Rows};
 use crate::geometry::*;
+use crate::resource::LocalizedStringResource;
 use crate::state::{Binding, invalidate, request_repaint};
 use crate::style::*;
 use crate::view::{AnyView, View, primitive};
@@ -223,19 +224,19 @@ impl Element for SheetEl {
 /// A choice in an alert.
 #[derive(Clone)]
 pub struct AlertButton {
-    title: String,
+    title: LocalizedStringResource,
     destructive: bool,
     action: Rc<dyn Fn()>,
 }
 impl AlertButton {
-    pub fn new(title: impl ToString, action: impl Fn() + 'static) -> Self {
-        AlertButton { title: title.to_string(), destructive: false, action: Rc::new(action) }
+    pub fn new(title: impl Into<LocalizedStringResource>, action: impl Fn() + 'static) -> Self {
+        AlertButton { title: title.into(), destructive: false, action: Rc::new(action) }
     }
     /// The safe choice, which does nothing but close the alert.
-    pub fn cancel(title: impl ToString) -> Self {
+    pub fn cancel(title: impl Into<LocalizedStringResource>) -> Self {
         Self::new(title, || {})
     }
-    pub fn destructive(title: impl ToString, action: impl Fn() + 'static) -> Self {
+    pub fn destructive(title: impl Into<LocalizedStringResource>, action: impl Fn() + 'static) -> Self {
         AlertButton { destructive: true, ..Self::new(title, action) }
     }
     pub(crate) fn view(self) -> AnyView {
@@ -246,12 +247,29 @@ impl AlertButton {
 }
 
 /// The title, message and buttons of an alert or dialog.
-pub(crate) fn dialog(title: String, message: impl View, actions: impl View, stacked: bool) -> impl View {
-    let message = VStack(message).font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY);
+pub(crate) fn dialog(title: LocalizedStringResource, message: impl View, actions: impl View, stacked: bool) -> impl View {
+    let message = Optional(message).font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY);
     let heading = VStack((Text(title).font(Font::HEADLINE), message)).alignment(HorizontalAlignment::LEADING).spacing(7.0);
     let heading = heading.frame(Frame::new().max_width(f64::INFINITY).alignment(Alignment::LEADING)).padding((Edge::HORIZONTAL, 14.0));
     VStack((heading, Actions { content: actions, stacked })).spacing(19.0).padding(16.0).padding((Edge::TOP, 7.7))
 }
+
+/// Text that takes no space when it is empty.
+pub(crate) struct Message(pub LocalizedStringResource);
+primitive!([] Message, |this, cx| {
+    let text = this.0.resolve(&cx.env.locale);
+    if !text.is_empty() {
+        Text(text).build(cx);
+    }
+});
+/// A stack that takes no space when nothing is in it.
+struct Optional<C>(C);
+primitive!([C: View] Optional<C>, |this, cx| {
+    let kids = cx.collect("optional", |cx| this.0.build(cx));
+    if !kids.is_empty() {
+        cx.push(super::stacks::column(), kids);
+    }
+});
 
 /// Two buttons share a line unless `stacked`; more get a line each.
 struct Actions<C> {
@@ -291,7 +309,7 @@ impl Element for ActionsEl {
     }
 }
 
-pub(crate) fn build_alert(cx: &mut BuildCx, binding: Binding<bool>, title: String, actions: impl View, message: impl View) {
+pub(crate) fn build_alert(cx: &mut BuildCx, binding: Binding<bool>, title: LocalizedStringResource, actions: impl View, message: impl View) {
     let state = cx.local(Presented::default);
     if !state.sync(binding.get(), Animation::ease_out(0.2)) {
         return;

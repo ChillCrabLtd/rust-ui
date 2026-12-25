@@ -29,14 +29,17 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
 
 fn info_plist(app: &App) -> String {
     let (bin, title, id, version) = (xml(&app.bin), xml(&app.title), xml(&app.identifier), xml(&app.version));
+    let (language, languages) = (xml(&app.languages[0]), app.languages.iter().map(|l| format!("<string>{}</string>", xml(l))).collect::<String>());
     // The scene delegate is defined in rustui-shell; iOS 27 requires scenes.
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleDevelopmentRegion</key><string>{language}</string>
   <key>CFBundleExecutable</key><string>{bin}</string>
   <key>CFBundleIdentifier</key><string>{id}</string>
+  <key>CFBundleLocalizations</key><array>{languages}</array>
   <key>CFBundleName</key><string>{title}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{version}</string>

@@ -1,6 +1,7 @@
 //! Procedural macros for rustui. Use them through the `rustui` crate.
 
 mod builder;
+mod resources;
 mod view;
 
 use proc_macro::TokenStream;
@@ -42,11 +43,42 @@ pub fn view(_: TokenStream, item: TokenStream) -> TokenStream {
 /// - `camelCase` names become `snake_case`
 /// - `.leading` becomes the constant of the type the position expects
 /// - `$name` becomes `self.name.binding()`
-/// - `"{self.name}"` becomes `format!(..)`
+/// - `"{self.name}"` becomes `format!(..)`, or text to translate where text is shown
 /// - `self.name = x` in an action becomes `self.name.set(x)`
 /// - closures clone the fields of `self` they mention
 /// - `{ expression }` in place of a view inserts Rust code unchanged
 #[proc_macro]
 pub fn ui(input: TokenStream) -> TokenStream {
     builder::expand(input.into()).unwrap_or_else(|e| e.to_compile_error()).into()
+}
+
+/// Gives names to the files in the app's `resources` folder.
+///
+/// Write it once, at the top of the app's library crate:
+///
+/// ```ignore
+/// rustui::resources!();
+/// ```
+///
+/// | File in `resources/` | In code |
+/// | --- | --- |
+/// | `Assets.xcassets/Logo.imageset` | `Image(.logo)` |
+/// | `Assets.xcassets/BrandColor.colorset` | `.foregroundStyle(.brand)`, `Color(.brand)` |
+/// | `Localizable.xcstrings`, key `greeting` | `Text(.greeting)` |
+/// | `Localizable.xcstrings`, key `Hello %@` | `Text("Hello {name}")` |
+///
+/// Both formats are Xcode's own. Images and colours follow light and dark
+/// appearance, and strings follow the language, without any code.
+///
+/// Outside `ui!` the names are constants: `Color::BRAND`, `ImageResource::LOGO`,
+/// `LocalizedStringResource::GREETING`. Other modules see them after
+/// `use crate::app_resources::*;`.
+///
+/// Everything is part of the program itself, which is built again when a file
+/// changes. A new file is noticed the next time the crate is compiled.
+///
+/// A string is given as the path when the folder is not `resources`.
+#[proc_macro]
+pub fn resources(input: TokenStream) -> TokenStream {
+    resources::expand(input.into()).unwrap_or_else(|e| e.to_compile_error()).into()
 }

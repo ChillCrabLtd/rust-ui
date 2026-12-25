@@ -4,6 +4,7 @@
 use crate::element::*;
 use crate::env::Env;
 use crate::geometry::*;
+use crate::resource::Locale;
 use crate::scene::Scene;
 use crate::state;
 use crate::style::{Axis, Color, ColorScheme};
@@ -66,6 +67,8 @@ pub struct Host {
     keyboard: f64,
     system_scheme: ColorScheme,
     scheme: ColorScheme,
+    locale: Locale,
+    display_scale: f64,
     pointer: Option<Pointer>,
     last_tap: Option<(f64, Id)>,
     scene: Scene,
@@ -83,6 +86,8 @@ impl Host {
             keyboard: 0.0,
             system_scheme: ColorScheme::Light,
             scheme: ColorScheme::Light,
+            locale: Locale::choose(&[Locale("en")]),
+            display_scale: 1.0,
             pointer: None,
             last_tap: None,
             scene: Scene::default(),
@@ -106,6 +111,23 @@ impl Host {
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
         if self.system_scheme != scheme {
             self.system_scheme = scheme;
+            state::invalidate();
+        }
+    }
+    /// Sets the user's languages, best first. The app is shown in the first one
+    /// it is translated into.
+    pub fn set_languages(&mut self, preferred: &[Locale]) {
+        let locale = Locale::choose(preferred);
+        if self.locale != locale {
+            self.locale = locale;
+            state::invalidate();
+        }
+    }
+    /// Sets how many pixels the screen has per point, which decides the version
+    /// of an image to show.
+    pub fn set_display_scale(&mut self, scale: f64) {
+        if self.display_scale != scale {
+            self.display_scale = scale;
             state::invalidate();
         }
     }
@@ -176,7 +198,7 @@ impl Host {
         state::begin_build();
         self.store.begin();
         let mut text = measuring_text();
-        let env = Rc::new(Env { scheme: self.scheme, ..Env::default() });
+        let env = Rc::new(Env { scheme: self.scheme, locale: self.locale.clone(), display_scale: self.display_scale, ..Env::default() });
         let mut cx = BuildCx { store: &mut self.store, id: Id::ROOT, env, out: Vec::new() };
         let mut children = cx.collect("root", |cx| views::VStack((self.root)()).build(cx));
         let screens = children.len();

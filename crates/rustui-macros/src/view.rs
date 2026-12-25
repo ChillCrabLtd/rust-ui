@@ -25,7 +25,7 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
         let kind = take_kind(&mut f)?;
         let (name, ty) = (f.ident.clone().expect("fields are named"), f.ty.clone());
         match kind {
-            Kind::Plain if is_string(&ty) => {
+            Kind::Plain if is_text(&ty) => {
                 params.push(quote!(#name: impl ::core::convert::Into<#ty>));
                 conversions.push(quote!(let #name: #ty = #name.into();));
                 values.push(quote!(#name));
@@ -81,6 +81,12 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
 
 fn is_string(ty: &Type) -> bool {
     matches!(ty, Type::Path(p) if p.qself.is_none() && p.path.is_ident("String"))
+}
+
+/// Types that literals convert to.
+fn is_text(ty: &Type) -> bool {
+    let is_resource = |p: &syn::TypePath| p.path.segments.last().is_some_and(|s| s.ident == "LocalizedStringResource");
+    is_string(ty) || matches!(ty, Type::Path(p) if is_resource(p))
 }
 
 fn take_kind(f: &mut syn::Field) -> Result<Kind> {

@@ -5,6 +5,7 @@ use super::text::TextEl;
 use super::*;
 use crate::element::*;
 use crate::geometry::*;
+use crate::resource::LocalizedStringResource;
 use crate::style::*;
 use crate::view::{Dynamic, Never, View, primitive};
 
@@ -105,8 +106,8 @@ impl Element for ListEl {
 
 /// A group of rows with an optional header and footer.
 pub struct Section<C> {
-    header: Option<String>,
-    footer: Option<String>,
+    header: Option<LocalizedStringResource>,
+    footer: Option<LocalizedStringResource>,
     content: C,
 }
 /// Pass `()` for a section without a header.
@@ -115,26 +116,24 @@ pub fn Section<C: View>(header: impl IntoHeader, content: C) -> Section<C> {
     Section { header: header.into_header(), footer: None, content }
 }
 pub trait IntoHeader {
-    fn into_header(self) -> Option<String>;
+    fn into_header(self) -> Option<LocalizedStringResource>;
 }
 impl IntoHeader for () {
-    fn into_header(self) -> Option<String> {
+    fn into_header(self) -> Option<LocalizedStringResource> {
         None
     }
 }
-impl IntoHeader for &str {
-    fn into_header(self) -> Option<String> {
-        Some(self.into())
-    }
+macro_rules! text_headers {
+    ($($ty:ty),*) => {$(impl IntoHeader for $ty {
+        fn into_header(self) -> Option<LocalizedStringResource> {
+            Some(self.into())
+        }
+    })*};
 }
-impl IntoHeader for String {
-    fn into_header(self) -> Option<String> {
-        Some(self)
-    }
-}
+text_headers!(&str, String, LocalizedStringResource);
 impl<C> Section<C> {
-    pub fn footer(mut self, text: impl ToString) -> Self {
-        self.footer = Some(text.to_string());
+    pub fn footer(mut self, text: impl Into<LocalizedStringResource>) -> Self {
+        self.footer = Some(text.into());
         self
     }
 }
@@ -151,13 +150,13 @@ impl<C: View> View for Section<C> {
     }
 }
 
-fn section(cx: &mut BuildCx, id: Id, header: Option<String>, rows: Vec<Node>, footer: Option<String>) -> Node {
+fn section(cx: &mut BuildCx, id: Id, header: Option<LocalizedStringResource>, rows: Vec<Node>, footer: Option<LocalizedStringResource>) -> Node {
     let scheme = cx.env.scheme;
     let grey = Color::SECONDARY.resolve(scheme);
     let mut children = Vec::with_capacity(rows.len() + 2);
     let (has_header, has_footer) = (header.is_some(), footer.is_some());
     if let Some(h) = header {
-        children.push(Node::new(id.child("header"), TextEl::plain(h, Font::HEADLINE, grey), vec![]));
+        children.push(Node::new(id.child("header"), TextEl::plain(h.resolve(&cx.env.locale), Font::HEADLINE, grey), vec![]));
     }
     let count = rows.len();
     for (i, r) in rows.into_iter().enumerate() {

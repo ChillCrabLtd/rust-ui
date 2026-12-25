@@ -6,6 +6,7 @@ use crate::animation::{Animation, Transition};
 use crate::element::*;
 use crate::env::Env;
 use crate::geometry::*;
+use crate::resource::LocalizedStringResource;
 use crate::state::Binding;
 use crate::style::*;
 use crate::view::{AnyView, View, primitive};
@@ -750,11 +751,11 @@ pub trait ViewExt: View {
 
     // Containers
 
-    fn navigation_title(self, title: impl ToString) -> impl View {
-        let title = title.to_string();
+    fn navigation_title(self, title: impl Into<LocalizedStringResource>) -> impl View {
+        let title = title.into();
         self.hook(move |cx| {
             if let Some(nav) = &cx.env.nav {
-                *nav.info.title.borrow_mut() = title;
+                *nav.info.title.borrow_mut() = title.resolve(&cx.env.locale);
             }
         })
     }
@@ -771,8 +772,8 @@ pub trait ViewExt: View {
         self.hook(move |cx| cx.store.preferred_scheme = scheme)
     }
     /// Adds a search field to the page, at the bottom of the screen.
-    fn searchable(self, text: impl Into<Binding<String>>, prompt: impl ToString) -> impl View {
-        let search = toolbar::Search { text: text.into(), prompt: prompt.to_string() };
+    fn searchable(self, text: impl Into<Binding<String>>, prompt: impl Into<LocalizedStringResource>) -> impl View {
+        let search = toolbar::Search { text: text.into(), prompt: prompt.into() };
         self.hook(move |cx| {
             if let Some(nav) = &cx.env.nav {
                 *nav.info.search.borrow_mut() = Some(search);
@@ -789,11 +790,11 @@ pub trait ViewExt: View {
         })
     }
     /// Names this child of a [`TabView`](super::TabView) in its tab bar.
-    fn tab_item(self, title: impl ToString, system_image: impl Into<String>) -> impl View {
-        let (title, icon) = (title.to_string(), system_image.into());
+    fn tab_item(self, title: impl Into<LocalizedStringResource>, system_image: impl Into<String>) -> impl View {
+        let (title, icon) = (title.into(), system_image.into());
         self.hook(move |cx| {
             if let Some(items) = &cx.env.tab_items {
-                items.0.borrow_mut().push(TabItem { title, icon, searches: false });
+                items.0.borrow_mut().push(TabItem { title: title.resolve(&cx.env.locale), icon, searches: false });
             }
         })
     }
@@ -811,14 +812,26 @@ pub trait ViewExt: View {
         })
     }
     /// Shows a modal alert with buttons made by `actions`. Any of them closes it.
-    fn alert_with(self, title: impl ToString, is_presented: impl Into<Binding<bool>>, actions: impl View, message: impl View) -> impl View {
-        let (title, binding) = (title.to_string(), is_presented.into());
+    fn alert_with(
+        self,
+        title: impl Into<LocalizedStringResource>,
+        is_presented: impl Into<Binding<bool>>,
+        actions: impl View,
+        message: impl View,
+    ) -> impl View {
+        let (title, binding) = (title.into(), is_presented.into());
         self.hook(move |cx| presentation::build_alert(cx, binding, title, actions, message))
     }
     /// Asks before doing something that matters, next to the view that asks.
     /// Any button closes the dialog; so does a tap outside it.
-    fn confirmation_dialog(self, title: impl ToString, is_presented: impl Into<Binding<bool>>, actions: impl View, message: impl View) -> impl View {
-        popups::confirmation_dialog(self, title.to_string(), is_presented.into(), actions, message)
+    fn confirmation_dialog(
+        self,
+        title: impl Into<LocalizedStringResource>,
+        is_presented: impl Into<Binding<bool>>,
+        actions: impl View,
+        message: impl View,
+    ) -> impl View {
+        popups::confirmation_dialog(self, title.into(), is_presented.into(), actions, message)
     }
     /// Shows `content` in a pane that points at this view.
     fn popover(self, is_presented: impl Into<Binding<bool>>, content: impl View) -> impl View {
@@ -829,14 +842,19 @@ pub trait ViewExt: View {
         popups::context_menu(self, items)
     }
     /// Shows a modal alert. Any button closes it.
-    fn alert(self, title: impl ToString, is_presented: impl Into<Binding<bool>>, message: impl ToString, buttons: impl Into<Vec<AlertButton>>) -> impl View {
+    fn alert(
+        self,
+        title: impl Into<LocalizedStringResource>,
+        is_presented: impl Into<Binding<bool>>,
+        message: impl Into<LocalizedStringResource>,
+        buttons: impl Into<Vec<AlertButton>>,
+    ) -> impl View {
         let mut buttons: Vec<AlertButton> = buttons.into();
         if buttons.is_empty() {
             buttons.push(AlertButton::cancel("OK"));
         }
-        let message = message.to_string();
-        let message = (!message.is_empty()).then(|| Text(message));
-        self.alert_with(title, is_presented, buttons.into_iter().map(AlertButton::view).collect::<Vec<_>>(), message)
+        let buttons: Vec<_> = buttons.into_iter().map(AlertButton::view).collect();
+        self.alert_with(title, is_presented, buttons, presentation::Message(message.into()))
     }
 }
 impl<V: View> ViewExt for V {}

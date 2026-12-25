@@ -63,6 +63,9 @@ fn package(app: &App, o: &Options, sdk: &Sdk, triple: &str, abi: &str) -> Result
         std::fs::create_dir_all(&folder).map_err(io)?;
         write(&folder.join("styles.xml"), &styles(light))?;
     }
+    let xml_folder = dir.join("res/xml");
+    std::fs::create_dir_all(&xml_folder).map_err(io)?;
+    write(&xml_folder.join("languages.xml"), &locale_config(app))?;
     let libs = dir.join("lib").join(abi);
     std::fs::create_dir_all(&libs).map_err(io)?;
     let so = format!("lib{}.so", app.lib);
@@ -102,18 +105,28 @@ fn styles(light: bool) -> String {
     )
 }
 
+/// The languages offered in the system's settings for the app.
+fn locale_config(app: &App) -> String {
+    let locales: String = app.languages.iter().map(|l| format!("  <locale android:name=\"{}\"/>\n", xml(l))).collect();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<locale-config xmlns:android=\"http://schemas.android.com/apk/res/android\">\n{locales}</locale-config>\n"
+    )
+}
+
 fn manifest(app: &App, sdk: &Sdk) -> String {
     // Predictive back would finish the activity without telling native code, so
     // it is off and back arrives as a key.
     let (id, title, version, lib, api) = (xml(&app.identifier), xml(&app.title), xml(&app.version), &app.lib, &sdk.api);
+    // Older platforms do not know the attribute, and fail to package it.
+    let languages = if api.parse().is_ok_and(|api: u32| api >= 33) { "\n      android:localeConfig=\"@xml/languages\"" } else { "" };
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{id}" android:versionCode="1" android:versionName="{version}">
   <uses-sdk android:minSdkVersion="{MIN_SDK}" android:targetSdkVersion="{api}"/>
-  <application android:label="{title}" android:hasCode="false" android:theme="@style/RustUI"
+  <application android:label="{title}" android:hasCode="false" android:theme="@style/RustUI"{languages}
       android:enableOnBackInvokedCallback="false">
     <activity android:name="android.app.NativeActivity" android:exported="true" android:windowSoftInputMode="adjustResize"
-        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|uiMode">
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|uiMode|locale|layoutDirection">
       <meta-data android:name="android.app.lib_name" android:value="{lib}"/>
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>

@@ -2,17 +2,18 @@
 
 use crate::element::*;
 use crate::geometry::*;
+use crate::resource::{self, ImageResource};
 use crate::scene::DrawOp;
-use crate::style::Color;
+use crate::style::{Color, ColorScheme};
 use crate::view::{View, primitive};
 use kurbo::{Cap, Join, Stroke, StrokeOpts};
-use peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
-use std::sync::Arc;
+use peniko::ImageData;
 
 #[derive(Clone)]
 enum Source {
     Icon(String),
     Bitmap(ImageData),
+    Resource(ImageResource),
 }
 
 /// A picture, or a named icon that behaves like text.
@@ -20,6 +21,12 @@ enum Source {
 pub struct Image {
     source: Source,
     resizable: bool,
+}
+/// A picture from the app's asset catalog, in the version for the appearance and
+/// screen it is shown on: `Image(ImageResource::LOGO)`.
+#[allow(non_snake_case)]
+pub fn Image(resource: ImageResource) -> Image {
+    Image { source: Source::Resource(resource), resizable: false }
 }
 impl Image {
     /// An icon from the built-in set, named after the matching SF Symbol.
@@ -29,9 +36,7 @@ impl Image {
     }
     /// Decodes PNG or JPEG data.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        let decoded = image::load_from_memory(bytes).map_err(|e| e.to_string())?.into_rgba8();
-        let (width, height) = decoded.dimensions();
-        Ok(Self::from_rgba(decoded.into_raw(), width, height))
+        Ok(Image { source: Source::Bitmap(resource::decode(bytes)?), resizable: false })
     }
     /// Uses 8-bit RGBA pixels with straight alpha.
     ///
@@ -39,9 +44,7 @@ impl Image {
     /// If `pixels` does not hold `width * height` pixels.
     pub fn from_rgba(pixels: Vec<u8>, width: u32, height: u32) -> Self {
         assert_eq!(pixels.len(), width as usize * height as usize * 4, "pixel buffer does not match the image size");
-        let data = Blob::new(Arc::new(pixels));
-        let image = ImageData { data, format: ImageFormat::Rgba8, alpha_type: ImageAlphaType::Alpha, width, height };
-        Image { source: Source::Bitmap(image), resizable: false }
+        Image { source: Source::Bitmap(resource::from_rgba(pixels, width, height)), resizable: false }
     }
     /// Lets the image take the size it is offered instead of its own.
     pub fn resizable(mut self) -> Self {
@@ -56,7 +59,11 @@ pub(crate) fn filled(name: &str) -> String {
 }
 primitive!([] Image, |this, cx| {
     match this.source {
-        Source::Bitmap(image) => cx.push(BitmapEl { image, resizable: this.resizable }, vec![]),
+        Source::Bitmap(image) => cx.push(BitmapEl { image, scale: 1.0, resizable: this.resizable }, vec![]),
+        Source::Resource(resource) => {
+            let (image, scale) = resource.load(cx.env.scheme == ColorScheme::Dark, cx.env.display_scale);
+            cx.push(BitmapEl { image, scale, resizable: this.resizable }, vec![]);
+        }
         Source::Icon(name) => {
             let font = cx.env.resolved_font();
             let color = cx.env.foreground.unwrap_or(Color::PRIMARY).resolve(cx.env.scheme);
@@ -69,11 +76,13 @@ primitive!([] Image, |this, cx| {
 
 struct BitmapEl {
     image: ImageData,
+    /// Pixels per point.
+    scale: f64,
     resizable: bool,
 }
 impl Element for BitmapEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
-        let own = Size::new(self.image.width as f64, self.image.height as f64);
+        let own = Size::new(self.image.width as f64 / self.scale, self.image.height as f64 / self.scale);
         if self.resizable { Size::new(p.width.unwrap_or(own.width), p.height.unwrap_or(own.height)) } else { own }
     }
     fn paint(&self, _: &Node, cx: &mut PaintCx) {

@@ -3,7 +3,10 @@
 use rustui::Snapshot;
 use rustui::geometry::{Point, Vec2};
 use rustui::host::Host;
+use rustui::resource::Locale;
 use rustui::style::ColorScheme;
+use rustui::views_api::NavigationStack;
+use showcase::resources::ResourcesScreen;
 use std::path::Path;
 
 struct Device {
@@ -13,7 +16,9 @@ struct Device {
 }
 impl Device {
     fn new(scheme: ColorScheme) -> Self {
-        let shot = Snapshot { color_scheme: scheme, ..Snapshot::default() };
+        Self::with(Snapshot { color_scheme: scheme, ..Snapshot::default() })
+    }
+    fn with(shot: Snapshot) -> Self {
         let host = shot.host(showcase::Showcase);
         let mut d = Device { shot, host, time: 0.0 };
         d.wait(0.1);
@@ -111,4 +116,19 @@ fn main() {
     d.wait(1.0);
     d.scroll(120.0);
     d.save(dir, "icons-dark");
+
+    // Every language in both appearances, from the same code.
+    for (color_scheme, appearance) in [(ColorScheme::Light, "light"), (ColorScheme::Dark, "dark")] {
+        for language in ["en", "vi"] {
+            for (i, screen) in ["home", "controls", "motion", "settings"].into_iter().enumerate() {
+                let mut d = Device::with(Snapshot { color_scheme, locale: Locale(language), ..Snapshot::default() });
+                d.tap(tab(i).0, tab(i).1);
+                d.wait(1.0);
+                d.save(dir, &format!("{language}-{appearance}-{screen}"));
+            }
+            let shot = Snapshot { color_scheme, locale: Locale(language), ..Snapshot::default() };
+            let mut host = shot.host(|| NavigationStack(ResourcesScreen()));
+            std::fs::write(dir.join(format!("{language}-{appearance}-resources.png")), shot.png(&mut host, 0.0)).expect("the output directory is writable");
+        }
+    }
 }

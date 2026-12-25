@@ -1,11 +1,13 @@
 //! A tour of rustui, and the app used to check it on devices.
 
 mod glass;
+pub mod resources;
 
 use glass::{GlassTour, SearchScreen};
 use rustui::prelude::*;
 
 rustui::app!(Showcase());
+rustui::resources!();
 
 #[view]
 pub struct Showcase {
@@ -121,8 +123,8 @@ impl View for Banner {
     fn body(self) -> impl View {
         ui! {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Viết một lần, đẹp như nhau").font(.title3.bold())
-                Text("The same pixels on iOS and Android, from pure Rust.")
+                Text(.bannerTitle).font(.title3.bold())
+                Text(.bannerText)
                     .font(.subheadline)
                     .opacity(0.9)
             }
@@ -160,14 +162,14 @@ impl View for TopicCard {
                 Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 16).fill(.secondarySystemBackground))
+            .background(RoundedRectangle(cornerRadius: 16).fill(.card))
         }
     }
 }
 
 #[view]
 struct CounterCard {
-    title: String,
+    title: LocalizedStringResource,
     #[state(0)]
     count: i32,
 }
@@ -196,7 +198,7 @@ impl View for CounterCard {
                 }
             }
             .padding(16)
-            .background(RoundedRectangle(cornerRadius: 16).fill(.secondarySystemBackground))
+            .background(RoundedRectangle(cornerRadius: 16).fill(.card))
             .animation(.snappy, value: self.count.get())
         }
     }
@@ -331,12 +333,12 @@ impl View for ControlsScreen {
                         TextField("Name", text: $name)
                         SecureField("Password", text: $password)
                         if !self.name.get().is_empty() {
-                            Text("Xin chào, {self.name}!").foregroundStyle(.secondary)
+                            Text("Hello, {self.name}!").foregroundStyle(.secondary)
                         }
                     }
                     Section("Values", footer: "Bindings keep every control in step.") {
                         Toggle("Wi-Fi", isOn: $wifi)
-                        Stepper("Guests: {self.guests}", value: $guests, in: 1..=8)
+                        Stepper("{self.guests} guests", value: $guests, in: 1..=8)
                         HStack(spacing: 12) {
                             Image(systemName: "sun.max").foregroundStyle(.secondary)
                             Slider(value: $volume, in: 0.0..=1.0)
@@ -484,6 +486,7 @@ impl View for SettingsScreen {
                         Toggle(isOn: $notifications) { SettingLabel("Notifications", "bell.fill", Color::RED) }
                     }
                     Section("More") {
+                        NavigationLink(SettingLabel("Resources", "photo", Color::GREEN)) { resources::ResourcesScreen() }
                         NavigationLink(SettingLabel("Liquid Glass", "sparkles", Color::TEAL)) { GlassTour() }
                         NavigationLink(SettingLabel("Icons", "star.fill", Color::ORANGE)) { IconGallery() }
                         NavigationLink(SettingLabel("Privacy", "lock.fill", Color::BLUE)) {
@@ -499,7 +502,7 @@ impl View for SettingsScreen {
 
 #[view]
 struct SettingLabel {
-    title: String,
+    title: LocalizedStringResource,
     icon: &'static str,
     color: Color,
 }

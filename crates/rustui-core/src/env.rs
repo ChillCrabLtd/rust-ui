@@ -1,5 +1,6 @@
 //! Values that flow down the view tree.
 
+use crate::resource::Locale;
 use crate::style::*;
 use std::any::{Any, TypeId};
 use std::rc::Rc;
@@ -21,6 +22,9 @@ pub struct Env {
     pub(crate) foreground: Option<Color>,
     pub(crate) tint: Color,
     pub(crate) scheme: ColorScheme,
+    pub(crate) locale: Locale,
+    /// Pixels per point of the screen.
+    pub(crate) display_scale: f64,
     pub(crate) disabled: bool,
     pub(crate) line_limit: Option<usize>,
     pub(crate) text_alignment: TextAlignment,
@@ -57,6 +61,8 @@ impl Default for Env {
             foreground: None,
             tint: Color::BLUE,
             scheme: ColorScheme::Light,
+            locale: Locale("en"),
+            display_scale: 1.0,
             disabled: false,
             line_limit: None,
             text_alignment: TextAlignment::Leading,
@@ -80,12 +86,28 @@ impl Default for Env {
 }
 
 impl Env {
-    /// The environment for content shown over the screen: appearance and
-    /// custom values carry over, text styling and containers do not.
+    /// The environment for content shown over the screen: appearance, language
+    /// and custom values carry over, text styling and containers do not.
     pub(crate) fn detached(&self, dismiss: Dismiss) -> Self {
-        Env { tint: self.tint, scheme: self.scheme, custom: self.custom.clone(), dismiss, ..Env::default() }
+        Env {
+            tint: self.tint,
+            scheme: self.scheme,
+            locale: self.locale.clone(),
+            display_scale: self.display_scale,
+            custom: self.custom.clone(),
+            dismiss,
+            ..Env::default()
+        }
     }
     pub(crate) fn insert(&mut self, value: Rc<dyn Any>, key: TypeId) {
+        if let Some(locale) = value.downcast_ref::<Locale>() {
+            self.locale = locale.clone();
+            return;
+        }
+        if let Some(scheme) = value.downcast_ref::<ColorScheme>() {
+            self.scheme = *scheme;
+            return;
+        }
         let custom = Rc::make_mut(&mut self.custom);
         custom.retain(|(k, _)| *k != key);
         custom.push((key, value));
@@ -96,6 +118,8 @@ impl Env {
             Some(Rc::new(self.dismiss.clone()))
         } else if key == TypeId::of::<ColorScheme>() {
             Some(Rc::new(self.scheme))
+        } else if key == TypeId::of::<Locale>() {
+            Some(Rc::new(self.locale.clone()))
         } else {
             None
         };

@@ -32,6 +32,12 @@ const fn faded(light: u32, la: f32, dark: u32, da: f32) -> Color {
     Color { light: l, dark: d }
 }
 
+/// `Color(.brand)`: a colour by name, where a view is expected.
+#[allow(non_snake_case)]
+pub fn Color(color: Color) -> Color {
+    color
+}
+
 impl Color {
     pub const RED: Color = dynamic(0xFF383C, 0xFF4245);
     pub const ORANGE: Color = dynamic(0xFF8D28, 0xFF9230);
@@ -76,10 +82,22 @@ impl Color {
     pub const fn light_dark(light: Color, dark: Color) -> Self {
         Color { light: light.light, dark: dark.dark }
     }
-    pub fn opacity(mut self, opacity: f64) -> Self {
+    pub const fn opacity(mut self, opacity: f64) -> Self {
         self.light[3] *= opacity as f32;
         self.dark[3] *= opacity as f32;
         self
+    }
+    /// Whether two colours are the same, for checks at compile time.
+    #[doc(hidden)]
+    pub const fn same(&self, other: &Color) -> bool {
+        let mut i = 0;
+        while i < 4 {
+            if self.light[i] != other.light[i] || self.dark[i] != other.dark[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
     }
     /// The concrete RGBA components in the given appearance.
     pub fn resolve(&self, scheme: ColorScheme) -> [f32; 4] {

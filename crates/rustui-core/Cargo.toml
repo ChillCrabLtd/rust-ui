@@ -9,4 +9,8 @@ license.workspace = true
 kurbo.workspace = true
 peniko.workspace = true
 parley.workspace = true
+fixed_decimal = "0.7.3"
+icu_locale_core = "2.4.0"
+icu_plurals = "2.4.0"
+inventory = "0.3.29"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

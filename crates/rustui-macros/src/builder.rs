@@ -269,7 +269,7 @@ fn primary(p: &mut Parser) -> Result<TokenStream> {
 
 /// `Color.blue` and `Font.system(..)`, written with a dot as in Swift.
 fn static_member(ty: &Ident, p: &mut Parser) -> Result<Option<TokenStream>> {
-    const TYPES: &[&str] = &["Color", "Font", "Animation", "Edge", "Alignment", "FontWeight", "Axis", "Transition"];
+    const TYPES: &[&str] = &["Color", "Font", "Animation", "Edge", "Alignment", "FontWeight", "Axis", "Transition", "ImageResource", "LocalizedStringResource"];
     if !TYPES.contains(&ty.to_string().as_str()) || !is_punct(p.peek(), '.') {
         return Ok(None);
     }
@@ -337,12 +337,21 @@ fn arguments(ts: TokenStream) -> Vec<Arg> {
     out
 }
 
+/// Where text is shown, and so translated.
+const TEXT: &str = "LocalizedStringResource";
+
 /// The type `.name` stands for, given the callee and the argument's label.
 fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
     Some(match (callee, label) {
         (_, "placement") => "ToolbarItemPlacement",
         ("ToolbarSpacer", _) => "SpacerSizing",
         ("tab_bar_minimize_behavior", _) => "TabBarMinimizeBehavior",
+        ("Text" | "Button" | "Toggle" | "Stepper" | "TextField" | "SecureField" | "Section" | "Label" | "NavigationLink" | "Menu" | "Tab", "") => TEXT,
+        ("navigation_title" | "tab_item" | "alert" | "confirmation_dialog" | TEXT, "") | ("alert", "message") | ("searchable", "prompt") | (_, "footer") => {
+            TEXT
+        }
+        ("Image", "") => "ImageResource",
+        ("Color", "") => "Color",
         ("VStack", "alignment") => "HorizontalAlignment",
         ("HStack", "alignment") => "VerticalAlignment",
         (_, "alignment" | "anchor" | "start_point" | "end_point") => "Alignment",
@@ -707,7 +716,7 @@ fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStream> {
             Ok(quote!(#value #tail))
         }
         (Some(T::Literal(l)), _) => {
-            let head = interpolate(l)?;
+            let head = interpolate(l, dot == Some(TEXT) && tokens.len() == 1)?;
             let tail = rust(tokens[1..].iter().cloned().collect())?;
             Ok(quote!(#head #tail))
         }
@@ -748,21 +757,23 @@ fn branches(tokens: Vec<T>, dot: Option<&'static str>) -> Result<TokenStream> {
     Ok(out)
 }
 
-/// `"{a} of {b.c}"` as a `format!`; literals without braces stay as they are.
-fn interpolate(l: &Literal) -> Result<TokenStream> {
+/// `"{a} of {b.c}"` as a `format!`, or as text to translate, whose key is then
+/// `%@ of %@`. Literals without braces stay as they are.
+fn interpolate(l: &Literal, translate: bool) -> Result<TokenStream> {
     let Ok(s) = syn::parse2::<syn::LitStr>(l.to_token_stream()) else { return Ok(l.to_token_stream()) };
     let text = s.value();
     if !text.contains(['{', '}']) {
         return Ok(l.to_token_stream());
     }
-    let mut format = String::new();
-    let mut values = Vec::new();
+    let (mut format, mut key) = (String::new(), String::new());
+    let (mut specs, mut values) = (Vec::new(), Vec::new());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '{' | '}' if chars.peek() == Some(&c) => {
                 chars.next();
                 format.extend([c, c]);
+                key.push(c);
             }
             '{' => {
                 let (mut code, mut depth) = (String::new(), 0);
@@ -782,10 +793,25 @@ fn interpolate(l: &Literal) -> Result<TokenStream> {
                     return Err(Error::new(l.span(), "put a value between the braces"));
                 }
                 values.push(rust(respan(value, l.span()))?);
+                specs.push(format!("{{{spec}}}"));
                 format.push_str(&format!("{{{spec}}}"));
+                key.push_str("%@");
             }
-            c => format.push(c),
+            c => {
+                format.push(c);
+                key.push(c);
+                if c == '%' {
+                    key.push(c);
+                }
+            }
         }
+    }
+    if translate && values.is_empty() {
+        return Ok(syn::LitStr::new(&key.replace("%%", "%"), l.span()).to_token_stream());
+    }
+    if translate {
+        let key = syn::LitStr::new(&key, l.span());
+        return Ok(quote!(::rustui::resource::LocalizedStringResource::interpolated(#key, ::std::vec![#(::std::format!(#specs, #values)),*])));
     }
     let format = syn::LitStr::new(&format, l.span());
     Ok(quote!(::std::format!(#format #(, #values)*)))

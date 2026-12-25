@@ -9,6 +9,7 @@ use crate::animation::Animation;
 use crate::element::*;
 use crate::env::{Dismiss, Rows};
 use crate::geometry::*;
+use crate::resource::LocalizedStringResource;
 use crate::scene::{DrawOp, GlassShape};
 use crate::state::Binding;
 use crate::style::*;
@@ -257,7 +258,13 @@ pub(crate) fn context_menu(content: impl View, items: impl View) -> impl View {
 pub(crate) fn popover(content: impl View, open: Binding<bool>, popup: impl View) -> impl View {
     Anchored { content, popup, open: Some(open) }
 }
-pub(crate) fn confirmation_dialog(content: impl View, title: String, open: Binding<bool>, actions: impl View, message: impl View) -> impl View {
+pub(crate) fn confirmation_dialog(
+    content: impl View,
+    title: LocalizedStringResource,
+    open: Binding<bool>,
+    actions: impl View,
+    message: impl View,
+) -> impl View {
     let popup = dialog(title, message, actions, true).frame(Frame::new().width(240));
     let closing = open.clone();
     let popup = RowsIn { content: popup, rows: Rows::Dialog(Rc::new(move || closing.set(false))) };

@@ -2,6 +2,7 @@
 
 use crate::element::*;
 use crate::geometry::*;
+use crate::resource::LocalizedStringResource;
 use crate::style::*;
 use crate::text::{ShapedSpan, TextLayout, TextSystem};
 use crate::view::primitive;
@@ -9,7 +10,7 @@ use std::rc::Rc;
 
 #[derive(Clone)]
 struct Span {
-    text: String,
+    text: LocalizedStringResource,
     font: Option<Font>,
     weight: Option<FontWeight>,
     italic: bool,
@@ -20,14 +21,15 @@ struct Span {
 
 /// One or more lines of read-only text.
 ///
-/// Differently styled pieces can be joined: `Text("Hello ") + Text("world").bold()`.
+/// A `&str` is translated if the app's string catalog has it, and a `String` is
+/// shown as it is. Differently styled pieces can be joined: `Text("Hello ") + Text("world").bold()`.
 #[derive(Clone)]
 pub struct Text {
     spans: Vec<Span>,
 }
 #[allow(non_snake_case)]
-pub fn Text(content: impl ToString) -> Text {
-    let text = content.to_string();
+pub fn Text(content: impl Into<LocalizedStringResource>) -> Text {
+    let text = content.into();
     Text { spans: vec![Span { text, font: None, weight: None, italic: false, color: None, underline: false, strikethrough: false }] }
 }
 impl Text {
@@ -77,7 +79,7 @@ primitive!([] Text, |this, cx| {
         font.italic |= s.italic || env.italic;
         let color = s.color.or(env.foreground).unwrap_or(Color::PRIMARY);
         styles.push(SpanStyle { color: color.resolve(env.scheme), underline: s.underline, strikethrough: s.strikethrough });
-        shaped.push(ShapedSpan { text: s.text, font });
+        shaped.push(ShapedSpan { text: s.text.resolve(&env.locale), font });
     }
     let line_limit = env.line_limit.unwrap_or(usize::MAX).max(1);
     cx.push(TextEl { spans: shaped, styles, line_limit, align: env.text_alignment }, vec![]);

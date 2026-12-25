@@ -1,6 +1,7 @@
 //! The `View` trait and the ways views combine: tuples, conditionals, loops.
 
 use crate::element::*;
+use crate::resource::LocalizedStringResource;
 use crate::state::Binding;
 use std::any::TypeId;
 use std::hash::Hash;
@@ -200,6 +201,11 @@ impl IntoLabel for &str {
     }
 }
 impl IntoLabel for String {
+    fn into_label(self) -> impl View {
+        crate::views::Text(self)
+    }
+}
+impl IntoLabel for LocalizedStringResource {
     fn into_label(self) -> impl View {
         crate::views::Text(self)
     }

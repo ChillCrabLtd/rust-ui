@@ -6,6 +6,7 @@ use crate::animation::Animation;
 use crate::element::*;
 use crate::env::Rows;
 use crate::geometry::*;
+use crate::resource::LocalizedStringResource;
 use crate::state::{Binding, invalidate};
 use crate::style::*;
 use crate::view::{AnyView, IntoLabel, View, primitive};
@@ -353,12 +354,15 @@ impl PickerStyle {
 /// Selects one of several values.
 pub struct Picker<T: 'static> {
     selection: Binding<T>,
-    options: Vec<(T, String)>,
+    options: Vec<(T, LocalizedStringResource)>,
 }
 /// `options` pairs each value with its title.
 #[allow(non_snake_case)]
-pub fn Picker<T: PartialEq + Clone, S: ToString>(selection: impl Into<Binding<T>>, options: impl IntoIterator<Item = (T, S)>) -> Picker<T> {
-    Picker { selection: selection.into(), options: options.into_iter().map(|(v, s)| (v, s.to_string())).collect() }
+pub fn Picker<T: PartialEq + Clone, S: Into<LocalizedStringResource>>(
+    selection: impl Into<Binding<T>>,
+    options: impl IntoIterator<Item = (T, S)>,
+) -> Picker<T> {
+    Picker { selection: selection.into(), options: options.into_iter().map(|(v, s)| (v, s.into())).collect() }
 }
 primitive!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
     let selection = this.selection;
@@ -382,7 +386,7 @@ primitive!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
                 .enumerate()
                 .map(|(i, (_, title))| {
                     let weight = if selected == Some(i) { FontWeight::MEDIUM } else { FontWeight::REGULAR };
-                    Text(title).font(Font::FOOTNOTE).font_weight(weight).line_limit(1)
+                    Text(title.clone()).font(Font::FOOTNOTE).font_weight(weight).line_limit(1)
                 })
                 .collect();
             let kids = cx.collect("segments", |cx| titles.build(cx));

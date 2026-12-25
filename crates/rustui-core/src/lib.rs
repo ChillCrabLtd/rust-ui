@@ -3,6 +3,7 @@
 //! - [`view`]: the `View` trait and composition
 //! - [`state`]: `State`, `Binding`, `Environment`
 //! - [`views`]: built-in views and modifiers
+//! - [`resource`]: translated strings and images shipped with the app
 //! - [`host`]: runs a view tree headlessly, turning input into display lists
 
 pub mod animation;
@@ -10,6 +11,7 @@ mod element;
 mod env;
 pub mod geometry;
 pub mod host;
+pub mod resource;
 pub mod scene;
 pub mod state;
 pub mod style;

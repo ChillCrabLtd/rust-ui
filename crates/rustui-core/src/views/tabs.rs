@@ -4,6 +4,7 @@ use super::*;
 use crate::animation::Animation;
 use crate::element::*;
 use crate::geometry::*;
+use crate::resource::LocalizedStringResource;
 use crate::state::Binding;
 use crate::state::with_animation;
 use crate::style::*;
@@ -38,24 +39,27 @@ pub(crate) struct TabItems(pub Rc<RefCell<Vec<TabItem>>>);
 
 /// One screen of a [`TabView`], with its place in the bar.
 pub struct Tab<C> {
-    item: TabItem,
+    title: LocalizedStringResource,
+    icon: String,
+    searches: bool,
     content: C,
 }
 #[allow(non_snake_case)]
-pub fn Tab<C: View>(title: impl ToString, system_image: impl Into<String>, content: C) -> Tab<C> {
-    Tab { item: TabItem { title: title.to_string(), icon: system_image.into(), searches: false }, content }
+pub fn Tab<C: View>(title: impl Into<LocalizedStringResource>, system_image: impl Into<String>, content: C) -> Tab<C> {
+    Tab { title: title.into(), icon: system_image.into(), searches: false, content }
 }
 impl<C> Tab<C> {
     /// Makes this the search tab, which keeps a button of its own when the
     /// bar folds.
     pub fn searches(mut self) -> Self {
-        self.item.searches = true;
+        self.searches = true;
         self
     }
 }
 primitive!([C: View] Tab<C>, |this, cx| {
     if let Some(items) = &cx.env.tab_items {
-        items.0.borrow_mut().push(this.item);
+        let title = this.title.resolve(&cx.env.locale);
+        items.0.borrow_mut().push(TabItem { title, icon: this.icon, searches: this.searches });
     }
     // Shown as one view, however many the content has.
     VStack(this.content).build(cx);

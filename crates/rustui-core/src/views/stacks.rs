@@ -75,6 +75,11 @@ primitive!([C: View] ZStack<C>, |this, cx| {
     cx.push(ZStackEl { alignment: this.alignment }, kids);
 });
 
+/// The element of a leading-aligned [`VStack`], for nodes already built.
+pub(crate) fn column() -> impl Element {
+    StackEl { axis: Axis::Vertical, spacing: None, cross: Cross::Horizontal(HorizontalAlignment::LEADING.0) }
+}
+
 #[derive(Clone, Copy)]
 enum Cross {
     Horizontal(f64),

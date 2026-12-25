@@ -26,8 +26,8 @@
 
 /// Every built-in view and modifier.
 pub use rustui_core::views as views_api;
-pub use rustui_core::{BindCx, geometry, host, kurbo, peniko, scene, state, style, task, view};
-pub use rustui_macros::{ui, view};
+pub use rustui_core::{BindCx, geometry, host, kurbo, peniko, resource, scene, state, style, task, view};
+pub use rustui_macros::{resources, ui, view};
 pub use rustui_render as render;
 pub use rustui_render::Snapshot;
 pub use rustui_shell as shell;
@@ -42,6 +42,7 @@ pub mod prelude {
     pub use rustui_core::geometry::{
         Affine, Alignment, Angle, BezPath, Edge, HorizontalAlignment, Insets, Point, Rect, Size, UnitPoint, Vec2, VerticalAlignment,
     };
+    pub use rustui_core::resource::{ImageResource, Locale, LocalizedStringResource};
     pub use rustui_core::state::{Binding, Environment, State, with_animation};
     pub use rustui_core::style::{Axis, Color, ColorScheme, ControlSize, Font, FontWeight, TextAlignment};
     pub use rustui_core::task::{run_on_main, spawn};
