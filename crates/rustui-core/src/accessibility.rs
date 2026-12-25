@@ -202,9 +202,7 @@ impl AccessibilityTree {
     /// button with several texts is also found by the first of them.
     pub fn element(&self, name: &str) -> Option<&AccessibilityNode> {
         let begins = |n: &AccessibilityNode| n.label.strip_prefix(name).is_some_and(|rest| rest.starts_with(", "));
-        self.find(|n| n.identifier == name)
-            .or_else(|| self.find(|n| n.is_element() && n.label == name))
-            .or_else(|| self.find(|n| n.is_element() && begins(n)))
+        self.find(|n| n.identifier == name).or_else(|| self.find(|n| n.is_element() && n.label == name)).or_else(|| self.find(|n| n.is_element() && begins(n)))
     }
     fn find(&self, matches: impl Fn(&AccessibilityNode) -> bool) -> Option<&AccessibilityNode> {
         let mut found = None;
