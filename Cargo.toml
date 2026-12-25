@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/*", "xtask"]
+members = ["crates/*", "examples/*"]
 default-members = ["crates/*", "examples/*"]
 
 [workspace.package]

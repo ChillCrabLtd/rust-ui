@@ -2,8 +2,8 @@ use crate::*;
 
 const MIN_SDK: u32 = 26;
 
-struct Sdk {
-    root: PathBuf,
+pub struct Sdk {
+    pub root: PathBuf,
     build_tools: PathBuf,
     android_jar: PathBuf,
     api: String,
@@ -14,7 +14,7 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
     let sdk = find_sdk()?;
     let adb = sdk.root.join("platform-tools/adb");
     let on_device = |args: &[&str]| {
-        let mut c = Command::new(&adb);
+        let mut c = command(&adb);
         if let Some(d) = &o.device {
             c.args(["-s", d]);
         }
@@ -33,7 +33,7 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
         "x86_64" => "x86_64-linux-android",
         other => return Err(format!("unsupported device architecture {other}")),
     };
-    compile(o, &sdk, triple)?;
+    compile(app, o, &sdk, triple)?;
     let apk = package(app, o, &sdk, triple, abi)?;
     println!("Packaged {}", apk.display());
     if !o.run {
@@ -44,11 +44,11 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
     capture(&mut on_device(&["shell", "am", "start", "-n", &activity])).map(drop)
 }
 
-fn compile(o: &Options, sdk: &Sdk, triple: &str) -> Result<()> {
+fn compile(app: &App, o: &Options, sdk: &Sdk, triple: &str) -> Result<()> {
     let clang = sdk.ndk_bin.join(format!("{triple}{MIN_SDK}-clang"));
     let lower = triple.replace('-', "_");
     check(
-        build(o, triple, &["--lib"])
+        build(app, o, triple, &["--lib"])
             .env(format!("CARGO_TARGET_{}_LINKER", lower.to_uppercase()), &clang)
             .env(format!("CC_{lower}"), &clang)
             .env(format!("AR_{lower}"), sdk.ndk_bin.join("llvm-ar")),
@@ -56,30 +56,40 @@ fn compile(o: &Options, sdk: &Sdk, triple: &str) -> Result<()> {
 }
 
 fn package(app: &App, o: &Options, sdk: &Sdk, triple: &str, abi: &str) -> Result<PathBuf> {
-    let dir = app.bundle_dir("android")?;
-    let io = |e: std::io::Error| e.to_string();
+    let dir = app.output_dir("android")?;
     for (folder, light) in [("values", true), ("values-night", false)] {
         let folder = dir.join("res").join(folder);
-        std::fs::create_dir_all(&folder).map_err(io)?;
+        create_dir(&folder)?;
         write(&folder.join("styles.xml"), &styles(light))?;
     }
     let xml_folder = dir.join("res/xml");
-    std::fs::create_dir_all(&xml_folder).map_err(io)?;
+    create_dir(&xml_folder)?;
     write(&xml_folder.join("languages.xml"), &locale_config(app))?;
+    // The system makes it smaller for each screen.
+    for (folder, icon) in [("mipmap-xxxhdpi", &app.icon), ("mipmap-night-xxxhdpi", &app.dark_icon)] {
+        let folder = dir.join("res").join(folder);
+        if folder.exists() {
+            std::fs::remove_dir_all(&folder).map_err(|e| format!("cannot replace {}: {e}", folder.display()))?;
+        }
+        if let Some(icon) = icon {
+            create_dir(&folder)?;
+            copy(icon, &folder.join("icon.png"))?;
+        }
+    }
     let libs = dir.join("lib").join(abi);
-    std::fs::create_dir_all(&libs).map_err(io)?;
+    create_dir(&libs)?;
     let so = format!("lib{}.so", app.lib);
     copy(&app.artifact(triple, o, &so), &libs.join(&so))?;
     write(&dir.join("AndroidManifest.xml"), &manifest(app, sdk))?;
 
     let tool = |name: &str| {
-        let mut c = Command::new(sdk.build_tools.join(name));
+        let mut c = command(sdk.build_tools.join(name));
         c.current_dir(&dir);
         c
     };
     capture(tool("aapt2").args(["compile", "--dir", "res", "-o", "res.zip"]))?;
     capture(tool("aapt2").args(["link", "-o", "unaligned.apk", "--manifest", "AndroidManifest.xml", "-I"]).arg(&sdk.android_jar).arg("res.zip"))?;
-    capture(Command::new("zip").current_dir(&dir).args(["-q", "unaligned.apk", &format!("lib/{abi}/{so}")]))?;
+    capture(command("zip").current_dir(&dir).args(["-q", "unaligned.apk", &format!("lib/{abi}/{so}")]))?;
     let apk = dir.join(format!("{}.apk", app.bin));
     capture(tool("zipalign").args(["-f", "-P", "16", "4", "unaligned.apk"]).arg(&apk))?;
     let key = debug_key()?;
@@ -119,13 +129,21 @@ fn manifest(app: &App, sdk: &Sdk) -> String {
     let (id, title, version, lib, api) = (xml(&app.identifier), xml(&app.title), xml(&app.version), &app.lib, &sdk.api);
     // Older platforms do not know the attribute, and fail to package it.
     let languages = if api.parse().is_ok_and(|api: u32| api >= 33) { "\n      android:localeConfig=\"@xml/languages\"" } else { "" };
+    let icon = if app.icon.is_some() { "\n      android:icon=\"@mipmap/icon\"" } else { "" };
+    let build = app.build;
+    let permissions: String = app.permissions.iter().map(|p| format!("\n  <uses-permission android:name=\"{}\"/>", xml(p))).collect();
+    let orientation = match (app.portrait, app.landscape) {
+        (true, false) => "\n        android:screenOrientation=\"portrait\"",
+        (false, true) => "\n        android:screenOrientation=\"sensorLandscape\"",
+        _ => "",
+    };
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{id}" android:versionCode="1" android:versionName="{version}">
-  <uses-sdk android:minSdkVersion="{MIN_SDK}" android:targetSdkVersion="{api}"/>
-  <application android:label="{title}" android:hasCode="false" android:theme="@style/RustUI"{languages}
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{id}" android:versionCode="{build}" android:versionName="{version}">
+  <uses-sdk android:minSdkVersion="{MIN_SDK}" android:targetSdkVersion="{api}"/>{permissions}
+  <application android:label="{title}" android:hasCode="false" android:theme="@style/RustUI"{languages}{icon}
       android:enableOnBackInvokedCallback="false">
-    <activity android:name="android.app.NativeActivity" android:exported="true" android:windowSoftInputMode="adjustResize"
+    <activity android:name="android.app.NativeActivity" android:exported="true" android:windowSoftInputMode="adjustResize"{orientation}
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|uiMode|locale|layoutDirection">
       <meta-data android:name="android.app.lib_name" android:value="{lib}"/>
       <intent-filter>
@@ -139,15 +157,21 @@ fn manifest(app: &App, sdk: &Sdk) -> String {
     )
 }
 
+/// The phones and emulators that are connected.
+pub fn devices() -> Result<Vec<String>> {
+    let list = capture(command(find_sdk()?.root.join("platform-tools/adb")).args(["devices", "-l"]))?;
+    Ok(list.lines().skip(1).filter(|l| !l.trim().is_empty()).map(String::from).collect())
+}
+
 /// The key Android Studio also uses for debug builds, created when missing.
 fn debug_key() -> Result<PathBuf> {
     let dir = home()?.join(".android");
     let key = dir.join("debug.keystore");
     if !key.exists() {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        create_dir(&dir)?;
         let name = "CN=Android Debug,O=Android,C=US";
         capture(
-            Command::new("keytool")
+            command("keytool")
                 .args(["-genkeypair", "-alias", "androiddebugkey", "-keyalg", "RSA", "-validity", "10000", "-dname", name])
                 .args(["-storepass", "android", "-keypass", "android", "-keystore"])
                 .arg(&key),
@@ -160,7 +184,7 @@ fn home() -> Result<PathBuf> {
     std::env::home_dir().ok_or("cannot find the home directory".into())
 }
 
-fn find_sdk() -> Result<Sdk> {
+pub fn find_sdk() -> Result<Sdk> {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let mut candidates: Vec<PathBuf> = ["ANDROID_HOME", "ANDROID_SDK_ROOT"].iter().filter_map(|k| env(k)).collect();
     candidates.push(home()?.join("Library/Android/sdk"));

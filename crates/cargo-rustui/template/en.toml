@@ -1,0 +1,2 @@
+# The code is written in English, so only text that changes with a number is here.
+"Tapped {count} times" = { one = "Tapped {count} time", other = "Tapped {count} times" }

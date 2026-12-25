@@ -43,12 +43,12 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 - [x] **0.8** Cử chỉ: chạm, chạm đúp, nhấn giữ, kéo
 - [x] **0.9** Vẽ: hình cơ bản, `Path`, `trim`, gradient tuyến tính, bóng, cắt hình, ảnh PNG/JPEG, 60 icon
 - [x] **0.10** Sáng/tối theo hệ thống hoặc do app chọn, kể cả bàn phím iOS và icon thanh trạng thái
-- [x] **0.11** Chạy trên iOS simulator và Android emulator; `cargo xtask ios|android` không cần Xcode project hay Gradle
+- [x] **0.11** Chạy trên iOS simulator và Android emulator; `cargo rustui ios|android` không cần Xcode project hay Gradle
 - [x] **0.12** Test hành vi không cần cửa sổ, xuất ảnh PNG bằng `Snapshot`
 
 ## 1. Chạy tốt trên máy thật
 
-- [ ] **1.1** Ký và cài app lên iPhone: `cargo xtask ios --device` cho máy thật, chọn team và provisioning profile
+- [ ] **1.1** Ký và cài app lên iPhone: `cargo rustui ios --device` cho máy thật, chọn team và provisioning profile
 - [ ] **1.2** Chạy showcase trên ít nhất một iPhone và hai máy Android (một máy yếu), sửa các lỗi tìm được
 - [ ] **1.3** Đo thời gian khung hình trên máy thật, gồm cả bước đưa hình lên màn hình; `--stats` cho cả Android. Đặt mức mục tiêu cho 60 Hz và 120 Hz
 - [ ] **1.4** Nhịp khung hình theo màn hình: `CADisplayLink` trên iOS, `Choreographer` trên Android, thay cho bộ hẹn giờ hiện nay. Rune: `Choreographer` và `CADisplayLink`, tính animation theo thời điểm khung hình sẽ hiện
@@ -206,28 +206,28 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 ## 8. Công cụ cho lập trình viên
 
 - [ ] **8.1** Hot reload: sửa `body` thấy ngay, giữ nguyên state. Rune: vá thân hàm khi app đang chạy bằng `subsecond` của Dioxus, giữ state, vị trí cuộn và animation
-- [ ] **8.2** CLI cài riêng (`cargo install`) thay cho `cargo xtask`, dùng được ngoài workspace này: `new`, `run`, `build`, `devices`, `doctor`. Rune: lệnh `new`, `dev`, `bundle`, `check`, `doctor`
-- [ ] **8.3** `rustui new`: tạo app mẫu chạy được ngay trên cả hai nền tảng
-- [ ] **8.4** Icon app, màn hình khởi động, tên hiển thị, số build, quyền và hướng xoay khai báo trong `Cargo.toml`
+- [~] **8.2** Lệnh `cargo rustui`, cài bằng `cargo install --git`, dùng được trong mọi thư mục: `new`, `ios`, `android`, `devices`, `doctor`. Tự tìm Xcode, tự mở simulator, tự nhận app trong thư mục đang đứng. `--watch` biên dịch và chạy lại khi lưu file. Mã ở `crates/cargo-rustui`; `cargo xtask` vẫn chạy được trong repo này. Phần Android chưa chạy lại từ khi đổi
+- [~] **8.3** `cargo rustui new`: app mẫu có đếm số, bản dịch, màu sáng/tối, icon và test; chạy được ngay trên iOS simulator, chưa thử trên Android
+- [~] **8.4** Khai báo trong `Cargo.toml`: tên, định danh, số build, hướng xoay, quyền của Android, và mọi khóa Info.plist qua `[package.metadata.rustui.info_plist]`. Icon là `resources/icon.png` và `icon.dark.png` (1024 × 1024). Còn lại: màn hình khởi động, icon thích ứng của Android, bản icon một màu
 - [~] **8.5** Tài nguyên: `rustui::resources!()` đọc `resources/colors.toml` và `resources/images/tên[.dark][@2x].png`, đều có bản sáng/tối. Định dạng riêng, sửa được bằng mọi trình soạn thảo. Còn phải thử trên cả hai nền tảng, và thêm font (cần 2.13), file khác, ảnh template tô theo màu chữ, PDF/SVG (5.28), bản tương phản cao, màu P3 ngoài sRGB (6.15), icon app (8.4). Những thứ chưa đọc được đều báo lỗi biên dịch
 - [ ] **8.6** Bản phát hành: `.ipa` ký để lên App Store, `.aab` ký để lên Google Play, đủ kiến trúc máy
 - [ ] **8.7** Xem trước `#[preview]` trên máy tính, nhiều kích thước và sáng/tối cạnh nhau
 - [ ] **8.8** Trình kiểm tra: xem cây view, khung, state và số lần chạy lại `body`
 - [ ] **8.9** Lỗi biên dịch của `ui!` chỉ đúng dòng và nói cách sửa, có test cho từng lỗi
 - [ ] **8.10** Gợi ý code và định dạng bên trong `ui!`
-- [ ] **8.11** Xem log và panic của app từ CLI trên cả hai nền tảng; giữ ký hiệu để đọc được crash bản release
+- [~] **8.11** Xem log và panic của app từ CLI: có `cargo rustui ios --logs`. Còn lại: Android, và giữ ký hiệu để đọc được crash bản release
 - [ ] **8.12** Màn hình lỗi ở bản debug khi `body` panic, thay vì đóng app
 - [ ] **8.13** Chạy app không cần cửa sổ từ dòng lệnh: chụp PNG, xuất cây view ra JSON, chạy kịch bản chạm và gõ, để kiểm tra tự động hoặc cho AI tự xem kết quả. Đã có `Snapshot` làm nền. Rune: `--snap`, `--tree`, `--script`
 
 ## 9. Chất lượng, tài liệu và phát hành
 
-- [ ] **9.1** CI: test, clippy, format, biên dịch iOS và Android cho mỗi lần push
+- [~] **9.1** CI trên GitHub Actions (`.github/workflows/ci.yml`): test, clippy, format, và tạo app mới rồi đóng gói cho iOS và Android ở mỗi lần push
 - [ ] **9.2** Test ảnh: so ảnh chụp với ảnh chuẩn, để giao diện không đổi ngoài ý muốn
 - [ ] **9.3** Test tự động trên simulator và emulator: chạm, cuộn, gõ, quay lại, xoay
 - [~] **9.4** API test cho người viết app: tìm view theo nhãn, chạm, gõ, chờ animation. Đã có phần lõi nhờ 4.1: `host.accessibility().element("Tên hoặc identifier")` rồi `host.perform(..)`, và XCUITest của Apple tìm được phần tử trong app iOS. Còn lại: hàm gọn để gõ và chờ
 - [ ] **9.5** Fuzz layout, nhập liệu và `ui!`; chạy lâu để tìm rò rỉ bộ nhớ
 - [ ] **9.6** Rà lại toàn bộ `unsafe` trong phần iOS và Android
-- [ ] **9.7** File giấy phép MIT và Apache-2.0. `Cargo.toml` đã khai báo nhưng repo chưa có file; kèm giấy phép font Inter
+- [x] **9.7** File giấy phép MIT và Apache-2.0, kèm giấy phép font Inter
 - [ ] **9.8** Tài liệu API đầy đủ, mỗi thành phần có ví dụ và ảnh
 - [ ] **9.9** Hướng dẫn: bắt đầu, state, layout, điều hướng, mạng, gọi API gốc
 - [ ] **9.10** Bảng đối chiếu SwiftUI ↔ RustUI, ghi rõ phần khác và phần chưa có
@@ -240,4 +240,3 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 
 1. **1.1 → 1.3:** chạy trên máy thật để kiểm tra Vulkan và đo tốc độ của kính.
 2. **1.14 → 2.1:** gõ tiếng Việt trên Android. iOS đã xong; Android còn dùng `NativeActivity` nên chưa có bộ gõ đầy đủ.
-3. **9.1:** CI sớm để các phần sau không làm hỏng phần trước.

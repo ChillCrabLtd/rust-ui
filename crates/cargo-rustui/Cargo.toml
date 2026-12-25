@@ -1,0 +1,9 @@
+[package]
+name = "cargo-rustui"
+description = "Creates, packages and runs RustUI apps for iOS and Android, without an Xcode or Gradle project."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = "1"

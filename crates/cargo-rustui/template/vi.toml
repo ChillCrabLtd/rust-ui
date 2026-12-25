@@ -1,0 +1,3 @@
+# One file for each language, named after it. The text in the code is the key.
+"Tap me" = "Chạm vào đây"
+"Tapped {count} times" = "Đã chạm {count} lần"

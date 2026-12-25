@@ -62,9 +62,11 @@ impl<'a> Output<'a> {
                     let source = self.source_language();
                     self.read_strings(&path, &source);
                 }
+                // For the package, not for code.
+                "icon.png" | "icon.dark.png" => {}
                 _ => self.error(
                     &path,
-                    "only `colors.toml`, `images/` and `strings/` are read from this folder; keep other files elsewhere and load them with `include_bytes!`",
+                    "only `colors.toml`, `images/`, `strings/`, `icon.png` and `icon.dark.png` are read from this folder; keep other files elsewhere and load them with `include_bytes!`",
                 ),
             }
         }
@@ -242,8 +244,8 @@ mod tests {
 
     #[test]
     fn files_that_would_be_ignored_are_errors() {
-        let (_, errors) = generate("files", &[("logo.png", ""), ("strings.toml", ""), (".DS_Store", "")]);
+        let (_, errors) = generate("files", &[("logo.png", ""), ("strings.toml", ""), ("icon.png", ""), (".DS_Store", "")]);
         assert_eq!(errors.len(), 2, "{errors:#?}");
-        assert!(errors[0].starts_with("resources/logo.png: only `colors.toml`, `images/` and `strings/`"), "{errors:#?}");
+        assert!(errors[0].starts_with("resources/logo.png: only `colors.toml`, `images/`, `strings/`, `icon.png`"), "{errors:#?}");
     }
 }

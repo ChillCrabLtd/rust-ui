@@ -68,22 +68,26 @@ Text("{self.count} guests")
 
 Images and colours follow light and dark mode, and text follows the user's language, without any code. A `&str` is translated if there is a translation for it; a `String`, such as something the user typed, never is. `.environment(Locale("vi"))` sets the language of one view or of the whole app.
 
-## Try it
-
-The [showcase](examples/showcase) app shows what RustUI can do so far:
+## Start an app
 
 ```sh
-cargo run -p showcase            # in a desktop window
-cargo xtask ios                  # in the booted iOS simulator
-cargo xtask android              # on the connected device or emulator
+cargo install --git https://github.com/ChillCrabLtd/rust-ui cargo-rustui
+cargo rustui doctor              # what this computer still needs
+cargo rustui new notes
+cd notes
+cargo run                        # in a desktop window
+cargo rustui ios                 # in an iOS simulator
+cargo rustui android             # on a connected device or emulator
 ```
+
+`--watch` builds and starts the app again whenever you save a file. The title, identifier, orientations and permissions are in `Cargo.toml`, and the icon is `resources/icon.png`. There is no Xcode or Gradle project to maintain.
 
 | Platform | Needs |
 | --- | --- |
 | iOS simulator | Xcode, `rustup target add aarch64-apple-ios-sim` |
-| Android | SDK, NDK and build tools, `rustup target add aarch64-linux-android` |
+| Android | SDK, NDK and build tools, a JDK, `rustup target add aarch64-linux-android` |
 
-There is no Xcode or Gradle project to maintain: `cargo xtask` compiles and packages the app. For now, your own app has to live in this workspace, next to the showcase in `examples/`.
+The [showcase](examples/showcase) app shows what RustUI can do so far. In a copy of this repository, run it with `cargo run -p showcase` or `cargo rustui ios`.
 
 ## What is included
 
@@ -110,3 +114,7 @@ RustUI is at version 0.1 and not ready for production. It runs on the iOS simula
 - **Android versions:** safe areas and keyboard height need Android 11 or later.
 
 The [roadmap](TODO.md) lists what comes next (in Vietnamese).
+
+## Licence
+
+RustUI is available under the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, whichever you prefer. The Inter font inside it has [its own](crates/rustui-core/assets/Inter-OFL.txt), the SIL Open Font License.

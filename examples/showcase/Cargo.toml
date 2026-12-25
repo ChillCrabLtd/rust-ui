@@ -10,7 +10,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 rustui.workspace = true
 
-# Read by `cargo xtask` when packaging.
+# Read by `cargo rustui` when packaging.
 [package.metadata.rustui]
 title = "RustUI"
 identifier = "dev.rustui.showcase"

@@ -1,0 +1,2 @@
+# A colour for light mode and one for dark mode. Used as .brand
+brand = { light = "#5856D6", dark = "#7D7AFF" }
