@@ -225,7 +225,7 @@ pub(crate) fn search_field(search: Search, searching: Binding<bool>) -> impl Vie
         }
     });
     let icon = Image::system("magnifyingglass").font(Font::system(20)).foreground_style(Color::PRIMARY);
-    let inside = HStack((icon, field)).spacing(9.0).padding((Edge::HORIZONTAL, 12.0));
+    let inside = HStack((icon, field.submit_label(SubmitLabel::Search))).spacing(9.0).padding((Edge::HORIZONTAL, 12.0));
     let bar = inside.frame(Frame::new().max_width(f64::INFINITY).height(BOTTOM)).glass_effect(Glass::REGULAR, Capsule());
     let close = searching.get().then(|| {
         let icon = Image::system("xmark").font(Font::system(20)).foreground_style(Color::PRIMARY);

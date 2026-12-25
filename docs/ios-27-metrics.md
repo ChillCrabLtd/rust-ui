@@ -49,6 +49,22 @@ Các số này lấy từ app SwiftUI chạy trên simulator iPhone 18 Pro (402 
 
 Núm và vùng chọn là hình đặc khi để yên, thành thấu kính trong suốt khi chạm vào.
 
+## Soạn văn bản
+
+Đo trên iPhone Duo (iOS 27.3) với `TextField` và `TextEditor` của SwiftUI.
+
+| Thành phần | Số đo |
+|---|---|
+| Con trỏ | 2 × 24, bo tròn. Màu nhấn; riêng trong `Form` là (66, 107, 242) |
+| Vùng chọn | Màu nhấn 20%; riêng trong `Form` sáng là (0, 84, 166) 20%. Mọi dòng trừ dòng cuối tô hết bề ngang |
+| Tay cầm | Cọng rộng 2, núm đường kính 16,4 có tâm cách đầu cọng 5,5. Màu nhấn; riêng trong `Form` sáng là (20, 111, 225) |
+| Kính lúp | Viên thuốc 116 × 86, tâm cao hơn dòng chữ 75, phóng 1,25, viền khúc xạ như thấu kính bên dưới |
+| Chữ đang soạn | Gạch chân dày 2 màu nhấn, bo tròn |
+| Menu sửa | Viên thuốc cao 45, chữ 15, vạch chia cao 20 |
+| Một chạm | Con trỏ tới đầu hoặc cuối từ gần nhất, không vào giữa từ. Chạm lại đúng chỗ thì mở menu |
+| Nhấn giữ | Con trỏ theo ngón tay tới từng chữ cái; thả ra không mở menu |
+| Cuộn | Không ẩn bàn phím nếu không có `.scrollDismissesKeyboard` |
+
 ## Thấu kính khi giữ ngón tay
 
 Đo trên iPhone 18 Pro Max khi UI test giữ ngón tay trên tab bar, nền là sọc, dải màu và các mức xám. Khoảng cách tính bằng pt và như nhau với mọi cỡ thấu kính.

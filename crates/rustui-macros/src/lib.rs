@@ -15,6 +15,7 @@ use proc_macro::TokenStream;
 ///     title: String,                    // passed in by the parent
 ///     #[state(0)] count: i32,           // owned and persisted; default is Default::default()
 ///     #[binding] is_on: bool,           // shared with the parent
+///     #[focus_state] typing: bool,      // whether the field with `.focused($typing)` has focus
 ///     #[environment] dismiss: Dismiss,  // supplied by an ancestor
 ///     #[environment(Density)] scale: f64, // the same, for an `EnvironmentKey`
 ///     #[state_object] cart: Cart,       // an `#[observable]` model of its own

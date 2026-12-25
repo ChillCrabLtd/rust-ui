@@ -2,7 +2,8 @@
 
 use crate::Dismiss;
 use crate::animation::Animation;
-use crate::element::{BindCx, TextEvent};
+use crate::editing::{EditCommand, Editor, Motion, TextEvent};
+use crate::element::BindCx;
 use crate::geometry::*;
 use crate::host::{Host, NextFrame};
 use crate::scene::{DrawOp, GlassLayer};
@@ -524,15 +525,292 @@ fn text_fields_edit_at_the_caret() {
         h.text_event(e, 2.0);
         h.frame(2.0);
     };
-    send(TextEvent::Backspace);
+    send(TextEvent::Delete(Motion::Left));
     send(TextEvent::Insert("ộị".into()));
-    send(TextEvent::Left);
-    send(TextEvent::Backspace);
-    send(TextEvent::Home);
+    send(TextEvent::Move(Motion::Left));
+    send(TextEvent::Delete(Motion::Left));
+    send(TextEvent::Move(Motion::LineStart));
     send(TextEvent::Insert("Ở ".into()));
     assert_eq!(text.get(), "Ở Hà Nộị");
     send(TextEvent::Submit);
     assert!(!h.wants_keyboard());
+}
+
+/// A field that has focus, with its editor.
+fn typing(text: State<String>, field: impl Fn(TextField) -> TextField + 'static) -> (Host, Rc<Editor>) {
+    let mut h = host(move || field(TextField("", text)));
+    tap(&mut h, 280.0, 300.0, 1.0);
+    let editor = h.focused_field().expect("a tap gives focus");
+    (h, editor)
+}
+fn plain(f: TextField) -> TextField {
+    f
+}
+
+#[test]
+fn carets_and_deletion_go_by_what_readers_see_as_characters() {
+    // A family joined from four people, a flag, and a decomposed letter.
+    let text = State::new("a👨‍👩‍👧‍👦🇻🇳e\u{301}".to_string());
+    let (_, e) = typing(text, plain);
+    e.move_caret(Motion::Left, false);
+    e.delete(Motion::Left);
+    assert_eq!(text.get(), "a👨‍👩‍👧‍👦e\u{301}");
+    e.move_caret(Motion::Left, false);
+    assert_eq!(e.selection(), 1..1);
+    e.delete(Motion::Right);
+    assert_eq!(text.get(), "ae\u{301}");
+    // A position inside a character is moved to its start.
+    e.select(3..3);
+    e.insert("b");
+    assert_eq!(text.get(), "abe\u{301}");
+}
+
+#[test]
+fn composed_text_replaces_itself_until_it_is_accepted() {
+    let text = State::new("Xin ".to_string());
+    let (_, e) = typing(text, plain);
+    for s in ["n", "ni", "に"] {
+        e.compose(s, s.len()..s.len());
+        assert_eq!((text.get(), e.marked()), (format!("Xin {s}"), Some(4..4 + s.len())));
+    }
+    e.insert("日");
+    assert_eq!((text.get(), e.marked(), e.selection()), ("Xin 日".into(), None, 7..7));
+    e.compose("本", 0..3);
+    assert_eq!(e.selection(), 7..10);
+    e.finish_composing();
+    assert_eq!((text.get(), e.marked()), ("Xin 日本".into(), None));
+    // Composing is one step to undo, however many keys it took.
+    e.perform(EditCommand::Undo);
+    e.perform(EditCommand::Undo);
+    assert_eq!(text.get(), "Xin ");
+}
+
+#[test]
+fn undo_takes_back_runs_of_typing() {
+    let text = State::new(String::new());
+    let (_, e) = typing(text, plain);
+    "Hello big".chars().for_each(|c| e.insert(&c.to_string()));
+    e.delete(Motion::Left);
+    e.delete(Motion::Left);
+    assert_eq!(text.get(), "Hello b");
+    let mut seen = Vec::new();
+    while e.can(EditCommand::Undo) {
+        e.perform(EditCommand::Undo);
+        seen.push(text.get());
+    }
+    assert_eq!(seen, ["Hello big", "Hello ", ""]);
+    e.perform(EditCommand::Redo);
+    assert_eq!(text.get(), "Hello ");
+    // What the app writes cannot be undone by the user.
+    text.set("New");
+    assert!(!e.can(EditCommand::Undo) && !e.can(EditCommand::Redo));
+}
+
+#[test]
+fn cut_copy_and_paste_use_the_selection() {
+    let text = State::new("one two three".to_string());
+    let (_, e) = typing(text, plain);
+    e.select(4..7);
+    e.perform(EditCommand::Cut);
+    assert_eq!(text.get(), "one  three");
+    e.perform(EditCommand::SelectAll);
+    e.perform(EditCommand::Copy);
+    e.select(0..0);
+    e.perform(EditCommand::Paste);
+    assert_eq!(text.get(), "one  threeone  three");
+    // One line stays one line.
+    e.perform(EditCommand::SelectAll);
+    e.insert("a\r\nb\u{7}");
+    assert_eq!(text.get(), "a b");
+}
+
+#[test]
+fn secure_fields_do_not_give_their_text_away() {
+    let text = State::new("pä55".to_string());
+    let mut h = host(move || SecureField("", text));
+    tap(&mut h, 280.0, 300.0, 1.0);
+    let e = h.focused_field().unwrap();
+    e.perform(EditCommand::SelectAll);
+    assert!(!e.can(EditCommand::Copy) && !e.can(EditCommand::Cut));
+    // Bullets stand for characters, not bytes.
+    let end = e.caret(5).x0 - e.caret(0).x0;
+    assert!((e.caret(3).x0 - e.caret(0).x0 - end / 2.0).abs() < 0.01);
+}
+
+#[test]
+fn motions_go_by_word_and_line() {
+    let text = State::new("one two, three\nfour".to_string());
+    let (_, e) = typing(text, |f| f.axis(Axis::Vertical));
+    let go = |m, extend| {
+        e.move_caret(m, extend);
+        e.selection()
+    };
+    assert_eq!(go(Motion::Start, false), 0..0);
+    assert_eq!(go(Motion::WordRight, false), 3..3);
+    assert_eq!(go(Motion::WordRight, true), 3..7);
+    // Leaves the selection at its end.
+    assert_eq!(go(Motion::Right, false), 7..7);
+    assert_eq!(go(Motion::LineEnd, false), 14..14);
+    assert_eq!(go(Motion::Down, false), 19..19);
+    // Goes back to the column it came from.
+    assert_eq!(go(Motion::Up, false), 14..14);
+    assert_eq!(go(Motion::LineStart, true), 0..14);
+}
+
+#[test]
+fn taps_select_words_and_paragraphs() {
+    let text = State::new("one two\nthree".to_string());
+    let (mut h, e) = typing(text, |f| f.axis(Axis::Vertical));
+    let at = e.caret(5).center();
+    let mut select = |t: f64| {
+        tap(&mut h, at.x, at.y, t);
+        (e.selection(), e.menu().is_some())
+    };
+    assert_eq!(select(2.0), (5..5, false));
+    assert_eq!(select(2.2), (4..7, true));
+    assert_eq!(select(2.4), (0..7, true));
+    // A tap on the selection hides the menu, and brings it back.
+    assert_eq!(select(4.0), (0..7, false));
+    assert_eq!(select(5.0), (0..7, true));
+}
+
+#[test]
+fn handles_move_one_end_of_the_selection() {
+    let text = State::new("one two three".to_string());
+    let (mut h, e) = typing(text, plain);
+    e.select(4..7);
+    h.frame(2.0);
+    // Handles hang below the end and above the start.
+    let (from, to) = (e.caret(7).center() + Vec2::new(0.0, 18.0), e.caret(13).center());
+    h.pointer_down(from, 3.0);
+    h.pointer_move(from + Vec2::new(5.0, 0.0), 3.1);
+    h.pointer_move(Point::new(to.x, from.y), 3.2);
+    assert_eq!(e.selection(), 4..13);
+    // Dragging past the other end keeps one character.
+    h.pointer_move(Point::new(0.0, from.y), 3.3);
+    assert_eq!(e.selection(), 4..5);
+    h.pointer_up(Point::new(0.0, from.y), 3.4);
+    h.frame(3.5);
+    assert!(e.menu().is_some());
+}
+
+#[test]
+fn holding_the_text_moves_the_caret_with_the_finger() {
+    let text = State::new("one two three".to_string());
+    let (mut h, e) = typing(text, plain);
+    let loupe = |h: &mut Host, t: f64| h.frame(t).0.ops.iter().any(|op| matches!(op, DrawOp::Lens { .. }));
+    let (a, b) = (e.caret(2).center(), e.caret(9).center());
+    h.pointer_down(a, 3.0);
+    h.frame(3.6);
+    assert_eq!(e.selection(), 2..2);
+    assert!(loupe(&mut h, 3.8));
+    h.pointer_move(b, 4.0);
+    assert_eq!(e.selection(), 9..9);
+    h.pointer_up(b, 4.1);
+    h.frame(4.2);
+    assert!(!loupe(&mut h, 6.0));
+}
+
+#[test]
+fn the_edit_menu_works_where_the_system_has_none() {
+    let text = State::new("word".to_string());
+    let (mut h, e) = typing(text, plain);
+    e.perform(EditCommand::SelectAll);
+    h.frame(2.0);
+    h.frame(3.0);
+    // Cut is the first item, above the text.
+    let area = e.menu().unwrap();
+    let cut = leaves(&h).into_iter().filter(|r| r.y1 < area.y0 && r.y0 > area.y0 - 70.0).min_by(|a, b| a.x0.total_cmp(&b.x0)).unwrap();
+    tap(&mut h, cut.center().x, cut.center().y, 3.1);
+    assert_eq!(text.get(), "");
+    assert!(h.wants_keyboard(), "the menu leaves the keyboard alone");
+}
+
+#[test]
+fn focus_state_follows_and_moves_the_focus() {
+    let field = State::new(None::<u8>);
+    let (a, b, log) = (State::new(String::new()), State::new(String::new()), State::new(0));
+    let mut h = host(move || {
+        let next = move || field.set(Some(2));
+        VStack((TextField("", a).focused_equals(field, 1).on_submit(next), TextField("", b).focused_equals(field, 2)))
+            .on_submit(move || log.update(|l| *l += 1).unwrap_or(()))
+    });
+    let focused = |h: &Host| h.focused_field().map(|e| e.caret(0).y0 < 300.0);
+    field.set(Some(1));
+    h.frame(1.0);
+    assert_eq!(focused(&h), Some(true));
+    // Return submits, and the action gives focus to the other field.
+    h.text_event(TextEvent::Submit, 1.1);
+    h.frame(1.2);
+    assert_eq!((focused(&h), field.get(), log.get()), (Some(false), Some(2), 1));
+    h.text_event(TextEvent::Tab { back: false }, 1.3);
+    h.frame(1.4);
+    assert_eq!((focused(&h), field.get()), (Some(true), Some(1)));
+    // The state hears about focus lost in other ways.
+    h.resign_focus();
+    h.frame(1.5);
+    assert_eq!(field.get(), None);
+    field.set(Some(2));
+    h.frame(1.6);
+    field.set(None);
+    h.frame(1.7);
+    assert!(!h.wants_keyboard());
+}
+
+#[test]
+fn submitting_can_keep_the_focus() {
+    let (on, text) = (State::new(false), State::new(String::new()));
+    let mut h = host(move || TextField("", text).focused(on).on_submit(move || on.set(true)));
+    on.set(true);
+    h.frame(1.0);
+    h.text_event(TextEvent::Submit, 1.1);
+    h.frame(1.2);
+    assert!(h.wants_keyboard() && on.get());
+}
+
+#[test]
+fn vertical_fields_grow_up_to_their_limit() {
+    let text = State::new(String::new());
+    let mut h = host(move || TextField("", text).axis(Axis::Vertical).line_limit(2..=4).background(Rectangle()));
+    let mut height = |s: &str| {
+        text.set(s);
+        h.frame(1.0);
+        leaves(&h).iter().map(|r| r.height()).fold(0.0, f64::max)
+    };
+    assert_eq!(height(""), 44.0);
+    assert_eq!(height("1\n2\n3"), 66.0);
+    assert_eq!(leaves(&h)[0].height(), 66.0);
+}
+
+#[test]
+fn the_caret_is_scrolled_above_the_keyboard() {
+    let text = State::new(String::new());
+    let mut h = host(move || ScrollView(VStack((fixed(100.0, 450.0), TextField("", text), fixed(100.0, 600.0))).spacing(0.0)));
+    tap(&mut h, 150.0, 460.0, 1.0);
+    let e = h.focused_field().unwrap();
+    assert!(e.caret(0).y0 > 440.0);
+    h.set_keyboard_height(300.0);
+    (0..90).for_each(|i| _ = h.frame(1.1 + i as f64 / 60.0));
+    let caret = e.caret(0);
+    assert!(caret.y1 < 300.0 && caret.y0 > 250.0, "{caret:?}");
+}
+
+#[test]
+fn scrolling_dismisses_the_keyboard_when_asked_to() {
+    let drag = |mode, end: f64| {
+        let text = State::new(String::new());
+        let mut h = host(move || ScrollView(VStack((TextField("", text), fixed(100.0, 900.0)))).scroll_dismisses_keyboard(mode));
+        tap(&mut h, 150.0, 10.0, 1.0);
+        h.set_keyboard_height(200.0);
+        h.frame(2.0);
+        h.pointer_down(Point::new(20.0, 300.0), 3.0);
+        [0.3, 0.6, 1.0].iter().for_each(|f| h.pointer_move(Point::new(20.0, 300.0 + (end - 300.0) * f), 3.0 + f));
+        h.wants_keyboard()
+    };
+    assert!(drag(ScrollDismissesKeyboardMode::Automatic, 200.0));
+    assert!(!drag(ScrollDismissesKeyboardMode::Immediately, 200.0));
+    assert!(drag(ScrollDismissesKeyboardMode::Interactively, 350.0));
+    assert!(!drag(ScrollDismissesKeyboardMode::Interactively, 450.0));
 }
 
 // Containers

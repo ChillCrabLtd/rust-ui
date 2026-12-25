@@ -3,6 +3,7 @@
 use super::shapes::Paint;
 use super::*;
 use crate::animation::{Animation, Transition};
+use crate::editing::{FocusLink, KeyboardType, SubmitLabel, TextContentType, TextInputAutocapitalization};
 use crate::element::*;
 use crate::env::{Env, EnvironmentKey, Keyed};
 use crate::geometry::*;
@@ -569,6 +570,37 @@ impl ContentMode {
     pub const FILL: Self = Self::Fill;
 }
 
+/// What [`ViewExt::line_limit`] accepts: a number of lines, or a range of it.
+pub trait IntoLineLimit: Clone + 'static {
+    /// The fewest lines and the most.
+    fn into_line_limit(self) -> (usize, Option<usize>);
+}
+impl IntoLineLimit for usize {
+    fn into_line_limit(self) -> (usize, Option<usize>) {
+        (1, Some(self))
+    }
+}
+impl IntoLineLimit for Option<usize> {
+    fn into_line_limit(self) -> (usize, Option<usize>) {
+        (1, self)
+    }
+}
+impl IntoLineLimit for std::ops::RangeInclusive<usize> {
+    fn into_line_limit(self) -> (usize, Option<usize>) {
+        (*self.start(), Some(*self.end()))
+    }
+}
+impl IntoLineLimit for std::ops::RangeFrom<usize> {
+    fn into_line_limit(self) -> (usize, Option<usize>) {
+        (self.start, None)
+    }
+}
+impl IntoLineLimit for std::ops::RangeToInclusive<usize> {
+    fn into_line_limit(self) -> (usize, Option<usize>) {
+        (1, Some(self.end))
+    }
+}
+
 macro_rules! env_modifiers {
     ($($(#[$doc:meta])* $name:ident($($arg:ident: $ty:ty),*) |$env:ident| $change:expr;)*) => {$(
         $(#[$doc])*
@@ -747,7 +779,9 @@ pub trait ViewExt: View {
         foreground_style(color: Color) |e| e.foreground = Some(color);
         /// The accent colour of controls.
         tint(color: Color) |e| e.tint = color;
-        line_limit(lines: usize) |e| e.line_limit = Some(lines);
+        /// The most lines of text to show, or a range such as `2..=5`, whose
+        /// start is space that is taken even by shorter text.
+        line_limit(lines: impl IntoLineLimit) |e| (e.min_lines, e.line_limit) = lines.into_line_limit();
         multiline_text_alignment(alignment: TextAlignment) |e| e.text_alignment = alignment;
         button_style(style: ButtonStyle) |e| e.button_style = style;
         picker_style(style: PickerStyle) |e| e.picker_style = style;
@@ -791,6 +825,44 @@ pub trait ViewExt: View {
     /// and once at the start.
     fn on_preference_change<K: PreferenceKey>(self, key: K, action: impl Fn(K::Value) + 'static) -> impl View {
         preference::observer(self, key, action)
+    }
+
+    // Text input
+
+    env_modifiers! {
+        /// Which keys the on-screen keyboard shows for the fields inside.
+        keyboard_type(keyboard: KeyboardType) |e| e.input.keyboard = keyboard;
+        /// What the return key says.
+        submit_label(label: SubmitLabel) |e| e.input.submit_label = label;
+        /// What the fields inside are for, so that the system can fill them in.
+        text_content_type(content: TextContentType) |e| e.input.content = Some(content);
+        autocorrection_disabled(disabled: bool) |e| e.input.autocorrection = !disabled;
+        text_input_autocapitalization(letters: TextInputAutocapitalization) |e| e.input.capitalization = letters;
+        text_field_style(style: TextFieldStyle) |e| e.text_field_style = style;
+        /// When scrolling puts the keyboard away.
+        scroll_dismisses_keyboard(mode: ScrollDismissesKeyboardMode) |e| e.scroll_dismisses = mode;
+    }
+    /// Runs when return is pressed in a text field inside this view.
+    fn on_submit(self, action: impl FnMut() + 'static) -> impl View {
+        let action = shared(action);
+        EnvModified { content: self, change: move |e: &mut Env| e.submit.insert(0, action) }
+    }
+    /// Keeps a `#[focus_state]` true while the field has focus. Writing to the
+    /// state moves the focus.
+    fn focused(self, condition: impl Into<Binding<bool>>) -> impl View {
+        let state = condition.into();
+        let read = state.clone();
+        let link = FocusLink { is_on: Rc::new(move || read.get()), set: Rc::new(move |on| state.set(on)) };
+        EnvModified { content: self, change: move |e: &mut Env| e.focus_links.push(link) }
+    }
+    /// [`ViewExt::focused`] for a state that says which of several fields has
+    /// focus, if any.
+    fn focused_equals<T: PartialEq + Clone + 'static>(self, state: impl Into<Binding<Option<T>>>, value: T) -> impl View {
+        let state = state.into();
+        let (read, mine) = (state.clone(), value.clone());
+        let is_on = move || read.get().as_ref() == Some(&mine);
+        let link = FocusLink { is_on: Rc::new(is_on), set: Rc::new(move |on| state.set(on.then(|| value.clone()))) };
+        EnvModified { content: self, change: move |e: &mut Env| e.focus_links.push(link) }
     }
 
     // Interaction

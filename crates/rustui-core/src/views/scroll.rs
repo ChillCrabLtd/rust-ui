@@ -29,6 +29,25 @@ impl<C> ScrollView<C> {
         self
     }
 }
+/// When scrolling puts the keyboard away, for [`ViewExt::scroll_dismisses_keyboard`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollDismissesKeyboardMode {
+    /// Never, except in a `TextEditor`, which does it interactively.
+    #[default]
+    Automatic,
+    /// As soon as a finger scrolls.
+    Immediately,
+    /// When the finger reaches the keyboard on its way down.
+    Interactively,
+    Never,
+}
+impl ScrollDismissesKeyboardMode {
+    pub const AUTOMATIC: Self = Self::Automatic;
+    pub const IMMEDIATELY: Self = Self::Immediately;
+    pub const INTERACTIVELY: Self = Self::Interactively;
+    pub const NEVER: Self = Self::Never;
+}
+
 primitive!([C: View] ScrollView<C>, |this, cx| {
     let state = cx.local(ScrollState::default);
     // Scrolling content behaves like a stack along the other axis.
@@ -38,7 +57,8 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
     let folding = cx.env.folding.clone().filter(|_| this.axis == Axis::Vertical);
     let dark = cx.env.scheme == crate::style::ColorScheme::Dark;
     let backdrop = cx.env.backdrop.resolve(cx.env.scheme);
-    cx.push(ScrollEl { axis: this.axis, state, indicators: this.indicators, bar, folding, dark, backdrop }, kids);
+    let dismisses = cx.env.scroll_dismisses;
+    cx.push(ScrollEl { axis: this.axis, state, indicators: this.indicators, bar, folding, dark, backdrop, dismisses, passive: false }, kids);
 });
 
 /// Position and momentum along one axis, in points.
@@ -110,6 +130,21 @@ impl ScrollState {
         self.grabbed.set(self.grabbed.get().map(|g| g + by));
         self.snapping.set(self.snapping.get().map(|s| s + by));
     }
+    /// Scrolls just far enough to show what is between `start` and `end`, in
+    /// the coordinates of the content.
+    fn show(&self, start: f64, end: f64) {
+        if self.grabbed.get().is_some() {
+            return;
+        }
+        let from = self.snapping.get().unwrap_or(self.offset.get());
+        let to = from.min(start).max(end - self.viewport.get()).clamp(0.0, self.max.get());
+        if to != from {
+            self.velocity.set(0.0);
+            self.last_step.set(now());
+            self.snapping.set(Some(to));
+            request_repaint();
+        }
+    }
     fn stop(&self) {
         self.velocity.set(0.0);
         self.snapping.set(None);
@@ -165,6 +200,29 @@ impl ScrollState {
     }
 }
 
+/// A scroll view that is being painted.
+#[derive(Clone)]
+pub(crate) struct Scroller {
+    state: Rc<ScrollState>,
+    axis: Axis,
+    /// From the content's coordinates to the window's.
+    to_window: Affine,
+}
+impl Scroller {
+    /// Length of the visible part once animations have ended.
+    pub fn viewport(&self) -> f64 {
+        self.state.viewport.get()
+    }
+    /// Scrolls an area of the window into view.
+    pub fn show(&self, area: Rect) {
+        let r = self.to_window.inverse().transform_rect_bbox(area);
+        match self.axis {
+            Axis::Horizontal => self.state.show(r.x0, r.x1),
+            Axis::Vertical => self.state.show(r.y0, r.y1),
+        }
+    }
+}
+
 pub(crate) struct ScrollEl {
     axis: Axis,
     state: Rc<ScrollState>,
@@ -176,8 +234,25 @@ pub(crate) struct ScrollEl {
     dark: bool,
     /// The page's background.
     backdrop: [f32; 4],
+    dismisses: ScrollDismissesKeyboardMode,
+    /// Leaves drags to the views around it while everything fits.
+    passive: bool,
 }
 impl ScrollEl {
+    /// The scrolling part of a text field.
+    pub fn for_text(state: Rc<ScrollState>, scheme: crate::style::ColorScheme) -> Self {
+        ScrollEl {
+            axis: Axis::Vertical,
+            state,
+            indicators: true,
+            bar: None,
+            folding: None,
+            dark: scheme == crate::style::ColorScheme::Dark,
+            backdrop: [0.0; 4],
+            dismisses: ScrollDismissesKeyboardMode::Interactively,
+            passive: true,
+        }
+    }
     fn along(&self, v: f64) -> Vec2 {
         match self.axis {
             Axis::Horizontal => Vec2::new(v, 0.0),
@@ -241,7 +316,11 @@ impl Element for ScrollEl {
         let (top, bottom) = self.state.insets.get();
         let clip = Rect::new(0.0, -top, cx.size.width, cx.size.height + bottom);
         cx.push_clip(clip.to_path(0.1));
-        cx.with_transform(Affine::translate(-self.along(offset)), |cx| n.paint_children(cx));
+        cx.with_transform(Affine::translate(-self.along(offset)), |cx| {
+            cx.scrollers.push(Scroller { state: self.state.clone(), axis: self.axis, to_window: cx.transform });
+            n.paint_children(cx);
+            cx.scrollers.pop();
+        });
         cx.pop();
         self.paint_indicator(cx);
     }
@@ -249,7 +328,10 @@ impl Element for ScrollEl {
         true
     }
     fn gesture(&self, _: &Node) -> Option<Gesture> {
-        let axis = self.axis;
+        if self.passive && self.state.max.get() <= 0.0 {
+            return None;
+        }
+        let (axis, dismisses) = (self.axis, self.dismisses);
         let pick = move |v: Vec2| if axis == Axis::Horizontal { v.x } else { v.y };
         let (a, b, c, d) = (self.state.clone(), self.state.clone(), self.state.clone(), self.state.clone());
         Some(Gesture {
@@ -257,7 +339,18 @@ impl Element for ScrollEl {
                 axis: Some(axis),
                 min_distance: 10.0,
                 leading_edge: None,
-                changed: Rc::new(move |v| a.drag(pick(v.translation))),
+                changed: Rc::new(move |v| {
+                    let dismiss = match dismisses {
+                        _ if axis == Axis::Horizontal => false,
+                        ScrollDismissesKeyboardMode::Automatic | ScrollDismissesKeyboardMode::Never => false,
+                        ScrollDismissesKeyboardMode::Interactively => v.location.y > a.viewport.get(),
+                        ScrollDismissesKeyboardMode::Immediately => a.grabbed.get().is_none(),
+                    };
+                    if dismiss {
+                        set_focus(None);
+                    }
+                    a.drag(pick(v.translation));
+                }),
                 ended: Rc::new(move |v| b.release(pick(v.velocity))),
             }),
             wheel: Some(Rc::new(move |v| c.wheel(if axis == Axis::Horizontal && v.x == 0.0 { 0.0 } else { pick(v) }))),

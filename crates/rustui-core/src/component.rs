@@ -333,7 +333,7 @@ impl Store {
             return;
         }
         let Some(mut e) = self.entries.remove(&id) else { return };
-        self.text_handlers.remove(&id);
+        self.fields.remove(&id);
         self.schemes.retain(|(i, _)| *i != id);
         if let Some(container) = e.told.filter(|c| !self.running.contains(c)) {
             self.scope(container).mark(Mark::Build);

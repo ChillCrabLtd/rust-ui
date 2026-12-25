@@ -1,12 +1,14 @@
 //! Runs a view tree without knowing anything about the platform: takes input
 //! and time, produces display lists.
 
+use crate::animation::Animation;
+use crate::editing::{Editor, TextEvent};
 use crate::element::*;
 use crate::env::Env;
 use crate::geometry::*;
 use crate::resource::Locale;
 use crate::scene::Scene;
-use crate::state;
+use crate::state::{self, Mark};
 use crate::style::{Axis, Color, ColorScheme};
 use crate::task;
 use crate::text::TextSystem;
@@ -56,6 +58,8 @@ struct Pointer {
 /// How far a finger may wander before a touch stops being a tap.
 const TAP_SLOP: f64 = 10.0;
 const DOUBLE_TAP: f64 = 0.3;
+/// How content follows the on-screen keyboard.
+const KEYBOARD: Animation = Animation::spring(0.4, 1.0);
 
 /// A window's worth of user interface.
 pub struct Host {
@@ -125,6 +129,7 @@ impl Host {
         if self.keyboard != height {
             self.keyboard = height;
             self.changed = true;
+            state::with_animation(KEYBOARD, || self.store.scope(Id::ROOT).mark(Mark::Layout));
         }
     }
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
@@ -157,6 +162,10 @@ impl Host {
     /// Whether a text field has focus.
     pub fn wants_keyboard(&self) -> bool {
         focus().is_some()
+    }
+    /// The text field that has focus.
+    pub fn focused_field(&self) -> Option<Rc<Editor>> {
+        self.store.focused_field().cloned()
     }
     /// Whether anything has changed since the last frame.
     pub fn needs_frame(&self) -> bool {
@@ -243,7 +252,7 @@ impl Host {
                 break;
             }
         }
-        if focus().is_some_and(|f| f.host == self.store.host && !self.store.text_handlers.contains_key(&f.id)) {
+        if focus().is_some_and(|f| f.host == self.store.host && !self.store.fields.contains_key(&f.id)) {
             set_focus(None);
         }
         state::end_build();
@@ -378,11 +387,9 @@ impl Host {
         }
         let target = p.hits.iter().find(|h| h.gesture.tap.is_some() && h.gesture.tap_count == 1);
         match target {
+            // As on iOS, using a control does not put the keyboard away.
             Some(h) => h.run_tap(p.last),
-            None => set_focus(None),
-        }
-        if target.is_some_and(|h| !h.gesture.fills_row && !h.gesture.keeps_focus) {
-            set_focus(None);
+            None => self.resign_focus(),
         }
     }
 
@@ -403,8 +410,17 @@ impl Host {
     /// Delivers keyboard input to the focused text field, if there is one.
     pub fn text_event(&mut self, event: TextEvent, time: f64) {
         set_now(time);
-        if let Some(f) = focus().and_then(|field| self.store.text_handlers.get(&field.id).cloned()) {
-            f(event);
+        let Some(field) = self.focused_field() else { return };
+        if let TextEvent::Tab { back } = event {
+            // In reading order.
+            let place = |e: &Editor| e.frame.get() * Point::ZERO;
+            let mut fields: Vec<&Rc<Editor>> = self.store.fields.values().collect();
+            fields.sort_by(|a, b| (place(a).y, place(a).x).partial_cmp(&(place(b).y, place(b).x)).unwrap_or(std::cmp::Ordering::Equal));
+            let at = fields.iter().position(|f| Rc::ptr_eq(f, &field)).unwrap_or(0);
+            let step = if back { fields.len() - 1 } else { 1 };
+            fields[(at + step) % fields.len()].focus();
+        } else {
+            field.handle(event);
         }
     }
 
@@ -421,12 +437,15 @@ impl Host {
 
     /// Removes focus, as when the system hides the keyboard.
     pub fn resign_focus(&mut self) {
-        set_focus(None);
+        match self.focused_field() {
+            Some(field) => field.resign(),
+            None => set_focus(None),
+        }
     }
 
     fn long_press_due(&self) -> Option<f64> {
         let p = self.pointer.as_ref().filter(|p| !p.tap_cancelled)?;
-        let (delay, _) = p.hits.iter().find_map(|h| h.gesture.long_press.as_ref())?;
+        let delay = p.hits.iter().find_map(|h| h.long_press_delay())?;
         Some(p.down_at + delay)
     }
     fn check_long_press(&mut self) {
@@ -436,8 +455,16 @@ impl Host {
         let Some(p) = &mut self.pointer else { return };
         p.tap_cancelled = true;
         p.set_pressed(false);
-        if let Some((_, f)) = p.hits.iter().find_map(|h| h.gesture.long_press.clone()) {
+        let Some(i) = p.hits.iter().position(|h| h.long_press_delay().is_some()) else { return };
+        let gesture = &mut p.hits[i].gesture;
+        if let Some((_, f)) = &gesture.long_press {
             f();
+        } else if let Some((_, drag)) = gesture.hold.take() {
+            gesture.drag = Some(drag);
+            p.drag = Some(i);
+            if let Some((drag, value)) = p.drag_value() {
+                (drag.changed)(value);
+            }
         }
     }
 
@@ -454,6 +481,10 @@ impl Drop for Host {
 }
 
 impl Hit {
+    fn long_press_delay(&self) -> Option<f64> {
+        let g = &self.gesture;
+        g.long_press.as_ref().map(|l| l.0).or(g.hold.as_ref().map(|h| h.0))
+    }
     fn track(&self, at: Option<Point>) {
         if let Some(f) = &self.gesture.track {
             f(at.map(|p| self.to_local * p));

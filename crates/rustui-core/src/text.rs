@@ -2,13 +2,14 @@
 //! same on every platform; the system's fonts are only a fallback for scripts
 //! and emoji Inter does not cover.
 
-use crate::geometry::Size;
+use crate::geometry::{Point, Rect, Size, Vec2};
 use crate::style::{Font, TextAlignment};
 use parley::fontique::Blob;
 use parley::style::{FontFamily, FontFamilyName, FontStyle, LineHeight};
 use parley::{FontContext, FontData, Layout, LayoutContext, PositionedLayoutItem, StyleProperty};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -41,18 +42,46 @@ pub struct TextLayout {
     pub runs: Vec<Rc<GlyphRun>>,
     pub first_baseline: f64,
     layout: Layout<usize>,
+    lines: Vec<Line>,
+}
+
+struct Line {
+    bottom: f64,
+    /// How far alignment moves the line to the right.
+    shift: f64,
+    /// Its bytes, up to the last place where a caret still appears on it.
+    range: Range<usize>,
 }
 
 impl TextLayout {
-    /// Offset of the caret before the byte at `index`.
-    pub fn caret(&self, index: usize) -> (f64, f64) {
+    /// Where the caret before the byte at `index` stands: a line without width.
+    pub(crate) fn caret(&self, index: usize) -> Rect {
         let c = parley::Cursor::from_byte_index(&self.layout, index, parley::Affinity::Downstream);
-        let g = c.geometry(&self.layout, 1.0);
-        (g.x0, g.y0)
+        let g = c.geometry(&self.layout, 0.0);
+        let x = g.x0 + self.shift_at(g.y0);
+        Rect::new(x, g.y0, x, g.y1)
     }
     /// The byte index nearest to a point.
-    pub fn index_at(&self, x: f64, y: f64) -> usize {
-        parley::Cursor::from_point(&self.layout, x as f32, y as f32).index()
+    pub(crate) fn index_at(&self, p: Point) -> usize {
+        let y = p.y.clamp(0.0, (self.size.height - 1.0).max(0.0));
+        parley::Cursor::from_point(&self.layout, (p.x - self.shift_at(y)) as f32, y as f32).index()
+    }
+    /// The areas that a range of bytes covers, one or more for each line.
+    pub(crate) fn areas(&self, range: Range<usize>) -> Vec<Rect> {
+        let cursor = |i| parley::Cursor::from_byte_index(&self.layout, i, parley::Affinity::Downstream);
+        let areas = parley::Selection::new(cursor(range.start), cursor(range.end)).geometry(&self.layout);
+        areas.into_iter().map(|(r, line)| Rect::new(r.x0, r.y0, r.x1, r.y1) + Vec2::new(self.lines.get(line).map_or(0.0, |l| l.shift), 0.0)).collect()
+    }
+    /// The bytes on the line that shows the caret for `index`. The end may be
+    /// inside a character.
+    pub(crate) fn line_around(&self, index: usize) -> Range<usize> {
+        self.line_at(self.caret(index).center().y).map_or(0..0, |l| l.range.clone())
+    }
+    fn line_at(&self, y: f64) -> Option<&Line> {
+        self.lines.iter().find(|l| y < l.bottom).or(self.lines.last())
+    }
+    fn shift_at(&self, y: f64) -> f64 {
+        self.line_at(y + 0.5).map_or(0.0, |l| l.shift)
     }
 }
 
@@ -92,6 +121,13 @@ impl Default for TextSystem {
     fn default() -> Self {
         let mut fonts = FontContext::new();
         fonts.collection.register_fonts(Blob::new(Arc::new(INTER)), None);
+        if cfg!(target_os = "ios") {
+            // The system's font for Chinese has outlines only the system can
+            // draw. These have many of its characters, though not all.
+            let names = ["Hiragino Sans", "Hiragino Maru Gothic ProN", "Hiragino Maru Gothic Pro", "Hiragino Mincho ProN"];
+            let families: Vec<_> = names.iter().filter_map(|n| fonts.collection.family_id(n)).collect();
+            fonts.collection.set_fallbacks(parley::fontique::Script::from_bytes(*b"Hani"), families.into_iter());
+        }
         TextSystem { fonts, cx: LayoutContext::new(), cache: HashMap::new() }
     }
 }
@@ -197,6 +233,7 @@ fn finish(layout: Layout<usize>, width: Option<f64>, align: TextAlignment) -> Te
     let w = (content * 8.0).ceil() / 8.0;
     let w = width.map_or(w, |max| w.min(max.max(content)));
     let mut runs = Vec::new();
+    let mut lines = Vec::with_capacity(layout.len());
     for line in layout.lines() {
         let slack = w - (line.metrics().advance - line.metrics().hanging_advance) as f64;
         let shift = match align {
@@ -204,6 +241,10 @@ fn finish(layout: Layout<usize>, width: Option<f64>, align: TextAlignment) -> Te
             TextAlignment::Center => slack / 2.0,
             TextAlignment::Trailing => slack,
         };
+        let range = line.text_range();
+        let broken = line.break_reason() != parley::BreakReason::None && !range.is_empty();
+        let range = range.start..range.end - usize::from(broken);
+        lines.push(Line { bottom: line.metrics().block_max_coord as f64, shift, range });
         for item in line.items() {
             let PositionedLayoutItem::GlyphRun(run) = item else { continue };
             let font = run.run();
@@ -218,5 +259,5 @@ fn finish(layout: Layout<usize>, width: Option<f64>, align: TextAlignment) -> Te
             }));
         }
     }
-    TextLayout { size: Size::new(w, layout.height() as f64), first_baseline: layout.first_baseline().unwrap_or(0.0) as f64, runs, layout }
+    TextLayout { size: Size::new(w, layout.height() as f64), first_baseline: layout.first_baseline().unwrap_or(0.0) as f64, runs, layout, lines }
 }

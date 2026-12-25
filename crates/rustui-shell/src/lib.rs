@@ -4,9 +4,11 @@
 mod android;
 #[cfg(target_os = "ios")]
 mod ios;
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+mod pasteboard;
 mod surface;
 
-use rustui_core::TextEvent;
+use rustui_core::editing::{EditCommand, Motion, TextEvent};
 use rustui_core::geometry::{Insets, Point, Size, Vec2};
 use rustui_core::host::{Host, NextFrame};
 use rustui_core::resource::Locale;
@@ -17,10 +19,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use surface::Screen;
 use winit::application::ApplicationHandler;
+#[cfg(not(target_os = "ios"))]
+use winit::dpi::LogicalPosition;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, StartCause, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Theme, Window, WindowId};
 
 #[cfg(target_os = "android")]
@@ -48,7 +52,12 @@ thread_local! {
 
 fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: impl Fn() -> V + 'static) {
     #[cfg(target_os = "ios")]
-    ios::register_classes();
+    {
+        ios::register_classes();
+        rustui_core::editing::use_system_menu();
+    }
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    pasteboard::connect();
     let events = builder.build().expect("the event loop starts once, on the main thread");
     let proxy = events.create_proxy();
     task::set_waker(move || {
@@ -68,6 +77,8 @@ struct App {
     next: NextFrame,
     cursor: Point,
     touch: Option<u64>,
+    modifiers: ModifiersState,
+    #[cfg(not(target_os = "ios"))]
     keyboard_shown: bool,
     keyboard_height: f64,
     scheme_shown: Option<ColorScheme>,
@@ -108,6 +119,8 @@ impl App {
             next: NextFrame::Now,
             cursor: Point::ZERO,
             touch: None,
+            modifiers: ModifiersState::empty(),
+            #[cfg(not(target_os = "ios"))]
             keyboard_shown: false,
             keyboard_height: 0.0,
             scheme_shown: None,
@@ -172,10 +185,20 @@ impl App {
 
     fn sync_system_ui(&mut self) {
         let Some(window) = &self.window else { return };
-        let wanted = self.host.wants_keyboard();
-        if wanted != self.keyboard_shown {
-            self.keyboard_shown = wanted;
-            window.set_ime_allowed(wanted);
+        #[cfg(target_os = "ios")]
+        ios::input::sync(window, self.host.focused_field());
+        #[cfg(not(target_os = "ios"))]
+        {
+            let field = self.host.focused_field();
+            if field.is_some() != self.keyboard_shown {
+                self.keyboard_shown = field.is_some();
+                window.set_ime_allowed(self.keyboard_shown);
+            }
+            if let Some(field) = field.filter(|f| f.marked().is_some()) {
+                // Suggestions appear next to what is being composed.
+                let r = field.caret(field.selection().start);
+                window.set_ime_cursor_area(LogicalPosition::new(r.x0, r.y0), LogicalSize::new(r.width(), r.height()));
+            }
         }
         let scheme = self.host.color_scheme();
         if self.scheme_shown.replace(scheme) != Some(scheme) {
@@ -207,27 +230,11 @@ impl App {
             return;
         }
         let time = self.time();
-        let named = match &event.logical_key {
-            Key::Named(NamedKey::Backspace) => Some(TextEvent::Backspace),
-            Key::Named(NamedKey::Delete) => Some(TextEvent::Delete),
-            Key::Named(NamedKey::ArrowLeft) => Some(TextEvent::Left),
-            Key::Named(NamedKey::ArrowRight) => Some(TextEvent::Right),
-            Key::Named(NamedKey::Home) => Some(TextEvent::Home),
-            Key::Named(NamedKey::End) => Some(TextEvent::End),
-            Key::Named(NamedKey::Enter) => Some(TextEvent::Submit),
-            Key::Named(NamedKey::BrowserBack | NamedKey::GoBack | NamedKey::Escape) => {
-                if !self.host.go_back(time) && cfg!(target_os = "android") {
-                    event_loop.exit();
-                }
-                return;
+        if matches!(event.logical_key, Key::Named(NamedKey::BrowserBack | NamedKey::GoBack | NamedKey::Escape)) {
+            if !self.host.go_back(time) && cfg!(target_os = "android") {
+                event_loop.exit();
             }
-            // iOS delivers return as a plain character.
-            Key::Character(c) if c == "\n" || c == "\r" => Some(TextEvent::Submit),
-            // Android reports characters without text.
-            Key::Character(c) => Some(TextEvent::Insert(event.text.as_ref().unwrap_or(c).to_string())),
-            _ => event.text.as_ref().map(|t| TextEvent::Insert(t.to_string())),
-        };
-        if let Some(e) = named {
+        } else if let Some(e) = text_event(&event, self.modifiers) {
             self.host.text_event(e, time);
         }
     }
@@ -237,6 +244,54 @@ impl App {
         let monitor = self.window.as_ref().and_then(|w| w.current_monitor());
         let mhz = monitor.and_then(|m| m.refresh_rate_millihertz()).unwrap_or(60_000).clamp(30_000, 240_000);
         Duration::from_secs_f64(1000.0 / mhz as f64)
+    }
+}
+
+/// What a key does to text, with the shortcuts of the platform.
+fn text_event(event: &KeyEvent, held: ModifiersState) -> Option<TextEvent> {
+    let mac = cfg!(target_os = "macos");
+    let command = if mac { held.super_key() } else { held.control_key() };
+    let by_word = if mac { held.alt_key() } else { held.control_key() };
+    let to_end = mac && command;
+    let motion = match &event.logical_key {
+        Key::Named(NamedKey::ArrowLeft | NamedKey::Backspace) if to_end => Some(Motion::LineStart),
+        Key::Named(NamedKey::ArrowRight | NamedKey::Delete) if to_end => Some(Motion::LineEnd),
+        Key::Named(NamedKey::ArrowUp) if to_end => Some(Motion::Start),
+        Key::Named(NamedKey::ArrowDown) if to_end => Some(Motion::End),
+        Key::Named(NamedKey::ArrowLeft | NamedKey::Backspace) => Some(if by_word { Motion::WordLeft } else { Motion::Left }),
+        Key::Named(NamedKey::ArrowRight | NamedKey::Delete) => Some(if by_word { Motion::WordRight } else { Motion::Right }),
+        Key::Named(NamedKey::ArrowUp) => Some(Motion::Up),
+        Key::Named(NamedKey::ArrowDown) => Some(Motion::Down),
+        Key::Named(NamedKey::Home) => Some(if command { Motion::Start } else { Motion::LineStart }),
+        Key::Named(NamedKey::End) => Some(if command { Motion::End } else { Motion::LineEnd }),
+        _ => None,
+    };
+    if let Some(motion) = motion {
+        return Some(match event.logical_key {
+            Key::Named(NamedKey::Backspace | NamedKey::Delete) => TextEvent::Delete(motion),
+            _ if held.shift_key() => TextEvent::Extend(motion),
+            _ => TextEvent::Move(motion),
+        });
+    }
+    match &event.logical_key {
+        Key::Named(NamedKey::Enter) => Some(TextEvent::Submit),
+        Key::Named(NamedKey::Tab) => Some(TextEvent::Tab { back: held.shift_key() }),
+        Key::Character(c) if command => {
+            let command = match c.to_lowercase().as_str() {
+                "x" => EditCommand::Cut,
+                "c" => EditCommand::Copy,
+                "v" => EditCommand::Paste,
+                "a" => EditCommand::SelectAll,
+                "z" if held.shift_key() => EditCommand::Redo,
+                "z" => EditCommand::Undo,
+                "y" if !mac => EditCommand::Redo,
+                _ => return None,
+            };
+            Some(TextEvent::Command(command))
+        }
+        // Android reports characters without text.
+        Key::Character(c) => Some(TextEvent::Insert(event.text.as_ref().unwrap_or(c).to_string())),
+        _ => event.text.as_ref().map(|t| TextEvent::Insert(t.to_string())),
     }
 }
 
@@ -374,7 +429,12 @@ impl ApplicationHandler for App {
                 self.host.wheel(self.cursor, delta, time);
             }
             WindowEvent::KeyboardInput { event, .. } => self.key(event_loop, event),
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::Ime(Ime::Commit(text)) => self.host.text_event(TextEvent::Insert(text), time),
+            WindowEvent::Ime(Ime::Preedit(text, selected)) => {
+                let (start, end) = selected.unwrap_or((text.len(), text.len()));
+                self.host.text_event(TextEvent::Compose(text, start..end), time);
+            }
             _ => {}
         }
     }

@@ -26,7 +26,7 @@
 
 /// Every built-in view and modifier.
 pub use rustui_core::views as views_api;
-pub use rustui_core::{BindCx, TextEvent, geometry, host, kurbo, peniko, resource, scene, state, style, task, view};
+pub use rustui_core::{BindCx, editing, geometry, host, kurbo, peniko, resource, scene, state, style, task, view};
 pub use rustui_macros::{observable, resources, ui, view};
 pub use rustui_render as render;
 pub use rustui_render::Snapshot;

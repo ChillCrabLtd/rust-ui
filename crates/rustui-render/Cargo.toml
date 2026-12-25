@@ -9,7 +9,7 @@ license.workspace = true
 rustui-core.workspace = true
 vello_gpu.workspace = true
 wgpu.workspace = true
-glifo = { version = "0.6.0", default-features = false }
+glifo = { version = "0.6.0", default-features = false, features = ["png"] }
 bytemuck = { version = "1", features = ["derive"] }
 png = "0.18"
 pollster = "0.4"

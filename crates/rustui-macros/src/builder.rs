@@ -370,7 +370,13 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("picker_style", _) => "PickerStyle",
         ("transition" | "combined", _) => "Transition",
         ("animation" | "with_animation", _) => "Animation",
-        ("ScrollView", _) => "Axis",
+        ("ScrollView", _) | (_, "axis") => "Axis",
+        ("keyboard_type", _) => "KeyboardType",
+        ("submit_label", _) => "SubmitLabel",
+        ("text_content_type", _) => "TextContentType",
+        ("text_input_autocapitalization", _) => "TextInputAutocapitalization",
+        ("text_field_style", _) => "TextFieldStyle",
+        ("scroll_dismisses_keyboard", _) => "ScrollDismissesKeyboardMode",
         ("color_scheme" | "preferred_color_scheme", _) => "ColorScheme",
         ("navigation_bar_title_display_mode", _) => "TitleDisplayMode",
         ("presentation_detents", _) => "PresentationDetent",
@@ -381,7 +387,7 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
 
 /// Labels that are set with a method after construction.
 fn is_setter(callee: &str, label: &str) -> bool {
-    matches!(label, "alignment" | "spacing" | "min_length" | "shows_indicators" | "step" | "footer" | "placement")
+    matches!(label, "alignment" | "spacing" | "min_length" | "shows_indicators" | "step" | "footer" | "placement" | "axis")
         || (callee == "TabView" && label == "selection")
 }
 
@@ -570,6 +576,11 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
         "fixed_size" if labeled => {
             let v = values()?;
             quote!(#out.fixed_size_axes(#(#v),*))
+        }
+        "autocorrection_disabled" if args.is_empty() => quote!(#out.#f(true)),
+        "focused" if args.iter().any(|a| a.label("equals")) => {
+            let v = values()?;
+            quote!(#out.focused_equals(#(#v),*))
         }
         "ignores_safe_area" if !args.is_empty() => {
             let v = args.last().expect("not empty").value(&name, "edges")?;

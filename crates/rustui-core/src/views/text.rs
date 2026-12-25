@@ -82,7 +82,7 @@ primitive!([] Text, |this, cx| {
         shaped.push(ShapedSpan { text: s.text.resolve(&env.locale), font });
     }
     let line_limit = env.line_limit.unwrap_or(usize::MAX).max(1);
-    cx.push(TextEl { spans: shaped, styles, line_limit, align: env.text_alignment }, vec![]);
+    cx.push(TextEl { spans: shaped, styles, line_limit, min_lines: env.min_lines, align: env.text_alignment }, vec![]);
 });
 
 struct SpanStyle {
@@ -95,6 +95,7 @@ pub(crate) struct TextEl {
     spans: Vec<ShapedSpan>,
     styles: Vec<SpanStyle>,
     line_limit: usize,
+    min_lines: usize,
     align: TextAlignment,
 }
 impl TextEl {
@@ -104,6 +105,7 @@ impl TextEl {
             spans: vec![ShapedSpan { text, font }],
             styles: vec![SpanStyle { color, underline: false, strikethrough: false }],
             line_limit: 1,
+            min_lines: 1,
             align: TextAlignment::Leading,
         }
     }
@@ -119,7 +121,12 @@ impl TextEl {
 }
 impl Element for TextEl {
     fn measure(&self, _: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
-        self.layout(p, cx.text).size
+        let mut size = self.layout(p, cx.text).size;
+        if self.min_lines > 1 {
+            let line = self.spans.iter().map(|s| s.font.line_height).fold(1.0, f64::max);
+            size.height = size.height.max(line * self.min_lines as f64);
+        }
+        size
     }
     fn first_baseline(&self, _: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
         self.layout(Proposal::exact(size), cx.text).first_baseline

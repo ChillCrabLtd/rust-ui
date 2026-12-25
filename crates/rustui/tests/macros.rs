@@ -1,6 +1,7 @@
 //! What `ui!` and `#[view]` accept, and that it means the same as plain Rust.
 
 use rustui::Snapshot;
+use rustui::editing::TextEvent;
 use rustui::geometry::Point;
 use rustui::host::{Host, NextFrame};
 use rustui::prelude::*;
@@ -256,4 +257,58 @@ fn menus_and_dialogs_read_like_swift() {
             VStack((Menu("More", Button(Label("Copy", "doc.on.doc"), || {})), ask))
         },
     );
+}
+
+#[test]
+fn text_fields_read_like_swift() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Field {
+        Name,
+        Mail,
+    }
+    #[view]
+    struct Form {
+        #[state]
+        name: String,
+        #[state]
+        mail: String,
+        #[focus_state]
+        field: Option<Field>,
+        #[focus_state]
+        writing: bool,
+    }
+    impl View for Form {
+        fn body(self) -> impl View {
+            ui! {
+                VStack {
+                    TextField("Name", text: $name)
+                        .focused($field, equals: Field::Name)
+                        .submitLabel(.next)
+                        .onSubmit { self.field = Some(Field::Mail) }
+                    TextField("Mail", text: $mail)
+                        .focused($field, equals: Field::Mail)
+                        .keyboardType(.emailAddress)
+                        .textContentType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onSubmit { self.writing = true }
+                    TextField("Message", text: $mail, axis: .vertical).lineLimit(1..=3).focused($writing).textFieldStyle(.roundedBorder)
+                    TextEditor(text: $mail)
+                    Button("Stop") { self.field = None }
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+        }
+    }
+    let mut h = show(Form);
+    let traits = |h: &Host| h.focused_field().map(|e| (e.traits().keyboard, e.traits().multiline));
+    h.pointer_down(Point::new(200.0, 72.0), 9.0);
+    h.pointer_up(Point::new(200.0, 72.0), 9.1);
+    h.frame(9.2);
+    assert_eq!(traits(&h), Some((KeyboardType::Default, false)));
+    for expected in [(KeyboardType::EmailAddress, false), (KeyboardType::Default, true)] {
+        h.text_event(TextEvent::Submit, 10.0);
+        h.frame(10.0);
+        assert_eq!(traits(&h), Some(expected));
+    }
 }

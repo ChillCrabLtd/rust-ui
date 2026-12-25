@@ -65,21 +65,21 @@ Những lựa chọn này ảnh hưởng tới nhiều việc bên dưới, đ�
 
 ## 2. Nhập liệu và văn bản
 
-- [ ] **2.1** Bộ gõ đầy đủ: chữ đang soạn, gợi ý, tự sửa, gõ vuốt, Telex/VNI, tiếng Trung, Nhật, Hàn. Cần `UITextInput` trên iOS và `InputConnection` trên Android. Rune: lớp `InputConnection` chỉ chuyển tiếp, còn văn bản nằm ở một nơi duy nhất là phía Rust; cách này nên theo
-- [ ] **2.2** Di chuyển con trỏ và xóa theo ký tự người dùng nhìn thấy (grapheme). Hiện đi theo từng mã Unicode, nên emoji ghép hoặc dấu rời bị tách đôi
-- [ ] **2.3** Chọn văn bản: nhấn giữ, chạm đúp, tay cầm kéo, kính lúp
-- [ ] **2.4** Cắt, sao chép, dán, chọn tất cả, với menu kiểu iOS và clipboard hệ thống
-- [ ] **2.5** Tự cuộn để ô đang gõ không bị bàn phím che; kéo xuống để ẩn bàn phím
-- [ ] **2.6** `@FocusState`, `.focused`, chuyển sang ô kế tiếp
-- [ ] **2.7** `.keyboardType`, `.submitLabel`, `.textContentType` (tự điền mật khẩu, mã OTP), `.autocorrectionDisabled`, `.textInputAutocapitalization`
-- [ ] **2.8** `TextEditor` và `TextField` nhiều dòng tự cao lên
-- [ ] **2.9** Hoàn tác và làm lại
-- [ ] **2.10** Phím tắt với bàn phím cứng: phím bổ trợ, chọn bằng Shift, di chuyển theo từ
+- [~] **2.1** Bộ gõ đầy đủ: chữ đang soạn, gợi ý, tự sửa, gõ vuốt, Telex/VNI, tiếng Trung, Nhật, Hàn. **iOS xong:** `UITextInput` viết bằng Rust (`rustui-shell/src/ios/input.rs`) chỉ chuyển tiếp, văn bản nằm trong `Editor` của core; đã gõ thử Telex, romaji, Hàn và bính âm trên simulator. Còn thử trên máy thật: gõ vuốt, đọc chính tả, tự điền mật khẩu; chưa vẽ gạch chân lỗi chính tả và dự đoán chữ xám. **Android chưa làm**, cần `InputConnection` và 1.14
+- [~] **2.2** Di chuyển con trỏ và xóa theo ký tự người dùng nhìn thấy (grapheme). Xong ở core nên có trên mọi nền tảng; chưa chạy trên Android. Chưa đi theo chiều nhìn trong chữ viết từ phải sang trái
+- [~] **2.3** Chọn văn bản: nhấn giữ, chạm đúp, chạm ba, tay cầm kéo, kính lúp. Xong, đã so với ô nhập SwiftUI trên simulator; chưa chạy trên Android. Chưa có bôi đen bằng chuột trên desktop
+- [~] **2.4** Cắt, sao chép, dán, chọn, chọn tất cả. iOS dùng menu của hệ thống (`UIEditMenuInteraction`), vì menu tự vẽ sẽ bị hỏi quyền mỗi lần dán; nơi khác vẽ menu bằng kính. Clipboard hệ thống có trên iOS và macOS. **Android** mới chỉ dán được trong app, cần gọi `ClipboardManager`
+- [~] **2.5** Tự cuộn để ô đang gõ không bị bàn phím che; `.scrollDismissesKeyboard`. Xong trên iOS, trừ việc bàn phím chạy theo ngón tay: `.interactively` ẩn bàn phím khi ngón tay chạm tới nó. Mặc định cuộn không ẩn bàn phím, đúng như đo được trên iOS 27.3
+- [~] **2.6** `#[focus_state]`, `.focused($x)`, `.focused($x, equals: ..)`, chuyển ô bằng `.onSubmit` hoặc phím Tab (desktop). Xong ở core; chưa chạy trên Android. Chưa có `.defaultFocus`
+- [~] **2.7** `.keyboardType`, `.submitLabel`, `.textContentType`, `.autocorrectionDisabled`, `.textInputAutocapitalization`. Xong trên iOS; tự điền mật khẩu và mã OTP chỉ thử được trên máy thật. Android bỏ qua những giá trị này, cần 1.14
+- [~] **2.8** `TextEditor` và `TextField(axis: .vertical)` tự cao lên theo `.lineLimit(1..=4)`. Xong ở core; chưa chạy trên Android
+- [~] **2.9** Hoàn tác và làm lại, nối với `NSUndoManager` trên iOS (lắc máy, vuốt ba ngón, ⌘Z). Đã thử ⌘Z trên simulator
+- [~] **2.10** Phím tắt với bàn phím cứng: phím bổ trợ, chọn bằng Shift, di chuyển theo từ. Viết cho desktop; trên iOS đã thử ⌘A và ⌘Z, còn phím mũi tên do UIKit xử lý và chưa thử được
 - [ ] **2.11** `TextField` nhận số, tiền, ngày qua bộ định dạng
 - [ ] **2.12** `Text` phong phú: Markdown, link chạm được, `AttributedString`, ảnh lẫn trong chữ
 - [ ] **2.13** Font tùy chỉnh theo tên. `register_font` đã nạp được file nhưng `Font` chưa có cách chọn; thêm cả `Font.custom` và kiểu monospaced, serif, rounded
 - [ ] **2.14** `.lineSpacing`, `.kerning`, `.minimumScaleFactor`, `.truncationMode`, `.textSelection`
-- [ ] **2.15** Kiểm tra emoji màu và chữ phức tạp (Ả Rập, Thái, Hindi) trên cả hai nền tảng
+- [~] **2.15** Kiểm tra emoji màu và chữ phức tạp (Ả Rập, Thái, Hindi) trên cả hai nền tảng. Emoji trước đây không hiện ở đâu cả; nay hiện trên iOS và macOS (CoreText vẽ, vì font của iOS dùng định dạng riêng), Android đã viết nhưng chưa chạy. Ả Rập, Thái, Hindi hiện đúng trên macOS. **iOS thiếu nhiều chữ Hán giản thể:** font PingFang của hệ thống dùng `hvgl` mà thư viện vẽ chưa đọc được, tạm lấy font Nhật thay
 
 ## 3. State và hiệu năng
 
@@ -237,5 +237,5 @@ Những việc ghi `[~]` dưới đây đã có test, có ví dụ trong showcas
 ## Nên làm trước
 
 1. **1.1 → 1.3:** chạy trên máy thật để kiểm tra Vulkan và đo tốc độ của kính.
-2. **1.14 → 2.1 → 2.5:** gõ tiếng Việt và ô nhập dùng được. Đây là phần thiếu dễ thấy nhất với người dùng.
+2. **1.14 → 2.1:** gõ tiếng Việt trên Android. iOS đã xong; Android còn dùng `NativeActivity` nên chưa có bộ gõ đầy đủ.
 3. **9.1:** CI sớm để các phần sau không làm hỏng phần trước.

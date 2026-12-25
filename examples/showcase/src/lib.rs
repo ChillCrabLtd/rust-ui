@@ -3,6 +3,7 @@
 pub mod data;
 mod glass;
 pub mod resources;
+pub mod writing;
 
 use glass::{GlassTour, SearchScreen};
 use rustui::prelude::*;
@@ -497,6 +498,7 @@ impl View for SettingsScreen {
                     }
                     Section("More") {
                         NavigationLink(SettingLabel("Resources", "photo", Color::GREEN)) { resources::ResourcesScreen() }
+                        NavigationLink(SettingLabel("Writing", "pencil", Color::INDIGO)) { writing::WritingScreen() }
                         NavigationLink(SettingLabel("Liquid Glass", "sparkles", Color::TEAL)) { GlassTour() }
                         NavigationLink(SettingLabel("Icons", "star.fill", Color::ORANGE)) { IconGallery() }
                         NavigationLink(SettingLabel("Privacy", "lock.fill", Color::BLUE)) {

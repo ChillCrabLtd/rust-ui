@@ -1,5 +1,6 @@
 //! Values that flow down the view tree.
 
+use crate::editing::{FocusLink, InputTraits};
 use crate::resource::Locale;
 use crate::state::Observed;
 use crate::style::*;
@@ -32,6 +33,8 @@ pub struct Env {
     pub(crate) display_scale: f64,
     pub(crate) disabled: bool,
     pub(crate) line_limit: Option<usize>,
+    /// Lines that text takes the space of even when it has fewer.
+    pub(crate) min_lines: usize,
     pub(crate) text_alignment: TextAlignment,
     /// Direction of the innermost stack, which orients spacers and dividers.
     pub(crate) stack: Option<Axis>,
@@ -56,6 +59,13 @@ pub struct Env {
     /// The tab bar that folds as this content scrolls.
     pub(crate) folding: Option<Rc<crate::views::Folding>>,
     pub(crate) dismiss: Dismiss,
+    /// What text fields ask of the keyboard.
+    pub(crate) input: InputTraits,
+    /// The actions of `.on_submit`, innermost first.
+    pub(crate) submit: Vec<Rc<dyn Fn()>>,
+    pub(crate) focus_links: Vec<FocusLink>,
+    pub(crate) text_field_style: crate::views::TextFieldStyle,
+    pub(crate) scroll_dismisses: crate::views::ScrollDismissesKeyboardMode,
     /// Values by type. Those from the app are [`Observed`], so that only the
     /// views that read one run again when it changes.
     pub(crate) custom: Rc<Vec<(TypeId, Rc<dyn Any>)>>,
@@ -74,6 +84,7 @@ impl Default for Env {
             display_scale: 1.0,
             disabled: false,
             line_limit: None,
+            min_lines: 1,
             text_alignment: TextAlignment::Leading,
             stack: None,
             in_list: false,
@@ -90,6 +101,11 @@ impl Default for Env {
             scroll: None,
             folding: None,
             dismiss: Dismiss(None),
+            input: InputTraits::default(),
+            submit: Vec::new(),
+            focus_links: Vec::new(),
+            text_field_style: Default::default(),
+            scroll_dismisses: Default::default(),
             custom: Rc::default(),
         }
     }
@@ -185,6 +201,12 @@ impl PartialEq for Env {
             display_scale,
             disabled,
             line_limit,
+            min_lines,
+            input,
+            submit,
+            focus_links,
+            text_field_style,
+            scroll_dismisses,
             text_alignment,
             stack,
             in_list,
@@ -209,6 +231,10 @@ impl PartialEq for Env {
             && (disabled, line_limit, text_alignment, stack, in_list)
                 == (&other.disabled, &other.line_limit, &other.text_alignment, &other.stack, &other.in_list)
             && (in_bar, in_tabs, in_sheet, backdrop, control_size) == (&other.in_bar, &other.in_tabs, &other.in_sheet, &other.backdrop, &other.control_size)
+            && (min_lines, input, focus_links) == (&other.min_lines, &other.input, &other.focus_links)
+            && (text_field_style, scroll_dismisses) == (&other.text_field_style, &other.scroll_dismisses)
+            && submit.len() == other.submit.len()
+            && submit.iter().zip(&other.submit).all(|(a, b)| Rc::ptr_eq(a, b))
             && (rows, button_style, picker_style, dismiss) == (&other.rows, &other.button_style, &other.picker_style, &other.dismiss)
             && scroll.as_ref().map(|s| s.0) == other.scroll.as_ref().map(|s| s.0)
             && same(scroll.as_ref().map(|s| &s.1), other.scroll.as_ref().map(|s| &s.1))

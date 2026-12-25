@@ -176,6 +176,14 @@ pub enum TextAlignment {
     Trailing,
 }
 impl TextAlignment {
+    /// How much of the space left goes before the text.
+    pub(crate) fn share(self) -> f64 {
+        match self {
+            Self::Leading => 0.0,
+            Self::Center => 0.5,
+            Self::Trailing => 1.0,
+        }
+    }
     pub const LEADING: Self = Self::Leading;
     pub const CENTER: Self = Self::Center;
     pub const TRAILING: Self = Self::Trailing;

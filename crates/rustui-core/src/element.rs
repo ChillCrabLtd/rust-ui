@@ -7,6 +7,7 @@
 
 use crate::animation::{Animation, Transition};
 use crate::component::{Component, Message, Origin, Removed};
+use crate::editing::Editor;
 use crate::env::Env;
 use crate::geometry::*;
 use crate::scene::{DrawOp, Scene};
@@ -130,21 +131,6 @@ struct Ghost {
     transition: Transition,
 }
 
-pub type TextHandler = Rc<dyn Fn(TextEvent)>;
-
-/// Keyboard input for the focused text field.
-#[derive(Clone, Debug, PartialEq)]
-pub enum TextEvent {
-    Insert(String),
-    Backspace,
-    Delete,
-    Left,
-    Right,
-    Home,
-    End,
-    Submit,
-}
-
 /// Everything that persists between rebuilds, keyed by identity.
 #[derive(Default)]
 pub(crate) struct Store {
@@ -174,7 +160,8 @@ pub(crate) struct Store {
     pub presented: Vec<Node>,
     /// Former overlays of components that are being built.
     pub stale: Vec<Node>,
-    pub text_handlers: IdMap<TextHandler>,
+    /// The text fields that can be typed in.
+    pub fields: IdMap<Rc<Editor>>,
     pub callbacks: Vec<Rc<dyn Fn()>>,
     /// The same, found while painting.
     pub noticed: RefCell<Vec<Rc<dyn Fn()>>>,
@@ -186,6 +173,9 @@ pub(crate) struct Store {
 impl Store {
     pub fn new(host: u32) -> Self {
         Store { host, ..Store::default() }
+    }
+    pub fn focused_field(&self) -> Option<&Rc<Editor>> {
+        focus().filter(|f| f.host == self.host).and_then(|f| self.fields.get(&f.id))
     }
 
     /// Compares the tree with the last one, and starts animations for what
@@ -542,6 +532,8 @@ pub(crate) struct Gesture {
     pub tap: Option<Rc<dyn Fn(Point)>>,
     pub tap_count: u32,
     pub long_press: Option<(f64, Rc<dyn Fn()>)>,
+    /// A drag that starts once a finger has rested this long.
+    pub hold: Option<(f64, Drag)>,
     /// Told when the pointer goes down on and leaves or releases the view.
     pub press: Option<Rc<dyn Fn(bool)>>,
     /// Told about any touch in the view, whatever gesture ends up winning.
@@ -552,8 +544,6 @@ pub(crate) struct Gesture {
     pub drag: Option<Drag>,
     pub wheel: Option<Rc<dyn Fn(Vec2)>>,
     pub fills_row: bool,
-    /// Taps here keep the keyboard open.
-    pub keeps_focus: bool,
 }
 
 /// Behaviour of a node. Every method has the default a wrapper around a single
@@ -852,6 +842,8 @@ pub struct PaintCx<'a> {
     /// Product of the opacity layers around the node.
     pub(crate) alpha: f64,
     pub(crate) gathering: crate::views::Gathering,
+    /// The scroll views around the node, outermost first.
+    pub(crate) scrollers: Vec<crate::views::Scroller>,
     /// The size being shown, which differs from the layout size mid-animation.
     pub(crate) size: Size,
     /// Current values of [`Element::animatable`].
@@ -874,6 +866,7 @@ impl<'a> PaintCx<'a> {
             layers: Vec::new(),
             alpha: 1.0,
             gathering: crate::views::Gathering::Off,
+            scrollers: Vec::new(),
             size: window,
             data: Vec::new(),
             animating: false,

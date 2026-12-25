@@ -259,7 +259,7 @@ struct CartCoupon {
 impl View for CartCoupon {
     fn body(self) -> impl View {
         let runs = count(&self.runs);
-        ui! { Card("Edits the coupon", runs) { TextField("Coupon", text: $cart.coupon).roundedBorder() } }
+        ui! { Card("Edits the coupon", runs) { TextField("Coupon", text: $cart.coupon).textFieldStyle(.roundedBorder) } }
     }
 }
 #[view]

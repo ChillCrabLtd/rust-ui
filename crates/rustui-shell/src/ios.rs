@@ -4,6 +4,8 @@
 //! terminated at launch. winit 0.30 predates that, so this module provides the
 //! scene delegate named in `Info.plist` and moves winit's window into the scene.
 
+pub mod input;
+
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{ClassType, DefinedClass, class, define_class, msg_send, sel};

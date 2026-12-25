@@ -4,6 +4,8 @@
 //! it, so a frame is drawn in turns: everything below a pane, then the pane,
 //! then what is above it. Panes that do not overlap share a turn.
 
+#[cfg(target_vendor = "apple")]
+mod emoji;
 mod glass;
 mod gpu;
 
@@ -22,7 +24,7 @@ use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use vello_gpu::color::{AlphaColor, Srgb};
 use vello_gpu::kurbo::{Cap, Join, Stroke};
-use vello_gpu::peniko::{Brush, Extend, ImageData, ImageQuality, ImageSampler};
+use vello_gpu::peniko::{Brush, Extend, ImageAlphaType, ImageData, ImageQuality, ImageSampler};
 use vello_gpu::{Image, ImageSource, Resources, TargetInit, TextureBindings, TextureId, TextureRegion};
 use wgpu::TextureUsages as Usage;
 
@@ -38,6 +40,8 @@ pub struct Renderer {
     /// What is seen only through a lens.
     inside: Canvas,
     glass: Glass,
+    #[cfg(target_vendor = "apple")]
+    emoji: emoji::Emoji,
     /// Stands in for targets that shaders cannot read.
     picture: Option<wgpu::Texture>,
     images: HashMap<u64, CachedImage>,
@@ -56,6 +60,8 @@ impl Renderer {
         let (vello, resources) = vello_gpu::Renderer::new(&gpu.device, &gpu.queue, &config);
         Renderer {
             glass: Glass::new(gpu, format),
+            #[cfg(target_vendor = "apple")]
+            emoji: Default::default(),
             gpu: gpu.clone(),
             format,
             vello,
@@ -81,10 +87,13 @@ impl Renderer {
             self.picture = None;
         }
         self.frame += 1;
-        self.upload_images(&scene.ops);
+        let ops = &scene.ops[..];
+        #[cfg(target_vendor = "apple")]
+        let ops = &self.emoji.drawn(ops, scale)[..];
+        self.upload_images(ops);
 
         let target = target.create_view(&Default::default());
-        let panes = scene.ops.iter().filter(|op| matches!(op, DrawOp::Glass(_) | DrawOp::Lens { .. } | DrawOp::ScrollEdge { .. })).count();
+        let panes = ops.iter().filter(|op| matches!(op, DrawOp::Glass(_) | DrawOp::Lens { .. } | DrawOp::ScrollEdge { .. })).count();
         self.glass.begin(panes, size, scale);
         let direct = panes == 0 || target.texture().usage().contains(Usage::TEXTURE_BINDING);
         let picture = if direct {
@@ -101,7 +110,7 @@ impl Renderer {
         let mut waiting: Vec<Placed> = Vec::new();
         let mut first = true;
         self.below.begin(&open, scale);
-        for op in &scene.ops {
+        for op in ops {
             let clip = open.last().map_or(window, |o| o.clip);
             let pane = match op {
                 DrawOp::Glass(layer) => Pane::Glass(layer),
@@ -251,9 +260,22 @@ impl Renderer {
     }
 }
 
+/// Whether a font stores its glyphs as pictures, as Apple's and Android's
+/// emoji do.
+fn has_pictures(font: &[u8], index: u32) -> bool {
+    let u16_at = |at: usize| Some(usize::from(u16::from_be_bytes(font.get(at..at + 2)?.try_into().ok()?)));
+    let u32_at = |at: usize| Some(u32::from_be_bytes(font.get(at..at + 4)?.try_into().ok()?) as usize);
+    let start = if font.starts_with(b"ttcf") { u32_at(12 + 4 * index as usize) } else { Some(0) };
+    let Some((start, tables)) = start.and_then(|s| Some((s, u16_at(s + 4)?))) else { return false };
+    (0..tables).any(|i| matches!(font.get(start + 12 + 16 * i..start + 16 + 16 * i), Some(b"sbix" | b"CBDT")))
+}
+
 /// Pixels as the GPU blends them, and whether all are opaque.
 fn premultiplied(image: &ImageData) -> (Vec<u8>, bool) {
     let mut pixels = image.data.data().to_vec();
+    if image.alpha_type == ImageAlphaType::AlphaPremultiplied {
+        return (pixels, false);
+    }
     let mut opaque = true;
     for p in pixels.as_chunks_mut::<4>().0 {
         let a = u16::from(p[3]);
@@ -354,6 +376,8 @@ impl Canvas {
                 cx.set_transform(t);
                 cx.set_paint(AlphaColor::<Srgb>::new(*color));
                 let mut b = cx.glyph_run(resources, &run.font).font_size(run.size).hint(false).normalized_coords(&run.coords);
+                // Pictures, unlike outlines, are drawn from an atlas only.
+                b = b.atlas_cache(has_pictures(run.font.data.data(), run.font.index));
                 if run.skew != 0.0 {
                     b = b.glyph_transform(Affine::skew(f64::from(run.skew).to_radians().tan(), 0.0));
                 }

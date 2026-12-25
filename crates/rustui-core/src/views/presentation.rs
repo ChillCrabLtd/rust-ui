@@ -214,7 +214,6 @@ impl Element for SheetEl {
                     request_repaint();
                 }),
             }),
-            keeps_focus: true,
             ..Gesture::default()
         })
     }

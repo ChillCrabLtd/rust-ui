@@ -169,6 +169,12 @@ fn take_kind(f: &mut syn::Field) -> Result<Kind> {
                     }
                 },
             }
+        } else if a.path().is_ident("focus_state") {
+            // Its value says where the focus is; it cannot start anywhere.
+            if !matches!(a.meta, syn::Meta::Path(_)) {
+                error = Some(syn::Error::new(a.span(), "#[focus_state] has no initial value"));
+            }
+            Kind::State(None)
         } else {
             return true;
         };

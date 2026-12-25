@@ -41,7 +41,7 @@ impl Locale {
     }
 
     /// The position of the language that suits this locale best.
-    fn best_of(&self, languages: &[&str]) -> Option<usize> {
+    pub(crate) fn best_of(&self, languages: &[&str]) -> Option<usize> {
         let (language, script) = parts(&self.identifier);
         let score = |other: &str| match parts(other) {
             _ if other.eq_ignore_ascii_case(&self.identifier) => 3,
