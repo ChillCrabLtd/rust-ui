@@ -66,7 +66,6 @@ pub trait SystemExt: View {
             let limit = if S::ONE { 1 } else { max_selection_count.unwrap_or(0) };
             let done = move |picked: Vec<PhotosPickerItem>| {
                 open.set(false);
-                // Closing it without a choice changes nothing.
                 if !picked.is_empty() {
                     selection.set(S::of(picked));
                 }
@@ -243,7 +242,6 @@ impl<V: View> View for Presenting<V> {
     fn body(self) -> impl View {
         let Presenting { content, open, show } = self;
         let now = open.get();
-        // Kept with the view, and new with each of its appearances.
         Showing { now, show, close: StateObject::new(RefCell::default), content }
     }
 }

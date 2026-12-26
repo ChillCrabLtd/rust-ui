@@ -150,13 +150,11 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
         PickerStyle::Automatic => PickerStyle::Menu,
         s => s,
     };
-    // The options are not pickers themselves, and have their own look.
     let options_env = |e: &mut crate::env::Env| e.picker_style = PickerStyle::Automatic;
     match style {
         PickerStyle::Inline if in_menu => options.menu_rows().build(cx),
         PickerStyle::Inline => {
             let rows = options.rows(tint, Rc::new(|| {}));
-            // By itself in a list it is a section with its title above.
             let titled = cx.env.in_list && !cx.env.in_section && !cx.env.labels_hidden;
             match title.filter(|_| titled) {
                 Some(title) => cx.with_env(options_env, |cx| Section(title, rows).build(cx)),
@@ -168,11 +166,9 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
             let in_list = cx.env.in_list;
             let color = if in_list { Color::SECONDARY } else { tint };
             let arrows = Image::system("chevron.up.chevron.down").font(Font::FOOTNOTE.weight(FontWeight::MEDIUM));
-            // The menu starts a little above the text.
             let label = HStack((options.current(), arrows)).spacing(4.0).foreground_style(color).line_limit(1).padding((Edge::VERTICAL, 8.0));
             let label = label.padding((Edge::HORIZONTAL, if in_list { 0.0 } else { 12.0 }));
             let menu = Menu(label, options.menu_rows()).menu_order(MenuOrder::Fixed).tint(color).button_style(ButtonStyle::Automatic);
-            // Outside of lists the title is only spoken.
             let hidden = cx.env.labels_hidden || !in_list || title.is_none();
             cx.with_env(|e| e.labels_hidden = hidden, |cx| LabeledRow { overhang: 8.0, ..LabeledRow::new(title, menu) }.build(cx));
         }
@@ -314,8 +310,6 @@ impl Element for SegmentsEl {
     }
 }
 
-// Wheels
-
 /// Height of a wheel and of each of its rows.
 pub(crate) const WHEEL: f64 = 216.0;
 const TURN: f64 = 32.0;
@@ -421,7 +415,6 @@ component!([] Wheel, |this, cx| {
     let (wheel, index, cycle, choose) = (state.clone(), this.index, this.cycle, this.choose);
     let choose = move |from, to| {
         choose(from, to);
-        // If that row could not be selected, nothing may have changed.
         wheel.show(index(), rows, cycle, TURN);
     };
     let content = WheelContent::Text(this.text, this.allows);
@@ -535,16 +528,13 @@ impl Element for WheelEl {
         let (size, last) = (cx.size, state.count.get() - 1);
         let middle = Vec2::new(size.width / 2.0, size.height / 2.0);
         let near = at.round() as i64;
-        // Every row that goes by under a finger can be felt.
         if state.near.replace(near) != near && state.turned.get() {
             crate::platform::feedback(crate::platform::SensoryFeedback::Selection);
         }
         let rows = (near - 4).max(0)..=(near + 4).min(last);
-        // Long names of days can start before the wheel.
         let all = cx.bounds().inflate(14.0, 0.0);
         cx.push_clip(all.to_path(0.1));
         let band = Rect { y0: middle.y - self.band() / 2.0, y1: middle.y + self.band() / 2.0, ..all };
-        // Around the band, rows lie on a cylinder and fade towards its edges.
         let mut around = all.to_path(0.1);
         around.extend(band.to_path(0.1).reverse_subpaths());
         cx.push_clip(around);

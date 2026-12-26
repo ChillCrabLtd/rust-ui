@@ -173,7 +173,6 @@ unsafe fn key_press(press: *mut AnyObject) -> Option<KeyPress> {
         (code, flags, plain, written, types)
     };
     let modifiers = modifiers(flags);
-    // The one next to the digits does the same.
     let code = if code == 0x58 { 0x28 } else { code };
     let named = KEYS.iter().find(|k| k.0 == code).map(|k| k.1);
     let is_command = modifiers.contains(EventModifiers::COMMAND) || modifiers.contains(EventModifiers::CONTROL);
@@ -181,7 +180,6 @@ unsafe fn key_press(press: *mut AnyObject) -> Option<KeyPress> {
         return None;
     }
     let first = |text: Option<String>| text.and_then(|t| t.chars().next());
-    // Keys such as shift write nothing.
     let key = named.or(first(plain).map(KeyEquivalent::from))?;
     Some(KeyPress { key, written: first(written).filter(|_| named.is_none()), modifiers })
 }

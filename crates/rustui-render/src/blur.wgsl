@@ -1,9 +1,9 @@
-// Full-screen passes, limited by a scissor to the areas glass needs.
+//! Full-screen passes, limited by a scissor to the areas glass needs.
 
 struct Blur {
-    // One texel of the source along the blur's direction.
+    /// One texel of the source along the blur's direction.
     step: vec2f,
-    // Standard deviation in source texels.
+    /// Standard deviation in source texels.
     sigma: f32,
     unused: f32,
 }
@@ -28,7 +28,6 @@ fn copy(in: Corner) -> @location(0) vec4f {
     return textureSampleLevel(source, smooth_sampler, in.uv, 0.0);
 }
 
-// Halves the size, averaging 16 texels with 4 samples.
 @fragment
 fn halve(in: Corner) -> @location(0) vec4f {
     let s = blur.step;
@@ -46,7 +45,6 @@ fn gauss(in: Corner) -> @location(0) vec4f {
     var sum = textureSampleLevel(source, smooth_sampler, in.uv, 0.0);
     var total = 1.0;
     let radius = i32(min(ceil(blur.sigma * 2.5), 16.0));
-    // Each sample falls between two texels and reads both.
     for (var i = 1; i <= radius; i += 2) {
         let a = f32(i);
         let wa = exp(k * a * a);

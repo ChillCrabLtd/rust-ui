@@ -11,7 +11,6 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
     for f in &mut item.fields {
         let before = f.attrs.len();
         f.attrs.retain(|a| !a.path().is_ident("animatable_ignored"));
-        // State belongs to the view, and does not come from outside.
         let wrapped = ["state", "state_object", "binding", "environment", "focus_state", "gesture_state", "namespace"];
         let own = f.attrs.iter().any(|a| wrapped.iter().any(|w| a.path().is_ident(w)));
         if f.attrs.len() == before && !own {
@@ -26,7 +25,6 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
     let is_clone = is_view || item.attrs.iter().any(|a| a.path().is_ident("derive") && a.meta.to_token_stream().to_string().contains("Clone"));
     let derive = (!is_clone).then(|| quote!(#[derive(::core::clone::Clone)]));
     let (name, (impl_generics, ty_generics, bounds)) = (&item.ident, item.generics.split_for_impl());
-    // `Star(7, 0.4)`, as `#[view]` makes for views.
     let make = (!is_view && matches!(item.fields, syn::Fields::Named(_))).then(|| {
         let (vis, doc) = (&item.vis, format!("Creates a [`struct@{name}`]."));
         let (names, types): (Vec<_>, Vec<_>) = item.fields.iter().map(|f| (&f.ident, &f.ty)).unzip();

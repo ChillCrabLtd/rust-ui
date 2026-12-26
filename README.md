@@ -104,7 +104,7 @@ All of this is for iOS so far; on Android it compiles, and says that it is not a
 | [chat](examples/chat) | A long list that starts at its end, bubbles, a field above the keyboard |
 | [showcase](examples/showcase) | Everything that RustUI can do so far |
 
-Each works on phones and iPads, in light and dark mode, in English and Vietnamese, and has tests. In a copy of this repository, run one with `cargo run -p notes` or `cargo rustui ios --package notes`.
+Each works on phones and iPads, in light and dark mode, and has tests. In a copy of this repository, run one with `cargo run -p notes` or `cargo rustui ios --package notes`.
 
 ## What is included
 
@@ -134,14 +134,14 @@ Each works on phones and iPads, in light and dark mode, in English and Vietnames
 
 RustUI is at version 0.1 and not ready for production. It runs on the iOS simulator, the Android emulator and macOS, but has not been tested on physical phones or iPads, so its speed there is unknown. The main gaps:
 
-- **Text input on Android:** keyboards that compose text, such as Vietnamese Telex, Chinese, Japanese and Korean, do not work properly, and copied text stays inside the app. On iOS some Chinese characters are missing, because the system's font for them cannot be drawn yet.
+- **Text input on Android:** keyboards that compose characters do not work properly, and copied text stays inside the app. On iOS some Chinese characters are missing, because the system's font for them cannot be drawn yet.
 - **Storage and the network on Android:** values are forgotten when the app ends, and requests and pictures from the network need a loader of the app's own (`rustui::platform::set_fetch`); the same goes for the network on Linux and Windows.
 - **What the phone has:** the camera has not been tried, as simulators have none, and nothing of it is there on Android yet.
 - **Accessibility on Android:** TalkBack and the system's text size are not supported yet. On iOS, VoiceOver has only been tried in the simulator.
 - **Release builds:** signing for iPhones, the App Store and Google Play is not included.
 - **Android versions:** safe areas and keyboard height need Android 11 or later.
 
-The [roadmap](TODO.md) lists what comes next (in Vietnamese).
+The [roadmap](TODO.md) lists what comes next.
 
 ## Licence
 

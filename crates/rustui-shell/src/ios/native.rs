@@ -31,8 +31,6 @@ pub fn view(id: u64) -> Option<Retained<UIView>> {
 pub fn place(window: &Window, scene: &Scene, host: &Rc<RefCell<Host>>, origin: Instant) -> bool {
     if CONTAINER.with(|c| c.get().is_some()) {
         let winit = super::ui_view(window);
-        // When a view that was typed in goes away, UIKit passes the keyboard on to
-        // winit's, which has no use for it.
         // SAFETY: called on the main thread with the live view of winit.
         unsafe {
             let has_keyboard: bool = msg_send![winit, isFirstResponder];
@@ -50,7 +48,6 @@ pub fn place(window: &Window, scene: &Scene, host: &Rc<RefCell<Host>>, origin: I
         let DrawOp::Native { id, size, transform, .. } = op else { continue };
         let Some(handle) = native_handle(*id) else { continue };
         let view = handle.view();
-        // A page that grows out of a view can show it twice.
         if seen.contains(&view) {
             continue;
         }
@@ -59,14 +56,12 @@ pub fn place(window: &Window, scene: &Scene, host: &Rc<RefCell<Host>>, origin: I
             if let Some((controller, parent)) = &parent {
                 parent.addChildViewController(controller);
             }
-            // It would keep its size if Auto Layout had a say.
             view.setTranslatesAutoresizingMaskIntoConstraints(true);
             container.addSubview(&view);
             if let Some((controller, parent)) = &parent {
                 controller.didMoveToParentViewController(Some(parent));
             }
         }
-        // In the order they are drawn.
         let at = seen.len();
         if container.subviews().iter().nth(at).is_none_or(|v| v != view) {
             container.insertSubview_atIndex(&view, at as isize);
@@ -79,7 +74,6 @@ pub fn place(window: &Window, scene: &Scene, host: &Rc<RefCell<Host>>, origin: I
         if view.transform() != turned {
             view.setTransform(turned);
         }
-        // Scroll views keep their place in the origin.
         let old = view.bounds();
         if old.size != bounds {
             view.setBounds(CGRect::new(old.origin, bounds));
@@ -137,7 +131,7 @@ define_class!(
         fn hit_test(&self, at: CGPoint, event: Option<&UIEvent>) -> Option<Retained<UIView>> {
             self.touched(at, event)
         }
-        // What a view has no use for would go on to winit's view.
+        /// What a view has no use for would go on to winit's view.
         #[unsafe(method(touchesBegan:withEvent:))]
         fn began(&self, _: &NSSet<UITouch>, _: Option<&UIEvent>) {}
         #[unsafe(method(touchesMoved:withEvent:))]
@@ -195,7 +189,6 @@ define_class!(
         fn began(&self, touches: &NSSet<UITouch>, _: Option<&UIEvent>) {
             let Some(touch) = touches.anyObject() else { return };
             if self.ivars().finger.get().is_some() {
-                // Two fingers do something else.
                 return self.set(UIGestureRecognizerState::Failed);
             }
             let (finger, at) = (number(&touch), self.place(&touch));
@@ -251,7 +244,6 @@ impl Follower {
         let this = Self::alloc(mtm).set_ivars(Follow { host, origin, finger: Cell::new(None) });
         // SAFETY: the designated initializer, without a target.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithTarget: std::ptr::null::<AnyObject>(), action: None::<objc2::runtime::Sel>] };
-        // Buttons light up at once.
         this.setDelaysTouchesEnded(false);
         this
     }

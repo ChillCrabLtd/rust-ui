@@ -30,7 +30,6 @@ pub trait Printable {
 impl<T: Debug> Printable for &Value<'_, T> {
     fn text(&self) -> String {
         let all = format!("{:?}", self.0);
-        // One line of a list says enough.
         if all.chars().count() > 80 { all.chars().take(79).chain(['…']).collect() } else { all }
     }
 }
@@ -75,7 +74,6 @@ impl Lines<'_> {
         let own = at.transform_rect_bbox(Rect::from_origin_size(Point::ZERO, n.frame.size()));
         let where_it_is = format!("  {:.0},{:.0}  {:.0}×{:.0}", own.x0, own.y0, own.width(), own.height());
         let before = self.open.len();
-        // The outermost comes last. The root is not a view of the app.
         for id in n.owners.iter().rev().filter(|id| **id != Id::ROOT) {
             let Some(c) = self.store.components.get(id).filter(|_| !self.open.contains(id)) else { continue };
             self.open.push(*id);

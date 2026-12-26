@@ -126,7 +126,6 @@ impl Tone {
                 std::array::from_fn(|i| std::array::from_fn(|j| if j == 3 { 0.0 } else { LIGHT[j] * (1.0 - amount) + if i == j { amount } else { 0.0 } }))
             }
             Tone::Hue => {
-                // As in SVG and CSS, whose results are SwiftUI's.
                 let (sin, cos) = amount.to_radians().sin_cos();
                 const L: [f64; 3] = [0.213, 0.715, 0.072];
                 const S: [[f64; 3]; 3] = [[-0.213, -0.715, 0.928], [0.143, 0.140, -0.283], [-0.787, 0.715, 0.072]];
@@ -225,7 +224,6 @@ primitive!([V: View, M: View] Masked<V, M>, |this, cx| {
     let content = cx.collect("content", |cx| this.content.build(cx));
     let mut mask = cx.with_env(|e| e.stack = None, |cx| cx.collect("mask", |cx| this.mask.build(cx)));
     let el = MaskEl { alignment: this.alignment };
-    // One for each view, as with other modifiers; almost always one.
     let mut children = if content.len() == 1 { content } else { vec![Node::new(cx.id.child("group"), super::modifiers::GroupEl, content)] };
     children.append(&mut mask);
     cx.push(el, children);
@@ -290,7 +288,6 @@ impl Turn {
             [y * x * rest + z * sin, cos + y * y * rest, y * z * rest - x * sin],
             [z * x * rest - y * sin, z * y * rest + x * sin, cos + z * z * rest],
         ];
-        // One over how far away the eye is.
         let near = self.perspective / size.width.max(size.height).max(1.0);
         let depth = self.anchor_z;
         let turn =
@@ -321,7 +318,6 @@ impl Turn {
         let p = map(&inverse, at);
         let (dx, dy) = (map(&m, p + Vec2::new(0.5, 0.0)) - at, map(&m, p + Vec2::new(0.0, 0.5)) - at);
         let t = Affine::new([2.0 * dx.x, 2.0 * dx.y, 2.0 * dy.x, 2.0 * dy.y, 0.0, 0.0]);
-        // Seen from the side there is nothing to touch.
         if t.determinant().abs() < 1e-6 { Affine::translate((1e9, 1e9)) } else { Affine::translate(at - t * p) * t }
     }
 }

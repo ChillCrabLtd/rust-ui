@@ -91,7 +91,6 @@ fn is_type_name(i: &Ident) -> bool {
 
 /// `camelCase` to `snake_case`; names already in Rust style are unchanged.
 pub fn snake(name: &str) -> String {
-    // Abbreviations do not follow the rule.
     match name {
         "rotation3DEffect" => return "rotation_3d_effect".into(),
         "glassEffectID" => return "glass_effect_id".into(),
@@ -128,8 +127,6 @@ impl RawIdent for Ident {
     }
 }
 
-// Views
-
 /// A sequence of views, combined the way SwiftUI's ViewBuilder does.
 fn views(ts: TokenStream) -> Result<TokenStream> {
     sequence(ts, item)
@@ -164,7 +161,6 @@ fn sequence(ts: TokenStream, item: fn(&mut Parser) -> Result<TokenStream>) -> Re
 fn statement(p: &mut Parser) -> TokenStream {
     let (start, mut out) = (p.span(), TokenStream::new());
     while let Some(t) = p.peek().cloned() {
-        // The next line starts with a view.
         let is_view = ident(Some(&t)).is_some_and(is_type_name) && matches!(p.look(1), Some(T::Group(_)));
         if is_view && !matches!(&p.tokens[p.at - 1], T::Punct(_)) && check::line(t.span()) != check::line(p.tokens[p.at - 1].span()) {
             break;
@@ -217,7 +213,6 @@ fn view(p: &mut Parser) -> Result<TokenStream> {
         }
         p.at += 1;
         let items = rust(p.until_brace())?;
-        // Plain loops have nothing but the position to identify items by.
         let content = binding(&pattern, || block(p, "for"))?;
         let f = closure(quote!(|(_, #pattern)|), content);
         return Ok(quote!(::rustui::views::ForEachBy(::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#items)), |(i, _)| *i, #f)));
@@ -229,7 +224,6 @@ fn view(p: &mut Parser) -> Result<TokenStream> {
     }
     let start = primary(p)?;
     let mut out = postfix(p, start)?;
-    // `Text("a") + Text("b")`.
     while is_punct(p.peek(), '+') {
         p.at += 1;
         let next = primary(p)?;
@@ -300,7 +294,6 @@ fn match_view(p: &mut Parser) -> Result<TokenStream> {
 /// The head of a view expression: a constructor, a path, or a call.
 fn primary(p: &mut Parser) -> Result<TokenStream> {
     let span = p.span();
-    // `(Text("a") + Text("b")).bold()`.
     if let Some(g) = p.group(Delimiter::Parenthesis) {
         let mut inside = Parser::new(g.stream());
         if inside.done() {
@@ -336,7 +329,6 @@ fn primary(p: &mut Parser) -> Result<TokenStream> {
         return Ok(ts);
     }
     let args = p.group(Delimiter::Parenthesis);
-    // `layout { .. }`, where `layout` is an `AnyLayout`.
     if args.is_none()
         && !is_type_name(&last)
         && last != "self"
@@ -346,7 +338,6 @@ fn primary(p: &mut Parser) -> Result<TokenStream> {
         return Ok(quote!(#path.clone().content(#content)));
     }
     if !is_type_name(&last) {
-        // A local variable, `self`, or a function that returns a view.
         return Ok(match args {
             Some(g) => {
                 let args = rust(g.stream())?;
@@ -356,7 +347,6 @@ fn primary(p: &mut Parser) -> Result<TokenStream> {
         });
     }
     let trailing = p.group(Delimiter::Brace);
-    // `{ .. } label: { .. } footer: { .. }`.
     let mut blocks = Vec::new();
     while trailing.is_some()
         && let (Some(name), true, Some(T::Group(g))) = (ident(p.peek()).cloned(), is_punct(p.look(1), ':'), p.look(2).cloned())
@@ -462,7 +452,6 @@ fn lighter(p: &mut Parser, color: TokenStream) -> TokenStream {
 fn member(ty: TokenStream, name: &Ident, args: Option<Group>) -> Result<TokenStream> {
     let args = args.map(|g| check::arguments(&format!("{ty}.{name}"), arguments(g.stream()))).unwrap_or_default();
     if args.is_empty() {
-        // `.blue`, or `.BLUE` as an editor may complete it.
         let is_constant = check::is_completed(name) || !name.to_string().contains(|c: char| c.is_ascii_lowercase());
         let c = if is_constant { name.clone() } else { Ident::new(&snake(&name.to_string()).to_uppercase(), name.span()) };
         return Ok(quote!(#ty::#c));
@@ -471,13 +460,11 @@ fn member(ty: TokenStream, name: &Ident, args: Option<Group>) -> Result<TokenStr
     if let Some(ts) = named_by_labels(&ty, &f, &args)? {
         return Ok(ts);
     }
-    // `Font.system(size:weight:design:)` has no direct counterpart.
     let is_look = |a: &Arg| f == "system" && (a.label("weight") || a.label("design"));
     let (rest, own): (Vec<_>, Vec<_>) = args.into_iter().partition(is_look);
     let f = match (f.to_string().as_str(), own.iter().map(Arg::name).find(|l| l.contains("fixed") || l.contains("relative")).as_deref()) {
         ("custom", Some("fixed_size")) => format_ident!("custom_fixed"),
         ("custom", Some(_)) => format_ident!("custom_relative_to"),
-        // `.system(.body, design: .serif)`
         ("system", None) if own.first().is_some_and(|a| a.value.to_string().starts_with('.')) => format_ident!("from"),
         _ => f,
     };
@@ -554,7 +541,6 @@ impl Arg {
     /// The argument as Rust, resolving `.name` for the position it is in.
     fn value(&self, callee: &str, label: &str) -> Result<TokenStream> {
         let label = if label.is_empty() { self.name() } else { label.to_string() };
-        // Seconds and shares can be whole numbers, as in Swift.
         if ["duration", "response", "damping_fraction", "bounce"].contains(&label.as_str())
             && let Ok(number) = syn::parse2::<syn::LitInt>(self.value.clone())
             && number.suffix().is_empty()
@@ -562,7 +548,6 @@ impl Arg {
             return Ok(syn::LitFloat::new(&format!("{number}.0"), number.span()).to_token_stream());
         }
         let value = argument(self.value.clone(), dot_type(callee, &label)).unwrap_or_else(check::wrong);
-        // As with views, a label that is none spoils nothing else.
         let is_label =
             label.is_empty() && matches!(callee, "Button" | "Toggle" | "Stepper" | "NavigationLink" | "Menu" | "Link" | "ShareLink" | "PhotosPicker");
         let is_expression = is_label && ident(self.value.clone().into_iter().next().as_ref()).is_some_and(|i| i != "move");
@@ -757,7 +742,6 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("navigation_bar_title_display_mode", _) => "TitleDisplayMode",
         ("presentation_detents", _) => "PresentationDetent",
         ("rotation_effect" | "hue_rotation", _) | (_, "angle" | "start_angle" | "end_angle" | "minimum_angle_delta") => "Angle",
-        // `.constant(true)`
         (_, "is_on" | "is_presented" | "selection" | "text") | ("Slider" | "Stepper", "value") => "Binding",
         _ => return None,
     })
@@ -769,7 +753,6 @@ fn is_mark(callee: &str) -> bool {
 }
 /// Labels that are set with a method after construction.
 pub fn is_setter(callee: &str, label: &str) -> bool {
-    // All that a mark of a chart has is named.
     if is_mark(callee) {
         return true;
     }
@@ -819,7 +802,6 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
                 let (value, style) = (positional.remove(0), a.value(name, "")?);
                 positional.push(quote!(LocalizedStringResource::formatted(#value, #style)));
             }
-            // A field of the value, which is not an argument by itself.
             ("KeyframeTrack", "") => {}
             ("TextField", "format") => {
                 let v = a.value("Text", "format")?;
@@ -887,7 +869,6 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
         }
     }
     let labelled = |mut positional: Vec<TokenStream>| {
-        // A title and a system image.
         if positional.len() == 2 {
             let (title, icon) = (positional.remove(0), positional.remove(0));
             positional.push(quote!(::rustui::views::Label(#title, #icon)));
@@ -917,7 +898,6 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             Ok(quote!(#path(#(#positional,)* #f)#setters))
         }
         ("KeyframeTrack", Some(body)) => {
-            // `.scale` leads to a field, and nothing to the value itself.
             let field = args.first().map(|a| a.value.clone()).unwrap_or_default();
             let mut frames = Vec::new();
             let mut p = Parser::new(body);
@@ -1003,7 +983,6 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
                 None => quote!(#path::phases(#(#positional,)* #f)#setters),
             })
         }
-        // Data goes by its order: two sales can be equal.
         ("Chart", Some(body)) if !positional.is_empty() => {
             let (params, marks) = parameters(body);
             let marks = binding(&params.to_token_stream(), || views(marks))?;
@@ -1018,7 +997,6 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             let f = view_closure(body)?;
             Ok(quote!(#path(#(#positional,)* #f)#setters))
         }
-        // `DisclosureGroup { content } label: { .. }`
         ("DisclosureGroup", Some(body)) => {
             let content = views(body)?;
             positional.splice(0..0, label);
@@ -1044,7 +1022,6 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             let header = header.or(label).or(positional.pop()).unwrap_or_else(|| quote!(()));
             Ok(quote!(#path(#header, #content)#setters))
         }
-        // `Composer { |text| self.send(text) }`, or `Rows { |item| Text(item) }`.
         ("", Some(body)) if is_punct(body.clone().into_iter().next().as_ref(), '|') => {
             let shows = parameters(body.clone()).1;
             let f = if is_views(shows) { view_closure(body)? } else { closure_with(body, "")? };
@@ -1063,7 +1040,6 @@ fn postfix(p: &mut Parser, mut out: TokenStream) -> Result<TokenStream> {
     while is_punct(p.peek(), '.') && !is_punct(p.look(1), '.') {
         let dot = p.next();
         let Some(name) = ident(p.peek()).filter(|i| !is_type_name(i)).cloned() else {
-            // A tuple index.
             if matches!(p.peek(), Some(T::Literal(_))) {
                 out.extend(dot);
                 out.extend(p.next());
@@ -1085,7 +1061,7 @@ fn postfix(p: &mut Parser, mut out: TokenStream) -> Result<TokenStream> {
         }
         let parentheses = args.as_ref().map(Group::span);
         let args = args.map(|g| arguments(g.stream())).unwrap_or_default();
-        // `{ actions } message: { text }`.
+        /// `{ actions } message: { text }`.
         const SECOND: [&str; 7] = ["preview", "message", "animation", "keyframes", "onPressingChanged", "isTargeted", "action"];
         let second = match (ident(p.peek()), p.look(2)) {
             (Some(i), Some(T::Group(g)))
@@ -1147,7 +1123,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
         "alert" | "confirmation_dialog" if body.is_some() => {
             let shown = args.iter().filter(|a| !a.label("message")).map(|a| a.value(&name, "")).collect::<Result<Vec<_>>>()?;
             let actions = views(body.unwrap_or_default())?;
-            // `message: { Text("..") }`, or `message: ".."` among the arguments.
             let message = match args.iter().find(|a| a.label("message")) {
                 Some(text) => text.value(&name, "").map(|t| quote!(::rustui::views::Text(#t)))?,
                 None => views(message.map(|g| g.stream()).unwrap_or_default())?,
@@ -1155,7 +1130,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let f = if name == "alert" || shown.len() == 3 { format_ident!("{}_with", name) } else { f.clone() };
             quote!(#out.#f(#(#shown,)* #actions, #message))
         }
-        // `.underline(self.on, pattern: .dot, color: .red)`
         "underline" | "strikethrough" if !args.is_empty() => {
             let pick = |l: &str| args.iter().find(|a| a.name() == l).map(|a| a.value(&name, "")).transpose();
             let on = pick("")?.unwrap_or(quote!(true));
@@ -1183,7 +1157,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
         }
         "background" | "overlay" => {
             let content = match body {
-                // Unlike `.background(.red)` this is a view, which stays where it is.
                 Some(b) if name == "background" => {
                     let content = views(b)?;
                     quote!((#content,))
@@ -1279,7 +1252,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let pick = |l: &str, otherwise: TokenStream| args.iter().find(|a| a.label(l)).map_or(Ok(otherwise), |a| a.value(&name, ""));
             let angle = args.iter().find(|a| a.label.is_none()).map_or(Ok(quote!(0.0)), |a| argument(a.value.clone(), Some("Angle")))?;
             let axis = match args.iter().find(|a| a.label("axis")).map(|a| a.value.clone().into_iter().collect::<Vec<T>>()).as_deref() {
-                // `(x: 0, y: 1, z: 0)`
                 Some([T::Group(g)]) if g.delimiter() == Delimiter::Parenthesis => {
                     let parts = arguments(g.stream()).iter().map(|a| rust(a.value.clone())).collect::<Result<Vec<_>>>()?;
                     quote!((#(#parts),*))
@@ -1399,7 +1371,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let bar = views(body.unwrap_or_default())?;
             quote!(#out.safe_area_inset_with(#edge, #alignment, #spacing, #bar))
         }
-        // `.keyboardShortcut(.defaultAction)` and `.keyboardShortcut("s", modifiers: [.command])`
         "keyboard_shortcut" => {
             let whole = args.first().is_some_and(|a| ["defaultAction", "cancelAction"].iter().any(|w| a.value.to_string().ends_with(w)));
             match &args[..] {
@@ -1427,7 +1398,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
         }
         "hover_effect" if args.is_empty() => quote!(#out.#f(HoverEffect::AUTOMATIC)),
         "scroll_clip_disabled" if args.is_empty() => quote!(#out.#f(true)),
-        // `.onScrollGeometryChange(for: bool) { |g| .. } action: { |old, new| .. }`
         "on_geometry_change" | "on_scroll_geometry_change" if args.iter().any(|a| a.label("for")) => {
             let ty = args.iter().find(|a| a.label("for")).map(|a| a.value.clone()).unwrap_or_default();
             let of = closure_with(body.unwrap_or_default(), "_")?;
@@ -1450,7 +1420,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             quote!(#out.#f(#run))
         }
         "alignment_guide" if body.is_some() => {
-            // `.top` and the like belong to the other direction.
             let words = args.first().map(|a| a.value.to_string()).unwrap_or_default();
             let down = ["top", "bottom", "firstTextBaseline", "lastTextBaseline"].iter().any(|w| words == format!(". {w}") || words == format!(".{w}"));
             let v = match args.first() {
@@ -1464,13 +1433,11 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             quote!(#out.#f(#v, #guide))
         }
         "interactive_dismiss_disabled" if args.is_empty() => quote!(#out.#f(true)),
-        // `.refreshable { .. }`
         "refreshable" if body.is_some() => {
             let body = rust(body.unwrap_or_default())?;
             let work = closure(quote!(||), quote!(async move { #body; }));
             quote!(#out.#f(#work))
         }
-        // `.dynamicTypeSize(.small ..= .xxLarge)`
         "dynamic_type_size" if args.iter().any(|a| a.value.to_string().contains("..")) => {
             let range = names_in(args[0].value.clone(), "DynamicTypeSize");
             quote!(#out.#f(#range))
@@ -1509,7 +1476,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let (enabled, accessory) = (args[0].value(&name, "")?, views(body.unwrap_or_default())?);
             quote!(#out.tab_view_bottom_accessory_if(#enabled, #accessory))
         }
-        // `.foregroundStyle(by: .value("Kind", s.kind))` of a mark in a chart.
         "foreground_style" | "symbol" | "position" if args.len() == 1 && args[0].label("by") => {
             let (f, v) = (format_ident!("{}_by", name), args[0].value(&name, "")?);
             quote!(#out.#f(#v))
@@ -1519,7 +1485,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let (position, alignment, content) = (pick("position")?, pick("alignment")?, views(body.unwrap_or_default())?);
             quote!(#out.#f(#position, #alignment, #content))
         }
-        // `.toolbar(.hidden, for: .tabBar)`
         "toolbar" if body.is_none() => {
             let bars = args[1..].iter().map(|a| a.value(&name, "for")).collect::<Result<Vec<_>>>()?;
             let shown = args[0].value(&name, "")?;
@@ -1527,7 +1492,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
         }
         "toolbar_background" | "toolbar_background_visibility" | "toolbar_color_scheme" if args.len() > 1 => {
             let bars = args[1..].iter().map(|a| a.value(&name, "for")).collect::<Result<Vec<_>>>()?;
-            // `.toolbarBackground(.visible, for: ..)` is the older way to say the other.
             if name == "toolbar_background" && ["visible", "hidden", "automatic"].contains(&args[0].value.to_string().trim_start_matches(['.', ' '])) {
                 let shown = args[0].value("toolbar_background_visibility", "")?;
                 return Ok(quote!(#out #(.toolbar_background_visibility(#shown, #bars))*));
@@ -1573,7 +1537,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let effect = closure(quote!(|#params|), sequence(body, view)?);
             quote!(#out.#f(#effect))
         }
-        // `.task { .. }` and `.task(id: value) { .. }`
         "task" if body.is_some() => {
             let body = rust(body.unwrap_or_default())?;
             let work = closure(quote!(||), quote!(async move { #body; }));
@@ -1588,7 +1551,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
                 (None, _) => None,
                 (Some(b), "on_change") => Some(action(b, "_, _")?),
                 (Some(b), n) if n.starts_with("on_") => Some(action(b, "")?),
-                // `{ |photo| .. }` of a modifier from another crate.
                 (Some(b), _) if is_punct(b.clone().into_iter().next().as_ref(), '|') => Some(closure_with(b, "")?),
                 (Some(b), _) => Some(views(b)?),
             };
@@ -1596,8 +1558,6 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
         }
     })
 }
-
-// Names
 
 thread_local! {
     /// The names that `ui!` has bound around the code that is being translated:
@@ -1624,7 +1584,6 @@ fn names_of(pattern: TokenStream, in_fields: bool, out: &mut Vec<Ident>) {
     while i < tokens.len() {
         let is_colon = |i: usize| is_punct(tokens.get(i), ':');
         match &tokens[i] {
-            // The condition of a match arm.
             T::Ident(w) if w == "if" => return,
             T::Ident(w) if ["ref", "mut", "_"].iter().any(|k| w == k) => {}
             T::Ident(name) => {
@@ -1634,7 +1593,6 @@ fn names_of(pattern: TokenStream, in_fields: bool, out: &mut Vec<Ident>) {
                 if !is_path && !is_field && !has_parts && !is_type_name(name) {
                     out.push(name.clone());
                 }
-                // `|index: usize|`
                 if !in_fields && is_colon(i + 1) && !is_colon(i + 2) {
                     while i < tokens.len() && !is_punct(tokens.get(i), ',') {
                         i += 1;
@@ -1661,8 +1619,6 @@ fn bound_by_condition(condition: &TokenStream) -> TokenStream {
     }
     out
 }
-
-// Closures
 
 /// Splits `|a, b| body` or Swift's `a, b in body`.
 fn parameters(ts: TokenStream) -> (Option<TokenStream>, TokenStream) {
@@ -1719,7 +1675,6 @@ fn is_views(ts: TokenStream) -> bool {
     let tokens: Vec<T> = ts.into_iter().collect();
     let Some(first) = ident(tokens.first()) else { return false };
     if ["if", "for", "match"].iter().any(|w| first == w) {
-        // Those that depend on something are as those inside.
         let inner = tokens.iter().find_map(|t| match t {
             T::Group(g) if g.delimiter() == Delimiter::Brace => Some(g.stream()),
             _ => None,
@@ -1743,7 +1698,6 @@ fn view_closure(body: TokenStream) -> Result<TokenStream> {
 /// closures can use the same thing and each can run more than once. That goes for
 /// the fields of `self`, for `self` as a whole, and for names that `ui!` has bound.
 fn closure(bars: TokenStream, body: TokenStream) -> TokenStream {
-    // An editor knows what follows `self.` if that is still there.
     if check::in_editor() {
         return quote!(move #bars #body);
     }
@@ -1756,7 +1710,6 @@ fn closure(bars: TokenStream, body: TokenStream) -> TokenStream {
         return quote!(move #bars #body);
     }
     let (locals, sources): (Vec<Ident>, Vec<TokenStream>) = used.copies.into_values().unzip();
-    // Where it is used is where Rust says that it is gone, if it is.
     let copies = locals.iter().zip(&sources).map(|(l, s)| quote_spanned!(Span::call_site().located_at(l.span())=> let #l = ::core::clone::Clone::clone(&#s);));
     quote!({
         #(#copies)*
@@ -1780,7 +1733,6 @@ fn capture(ts: TokenStream, used: &mut Used) -> TokenStream {
     let mut out = Vec::with_capacity(tokens.len());
     let mut i = 0;
     while i < tokens.len() {
-        // `.name` and `path::name` are something else.
         let is_part = i > 0 && is_punct(tokens.get(i - 1), '.') && !(i > 1 && is_punct(tokens.get(i - 2), '.'))
             || i > 1 && is_punct(tokens.get(i - 1), ':') && is_punct(tokens.get(i - 2), ':');
         match &tokens[i] {
@@ -1798,7 +1750,6 @@ fn capture(ts: TokenStream, used: &mut Used) -> TokenStream {
                 out.push(T::Ident(copy));
             }
             T::Ident(name) if !is_part && used.bound.contains(&name.to_string()) => {
-                // Only the part of it that is used, as another may be gone.
                 let field = tokens.get(i + 2).filter(|_| is_punct(tokens.get(i + 1), '.')).filter(|t| match t {
                     T::Ident(_) => !matches!(tokens.get(i + 3), Some(T::Group(g)) if g.delimiter() == Delimiter::Parenthesis),
                     T::Literal(l) => l.to_string().bytes().all(|b| b.is_ascii_digit()),
@@ -1827,8 +1778,6 @@ fn regroup(g: &Group, inner: TokenStream) -> T {
     T::Group(new)
 }
 
-// Expressions
-
 /// An argument: a view, a literal to interpolate, a `.name`, or plain Rust.
 pub fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStream> {
     let tokens: Vec<T> = ts.clone().into_iter().collect();
@@ -1840,7 +1789,6 @@ pub fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStrea
                     format!("cannot tell which type `.{name}` belongs to here; write it in full, such as `Type::{}`", snake(&name.to_string()).to_uppercase()),
                 ));
             };
-            // `.linearGradient(colors: ..)`, as `LinearGradient(colors: ..)`
             let gradient = match name.to_string().as_str() {
                 "linearGradient" => Some("LinearGradient"),
                 "radialGradient" => Some("RadialGradient"),
@@ -1852,14 +1800,12 @@ pub fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStrea
                 p.tokens[1] = T::Ident(Ident::new(gradient, name.span()));
                 return view(&mut p);
             }
-            // Materials go where colours do.
             let ty = if ty == "Color" && name.to_string().ends_with("Material") { "Material" } else { ty };
             let ty = Ident::new(ty, name.span());
             let mut p = Parser { tokens: tokens.clone(), at: 2 };
             let args = p.group(Delimiter::Parenthesis);
             let head = member(ty.to_token_stream(), name, args)?;
             let mut head = lighter(&mut p, head);
-            // `.bounce.down`, whose parts are properties in Swift.
             while ty == "SymbolEffect"
                 && is_punct(p.peek(), '.')
                 && let Some(part) = ident(p.look(1)).map(renamed)
@@ -1872,7 +1818,6 @@ pub fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStrea
             let tail = rust(rest.tokens[rest.at.min(rest.tokens.len())..].iter().cloned().collect())?;
             Ok(quote!(#value #tail))
         }
-        // An editor is about to show what `.` can be.
         (Some(T::Punct(p)), None) if p.as_char() == '.' && check::in_editor() => {
             let ty = dot.map(|ty| Ident::new(ty, p.span()));
             Ok(quote!(#ty::))
@@ -1882,16 +1827,13 @@ pub fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStrea
             let tail = rust(tokens[1..].iter().cloned().collect())?;
             Ok(quote!(#head #tail))
         }
-        // `[.blue, .red]`
         (Some(T::Group(g)), None) if g.delimiter() == Delimiter::Bracket => {
             let items = arguments(g.stream()).into_iter().map(|a| argument(a.value, dot)).collect::<Result<Vec<_>>>()?;
-            // `.redacted(reason: [])`
             if dot == Some("RedactionReasons") {
                 return Ok(quote!(<RedactionReasons as ::core::iter::FromIterator<RedactionReasons>>::from_iter([#(#items),*])));
             }
             Ok(quote!([#(#items),*]))
         }
-        // `if x { .blue } else { .red }`
         (Some(T::Ident(i)), _) if i == "if" => branches(tokens, dot),
         (Some(T::Ident(i)), Some(T::Group(g))) if is_type_name(i) && !is_rust_constructor(i) && !has_fields(g) && !is_bare_layout(i, g) => {
             let mut p = Parser { tokens, at: 0 };
@@ -1908,7 +1850,6 @@ fn names_in(ts: TokenStream, ty: &str) -> TokenStream {
     let mut out = TokenStream::new();
     for (i, t) in tokens.iter().enumerate() {
         match t {
-            // The dot of a name, and not one of a range.
             T::Punct(p) if p.as_char() == '.' && ident(tokens.get(i + 1)).is_some() => {}
             T::Ident(name) if i > 0 && is_punct(tokens.get(i - 1), '.') => {
                 let (ty, name) = (Ident::new(ty, name.span()), Ident::new(&snake(&name.to_string()).to_uppercase(), name.span()));
@@ -1987,7 +1928,6 @@ fn interpolate(l: &Literal, translate: bool) -> Result<TokenStream> {
                 if value.is_empty() {
                     return Err(Error::new(l.span(), "put a value between the braces"));
                 }
-                // Mostly plain Rust, but also `{Image(systemName: \"star\")}`.
                 values.push(argument(respan(value, l.span()), None)?);
                 specs.push(format!("{{{spec}}}"));
                 format.push_str(&format!("{{{spec}}}"));
@@ -2020,7 +1960,6 @@ fn interpolate(l: &Literal, translate: bool) -> Result<TokenStream> {
 /// Separates `:.2` from the expression before it, ignoring `::`.
 fn split_spec(code: &str) -> (&str, &str) {
     let b = code.as_bytes();
-    // `{Image(systemName: "star")}` has none.
     let (mut depth, mut quoted) = (0, false);
     let outside: Vec<bool> = b
         .iter()
@@ -2065,7 +2004,6 @@ fn rust(ts: TokenStream) -> Result<TokenStream> {
                 }
                 let Some(name) = ident(p.peek()).cloned() else { return Err(Error::new(d.span(), "expected a name after `$`")) };
                 p.at += 1;
-                // `$user.name` leads to a field, `$name.animation()` calls a method.
                 let mut path = Vec::new();
                 while is_punct(p.peek(), '.')
                     && let Some(field) = ident(p.look(1)).cloned()
@@ -2094,7 +2032,6 @@ fn rust(ts: TokenStream) -> Result<TokenStream> {
                 match p.group(Delimiter::Brace) {
                     Some(b) => {
                         let body = rust(b.stream())?;
-                        // `completion: { .. }`
                         if p.word("completion") && is_punct(p.look(1), ':') {
                             p.at += 2;
                             let done = action(brace(&mut p, "what to do at the end")?.stream(), "")?;
@@ -2107,7 +2044,6 @@ fn rust(ts: TokenStream) -> Result<TokenStream> {
                 }
             }
             T::Ident(i) if is_punct(p.peek(), '.') => match static_member(i, &mut p)? {
-                // `Color.red.ignoresSafeArea()`
                 Some(ts) => out.extend(postfix(&mut p, ts)?),
                 None => out.extend([t]),
             },

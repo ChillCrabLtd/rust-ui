@@ -18,7 +18,6 @@ use syn::Error;
 /// no parentheses takes anything.
 #[rustfmt::skip]
 const KNOWN: &[&str] = &[
-    // Views
     "AngularGradient(colors:center:startAngle:endAngle:angle:)", "AnyLayout(_:)", "AnyView(_:)", "AsyncImage(url:request:scale:transaction:)", "Button(_:systemImage:image:role:action:)",
     "Canvas(_:)", "Capsule()", "Chart", "Circle()", "Color(_:red:green:blue:opacity:)", "ColorPicker(_:selection:supportsOpacity:)",
     "ContentUnavailableView(_:systemImage:image:description:)", "ControlGroup()", "Coordinate(latitude:longitude:)", "CubicKeyframe(_:duration:)", "Date(_:_:_:)",
@@ -39,15 +38,12 @@ const KNOWN: &[&str] = &[
     "TimelineView(_:)", "Toggle(_:isOn:)", "ToolbarItem(placement:)", "ToolbarSpacer(_:placement:)",
     "UnevenRoundedRectangle(topLeadingRadius:bottomLeadingRadius:bottomTrailingRadius:topTrailingRadius:)", "VStack(alignment:spacing:)",
     "ViewThatFits(in:)", "ZStack(alignment:)", "ZoomView(in:)",
-    // Of charts, which name all they have.
     "AreaMark", "AttributedString(_:markdown:)", "BarMark", "LineMark", "LineStyle(pattern:color:)", "OutlineGroup(_:children:)", "PointMark", "RuleMark", "SectorMark", "UrlRequest(url:cachePolicy:timeout:)",
-    // Constants with arguments
     "Animation.bouncy(duration:)", "Animation.easeIn(duration:)", "Animation.easeInOut(duration:)", "Animation.easeOut(duration:)",
     "Animation.linear(duration:)", "Animation.smooth(duration:)", "Animation.snappy(duration:)",
     "Animation.spring(response:dampingFraction:duration:bounce:)", "Font.custom(_:size:fixedSize:relativeTo:)", "Font.system(_:size:weight:design:)", "ButtonBorderShape.roundedRectangle(radius:)", "GlassOutline.rect(cornerRadius:)", "GridItem.adaptive(minimum:)", "GridItem.fixed(_:)",
     "Transition.asymmetric(insertion:removal:)", "Transition.move(edge:)", "Transition.offset(x:y:)", "Transition.push(from:)",
     "Transition.scale(scale:anchor:)",
-    // Modifiers
     ".accessibilityAction(_:named:)", ".accessibilityAddTraits(_:)", ".accessibilityElement(children:)", ".accessibilityFocused(_:equals:)",
     ".accessibilityHidden(_:)", ".accessibilityHint(_:)", ".accessibilityIdentifier(_:)", ".accessibilityLabel(_:)", ".accessibilityRemoveTraits(_:)",
     ".accessibilitySortPriority(_:)", ".accessibilityValue(_:)", ".alert(_:isPresented:message:buttons:)", ".allowsHitTesting(_:)",
@@ -102,8 +98,6 @@ const CONTAINERS: &[&str] = &[
     "ZStack",
 ];
 
-// Reporting
-
 thread_local! {
     static FOUND: RefCell<Vec<Error>> = const { RefCell::new(Vec::new()) };
 }
@@ -130,11 +124,8 @@ pub fn wrong(e: Error) -> TokenStream {
         let (span, message) = (e.span(), e.to_string());
         quote_spanned!(span=> ::core::compile_error!(#message))
     });
-    // Usually there is one.
     all.reduce(|a, b| quote_spanned!(Span::call_site()=> { #a; #b })).unwrap_or_default()
 }
-
-// Names
 
 /// The closest of `names`, if `name` looks like a mistyped version of it.
 pub fn nearest<'a>(name: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
@@ -177,13 +168,10 @@ pub fn needs_braces(view: &str) -> bool {
     CONTAINERS.contains(&view)
 }
 
-// Arguments
-
 /// Puts right how the arguments of something known are written.
 pub fn arguments(callee: &str, args: Vec<Arg>) -> Vec<Arg> {
     let Some((name, labels)) = known(callee).and_then(|k| Some((k, k.split_once('(')?.1))) else { return args };
     let labels: Vec<&str> = labels.trim_end_matches(')').split_terminator(':').collect();
-    // As in plain Rust, `.offset(4, 8)` is fine, unless methods set them all.
     let plain = args.iter().all(|a| a.label.is_none()) && labels.iter().any(|l| name.starts_with('.') || !is_setter(callee, &snake(l)));
     let call = Call { name, labels, plain };
     let mut out: Vec<Arg> = Vec::new();
@@ -191,7 +179,6 @@ pub fn arguments(callee: &str, args: Vec<Arg>) -> Vec<Arg> {
         call.add(a, &mut out);
     }
     for (i, a) in out.iter().enumerate() {
-        // `for: .navigationBar, .tabBar` names several bars.
         if name.starts_with(".toolbar") && a.label.is_none() && i > 1 {
             continue;
         }
@@ -230,7 +217,6 @@ impl Call {
 
     fn add(&self, mut a: Arg, out: &mut Vec<Arg>) {
         let tokens: Vec<T> = a.value.clone().into_iter().collect();
-        // `spacing 16` and `spacing = 16`
         if a.label.is_none()
             && let Some(word) = ident(tokens.first())
             && let Some(label) = self.nearest(&word.to_string())
@@ -240,7 +226,6 @@ impl Call {
             report(word.span(), format!("`{word}` needs a colon: `{label}: {}`", sample(&rest)));
             return self.add(Arg { label: Some(Ident::new(label, word.span())), value: rest }, out);
         }
-        // `alignment: .leading spacing: 8`
         let label_at = |i: usize| {
             let single = is_punct(tokens.get(i + 1), ':') && !is_punct(tokens.get(i + 2), ':');
             ident(tokens.get(i)).filter(|l| single && self.has(&l.to_string()) && !matches!(&tokens[i - 1], T::Punct(_)))
@@ -256,7 +241,6 @@ impl Call {
                 let e = Error::new(l.span(), format!("`{l}:` needs a value"));
                 a.value = wrong(e);
             }
-            // `isOn: true`
             Some(l) if ["isOn", "isPresented", "selection", "text"].iter().any(|b| l == b) && self.has(&l.to_string()) => {
                 let is_fixed = matches!(&tokens[..], [T::Literal(_)]) || matches!(&tokens[..], [T::Ident(i)] if i == "true" || i == "false");
                 if is_fixed {
@@ -307,7 +291,6 @@ impl Call {
 /// Where the value starts if a word before it can only be a label.
 fn missing_colon(tokens: &[T], takes_any: bool) -> Option<usize> {
     match tokens.get(1)? {
-        // `alignment .leading`
         T::Punct(p) if p.as_char() == '.' => (!takes_any).then_some(1),
         T::Literal(_) => Some(1),
         T::Ident(i) if i != "as" => Some(1),
@@ -327,8 +310,6 @@ fn sample(value: &TokenStream) -> String {
     }
     if out.len() <= 30 { out } else { "..".into() }
 }
-
-// Fields
 
 /// The attributes of the fields of a view.
 const WRAPPERS: &[&str] = &[
@@ -387,8 +368,6 @@ pub fn labels(name: &Ident, generics: &syn::Generics, params: &[&Ident]) -> Toke
         }
     }
 }
-
-// Statements
 
 /// Where the braces after a condition should have been: at a word that cannot
 /// go on with what is before it.

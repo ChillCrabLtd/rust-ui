@@ -46,8 +46,8 @@ use rustui::prelude::*;
 use rustui::{Snapshot, TestApp};
 
 #[test]
-fn it_fits_an_ipad_in_vietnamese() {
-    let device = Snapshot { size: Size::new(820.0, 1180.0), color_scheme: ColorScheme::Dark, locale: Locale("vi"), ..Snapshot::default() };
+fn it_fits_an_ipad_in_german() {
+    let device = Snapshot { size: Size::new(820.0, 1180.0), color_scheme: ColorScheme::Dark, locale: Locale("de"), ..Snapshot::default() };
     let mut app = TestApp::on(device, || ui! { Text("Hello") });
     assert!(app.host.accessibility_audit().is_empty());
 }

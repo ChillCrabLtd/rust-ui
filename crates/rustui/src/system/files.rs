@@ -161,7 +161,6 @@ pub(super) fn show(picker: SystemPicker) -> Close {
                 Box::new(move || msg_send![&*panel, cancel: std::ptr::null::<AnyObject>()])
             }
             SystemPicker::Preview { file, done } => {
-                // In the app that the user has for it.
                 let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
                 let _: bool = msg_send![workspace, openURL: &*super::apple::file_url(&file)];
                 done();
@@ -243,7 +242,6 @@ mod ios {
 
         unsafe impl NSObjectProtocol for Documents {}
 
-        // UIDocumentPickerDelegate
         impl Documents {
             #[unsafe(method(documentPicker:didPickDocumentsAtURLs:))]
             fn picked(&self, _: &UIViewController, urls: &NSArray<NSURL>) {
@@ -284,7 +282,6 @@ mod ios {
 
         unsafe impl NSObjectProtocol for Preview {}
 
-        // QLPreviewControllerDataSource and QLPreviewControllerDelegate
         impl Preview {
             #[unsafe(method(numberOfPreviewItemsInPreviewController:))]
             fn count(&self, _: &UIViewController) -> isize {

@@ -151,7 +151,6 @@ pub struct Pies {
 
 impl View for Pies {
     fn body(self) -> impl View {
-        // The slice that has the finger: the first whose sum goes past it.
         let mut sum = 0.0;
         let chosen = self.angle.get().and_then(|a| {
             tea(0).into_iter().find(|s| {

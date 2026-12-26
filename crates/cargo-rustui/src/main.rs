@@ -52,7 +52,7 @@ Options of snapshot and preview, which take several values with commas:
                          ipad-landscape, or in points, such as 300x200
       --scheme <schemes> light, dark
       --text-size <s>    From xSmall to xxxLarge, accessibility1 to 5
-      --language <l>     Such as en,vi
+      --language <l>     Such as en,de
       --do <steps>       What to do before, such as 'tap \"Add\"; scroll down'.
                          There are: tap, hold, type, return, delete, scroll,
                          scroll to, back, wait, wait for, expect
@@ -110,7 +110,6 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Vec<String>) -> Result<()> {
-    // Cargo passes the name of the subcommand along.
     let mut args = args.into_iter().peekable();
     args.next_if(|a| a == "rustui");
     let command = args.next().unwrap_or_default();
@@ -190,7 +189,6 @@ pub fn cargo() -> Command {
 /// Starts a `cargo build` for one crate target.
 pub fn build(app: &App, o: &Options, triple: Option<&str>, kind: &[&str]) -> Command {
     let mut c = cargo();
-    // For iOS the linker is told about the app.
     let command = if o.hot.is_some() || triple == Some(ios::TRIPLE) { "rustc" } else { "build" };
     c.args([command, "--package", &app.package]).args(kind);
     if let Some(triple) = triple {

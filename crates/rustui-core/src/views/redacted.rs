@@ -95,7 +95,6 @@ impl Bars {
                 }
                 left -= fits;
                 if left > 0 {
-                    // What goes on in the next line fills this one.
                     line.iter_mut().rev().take(1).for_each(|l| l.2 = width);
                     *x = width;
                     if number >= most {

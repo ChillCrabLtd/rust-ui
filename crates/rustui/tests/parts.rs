@@ -90,8 +90,6 @@ fn mark(number: usize) -> impl View {
     Color::rgb(number as f32 / 1000.0, 0.25, 0.5).frame(Frame::new().width(20).height(20))
 }
 
-// Lists
-
 #[test]
 fn a_swiped_row_shows_its_actions_and_runs_them() {
     let log: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -152,21 +150,18 @@ fn rows_are_deleted_and_moved() {
     app.wait(1.0);
     assert_eq!(items.get(), [1, 3, 4, 5]);
 
-    // The very next touch counts, although a row was open until now.
     app.tap(360.0, 84.0);
     let (first, third) = (app.place(1).center().y, app.place(4).center().y);
     app.drag((355.0, first), (0.0, third - first + 5.0));
     assert_eq!(items.get(), [3, 4, 1, 5]);
     assert_eq!(app.place(1).center().y, third, "the row rests where it was dropped");
 
-    // In edit mode the red button only opens the row.
     app.tap(48.0, first);
     assert_eq!(items.get().len(), 4);
     app.tap(365.0, first);
     app.wait(1.0);
     assert_eq!(items.get(), [4, 1, 5]);
 
-    // Holding a row moves it without edit mode.
     app.tap(360.0, 84.0);
     let (from, to) = (app.place(4).center().y, app.place(5).center().y + 5.0);
     app.host.pointer_down(Point::new(200.0, from), app.time);
@@ -239,7 +234,6 @@ fn headers_of_plain_lists_stay_in_sight() {
     let top = app.place(100).y0;
     assert!((62.0..90.0).contains(&top), "{top}");
     let gap = |app: &mut App| app.place(101).y0 - app.place(100).y0;
-    // The next header pushes the first one out.
     app.wheel(1080.0 + 42.33 + 22.0 + 22.0 - 500.0 - 20.0);
     assert!((gap(&mut app) - 42.33).abs() < 0.5, "{}", gap(&mut app));
     assert!(app.place(100).y0 < top);
@@ -303,8 +297,6 @@ fn a_view_that_goes_away_under_a_finger_is_left_alone() {
     assert_eq!(taps.get(), 0);
 }
 
-// Navigation
-
 #[test]
 fn a_path_opens_and_closes_pages() {
     let path = State::new(NavigationPath::new());
@@ -334,7 +326,6 @@ fn a_path_opens_and_closes_pages() {
     path.update(NavigationPath::clear);
     app.settle();
     assert!(app.shows(1), "back to the start in one go");
-    // One that is not known is not a reason to crash.
     path.update(|p| p.append(1.5));
     app.settle();
     assert!(!app.shows(1));
@@ -371,8 +362,6 @@ fn a_page_can_follow_a_value() {
     assert!(app.shows(1));
 }
 
-// Presentation
-
 #[test]
 fn a_sheet_is_dragged_between_its_detents_and_away() {
     let (open, detent, dismissed) = (State::new(false), State::new(PresentationDetent::Medium), State::new(0));
@@ -386,7 +375,6 @@ fn a_sheet_is_dragged_between_its_detents_and_away() {
     open.set(true);
     app.settle();
     let medium = app.place(5).y0;
-    // Scrolling up at the top makes room first.
     app.drag((200.0, 600.0), (0.0, -250.0));
     assert_eq!(detent.get(), PresentationDetent::Large);
     let large = app.place(5).y0;
@@ -461,7 +449,6 @@ fn choosing_in_a_submenu_closes_all_menus() {
     assert_eq!(panes.len(), 2);
     assert!(panes[0].width() < menu.width(), "the menu steps back");
     assert_eq!(chosen.get(), 0);
-    // A title, a line and two rows.
     assert!((panes[1].height() - (10.0 + 42.0 + 21.0 + 84.0 + 10.0)).abs() < 0.1);
     app.tap(panes[1].center().x, panes[1].y1 - 31.0);
     assert_eq!(chosen.get(), 2);
@@ -500,8 +487,6 @@ fn pages_are_swiped_one_at_a_time() {
     assert_eq!(app.place(1).center().x, 201.0);
 }
 
-// Controls
-
 #[test]
 fn numbers_of_any_type_have_steps() {
     let (count, level, edits) = (State::new(4_u8), State::new(0.0_f32), Rc::new(RefCell::new(Vec::new())));
@@ -517,7 +502,6 @@ fn numbers_of_any_type_have_steps() {
     assert_eq!(count.get(), 6, "it stops at the end of the range");
     app.tap(330.0, y);
     assert_eq!(count.get(), 4);
-    // Half of what the thumb leaves of the width, and a little.
     app.drag((18.0, y + 31.0), (182.0 + 20.0, 0.0));
     assert_eq!(level.get(), 5.0);
     assert_eq!(*edits.borrow(), [true, false]);
@@ -588,8 +572,6 @@ fn days_and_months_go_round() {
 fn a_wheel_turns_back_from_what_is_not_there() {
     let date = State::new(Date(2023, 2, 28));
     let mut app = wheels(date, DatePickerComponents::DATE, Date(2023, 3, 15).at(23, 59));
-    // The 30th of February leads to the 28th, where it was: nothing changes, and
-    // still the wheel must not stay there.
     turn(&mut app, DAY, 2.0);
     assert_eq!(date.get(), Date(2023, 2, 28));
     turn(&mut app, DAY, -1.0);
@@ -598,11 +580,9 @@ fn a_wheel_turns_back_from_what_is_not_there() {
     assert_eq!(date.get(), Date(2023, 3, 15).at(23, 59), "the limit");
     turn(&mut app, DAY, -5.0);
     assert_eq!(date.get(), Date(2023, 3, 10).at(23, 59));
-    // What cannot be chosen is pale: 28, 29, 30 and 31 are before the 1st here.
     turn(&mut app, DAY, -9.0);
     let pale = |app: &mut App| {
         let of = |op: &DrawOp| if let DrawOp::Glyphs { color, transform, .. } = op { Some((color[3], transform.as_coeffs())) } else { None };
-        // Those of the days, beside the band.
         let beside = |(alpha, [_, _, _, d, x, _]): &(f32, [f64; 6])| (190.0..235.0).contains(x) && *d < 0.99 && *alpha < 0.1;
         app.ops().iter().filter_map(of).filter(beside).count()
     };
@@ -644,8 +624,6 @@ fn a_date_is_picked_from_the_calendar_within_its_limits() {
         let picker = DatePicker("", date).range(Date(2026, 9, 10)..=Date(2026, 10, 20)).displayed_components(DatePickerComponents::DATE);
         picker.date_picker_style(DatePickerStyle::Graphical).frame(Frame::new().width(350))
     });
-    // English weeks start on Sunday: the 16th is the fourth day of the third
-    // week. A day is 50 points wide and high.
     let top = 451.0 - (88.33 + 250.0) / 2.0;
     let day = |column: f64, week: f64| (26.0 + 50.0 * column + 25.0, top + 88.33 + 50.0 * week + 25.0);
     let (x, y) = day(5.0, 2.0);
@@ -654,14 +632,11 @@ fn a_date_is_picked_from_the_calendar_within_its_limits() {
     let (x, y) = day(2.0, 1.0);
     app.tap(x, y);
     assert_eq!(date.get().day(), 18, "the 8th is too early");
-    // On to October, which starts on a Thursday.
     app.tap(26.0 + 350.0 - 15.0, top + 34.8);
     let (x, y) = day(4.0, 0.0);
     app.tap(x, y);
     assert_eq!(date.get(), Date(2026, 10, 1).at(9, 30));
 }
-
-// Scrolling
 
 #[test]
 fn code_scrolls_to_rows_that_were_never_built() {
@@ -685,7 +660,6 @@ fn code_scrolls_to_rows_that_were_never_built() {
     assert!(!app.shows(120), "it is on its way");
     app.settle();
     assert!((app.place(120).center().y - 451.0).abs() < 1.0);
-    // Already visible: nothing moves.
     let before = app.place(121);
     proxy.scroll_to(121, None);
     app.settle();
@@ -724,8 +698,6 @@ fn scrolling_stops_at_pages_and_views() {
     assert_eq!(app.place(102).center().x, 30.0 + 75.0);
 }
 
-// Layout
-
 #[test]
 fn a_grid_lines_up_its_columns() {
     let mut app = App::new(|| {
@@ -734,7 +706,6 @@ fn a_grid_lines_up_its_columns() {
         Grid(rows).alignment(Alignment::TOP_LEADING).horizontal_spacing(10).vertical_spacing(5)
     });
     let at = [1, 2, 3, 4, 5].map(|i| app.place(i));
-    // The last row is 10 wider than the first two columns, which share that.
     assert_eq!((at[1].x0 - at[0].x0, at[3].x0 - at[2].x0), (75.0, 75.0));
     assert_eq!((at[2].y0 - at[0].y0, at[4].y0 - at[2].y0), (25.0, 25.0));
 }

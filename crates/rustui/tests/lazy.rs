@@ -95,7 +95,6 @@ fn rows_of_any_height_are_built_as_they_come_into_view() {
     let mut h = show(|| uneven_stack(3000));
     assert!(built().len() < 60);
     check(&rows(&mut h), 3000, 6.0, uneven);
-    // Down in small steps: no row is built twice, and few at a time.
     let mut all = Vec::new();
     for _ in 0..200 {
         let before = rows(&mut h);
@@ -118,7 +117,6 @@ fn rows_of_any_height_are_built_as_they_come_into_view() {
 #[test]
 fn nothing_jumps_on_the_way_up_through_rows_never_seen() {
     let mut h = show(|| uneven_stack(3000));
-    // Far down at once, so that everything above is an estimate.
     wheel(&mut h, 60_000.0);
     settle(&mut h);
     built();
@@ -134,7 +132,6 @@ fn nothing_jumps_on_the_way_up_through_rows_never_seen() {
         let after = rows(&mut h);
         let (id, was) = before[0];
         let is = after.iter().find(|r| r.0 == id).expect("the first row moves down").1;
-        // The last step stops at the top.
         let moved = is.y0 - was.y0;
         assert!((moved - 53.0).abs() < 1e-6 || after[0].0 == 0 && moved <= 53.0, "moved by {moved} at row {id}");
     }
@@ -171,7 +168,6 @@ fn rows_change_size_and_the_rest_makes_room() {
     tap(&mut h, third.center());
     let after = rows(&mut h);
     check(&after, 1000, 0.0, |i| if i == 2 { 150.0 } else { 50.0 });
-    // Its state is still there after it was out of sight.
     wheel(&mut h, 20_000.0);
     settle(&mut h);
     assert!(rows(&mut h)[0].0 > 300);
@@ -267,7 +263,6 @@ fn lists_take_sections_apart() {
     });
     assert!(built().len() < 40);
     let top = rows(&mut h);
-    // 35 above, then 60 for the row itself, then 17.67 and the 42.33 of the header.
     assert_eq!((top[0].1.y0.round(), top[1].1.y0.round()), (62.0 + 35.0 + 15.0, 62.0 + 35.0 + 60.0 + 60.0 + 15.0));
     for _ in 0..80 {
         wheel(&mut h, 1000.0);
@@ -295,7 +290,6 @@ fn grids_and_horizontal_stacks_are_lazy_too() {
     wheel(&mut h, 9000.0);
     settle(&mut h);
     let cells = rows(&mut h);
-    // Four columns, whose cells share the height of the tallest.
     let line: Vec<f64> = cells.iter().filter(|c| c.0 / 4 == cells[8].0 / 4).map(|c| c.1.x0.round()).collect();
     assert_eq!(line, [0.0, 102.0, 203.0, 305.0].map(|x: f64| x));
     built();
@@ -348,7 +342,6 @@ fn a_chat_starts_at_its_end_and_stays_there() {
     let end = bottom(&mut h);
     assert_eq!(end.0, 1999, "the last row is there at once");
 
-    // More at the end moves the rest up, also in an animation.
     items.update(|i| i.push(2000));
     settle(&mut h);
     assert_eq!(bottom(&mut h), (2000, end.1));
@@ -360,7 +353,6 @@ fn a_chat_starts_at_its_end_and_stays_there() {
     settle(&mut h);
     assert_eq!(bottom(&mut h), (2001, end.1));
 
-    // So does the keyboard.
     h.set_keyboard_height(300.0);
     settle(&mut h);
     let raised = bottom(&mut h);
@@ -368,7 +360,6 @@ fn a_chat_starts_at_its_end_and_stays_there() {
     h.set_keyboard_height(0.0);
     settle(&mut h);
 
-    // Whoever reads further up is left alone.
     wheel(&mut h, -900.0);
     settle(&mut h);
     let reading = rows(&mut h);

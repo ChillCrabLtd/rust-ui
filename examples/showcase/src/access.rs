@@ -52,7 +52,7 @@ impl View for VoiceOverScreen {
                     HStack(spacing: 12) {
                         Image(systemName: "person.fill")
                         VStack(alignment: .leading) {
-                            Text("Lan Anh").font(.headline)
+                            Text("Laura Hill").font(.headline)
                             Text("Designer").font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -167,12 +167,12 @@ impl View for Contact {
         ui! {
             if self.size.is_accessibility_size() {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Lan Anh")
+                    Text("Laura Hill")
                     Button("Call") {}.buttonStyle(.bordered)
                 }
             } else {
                 HStack {
-                    Text("Lan Anh")
+                    Text("Laura Hill")
                     Spacer()
                     Button("Call") {}.buttonStyle(.bordered)
                 }
@@ -336,7 +336,7 @@ impl View for DirectionScreen {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack(spacing: 10) {
                             Image(systemName: "list.bullet")
-                            Text("مرحبا بالعالم").font(.headline)
+                            Text("Hello, world").font(.headline)
                             Spacer()
                             Image(systemName: "chevron.forward").foregroundStyle(.secondary)
                         }
@@ -368,7 +368,7 @@ impl View for FormatScreen {
     fn body(self) -> impl View {
         ui! {
             Form {
-                for (language, name) in [("en-US", "English"), ("vi", "Tiếng Việt"), ("de", "Deutsch"), ("hi", "हिन्दी"), ("ar", "العربية")] {
+                for (language, name) in [("en-US", "English"), ("vi", "Vietnamese"), ("de", "German"), ("hi", "Hindi"), ("ar", "Arabic")] {
                     Section(name.to_string()) { Formats().environment(Locale(language)) }
                 }
             }

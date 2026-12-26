@@ -54,7 +54,6 @@ impl SymbolEffect {
         match self.0 {
             Kind::Bounce { down } => {
                 let e = bounce(t);
-                // On the way back from below it goes a little further.
                 let scale = if down { 1.0 - 0.25 * if e < 0.0 { 1.21 * e } else { e } } else { 1.0 + 0.25 * e };
                 Shown { scale, ..Shown::REST }
             }
@@ -69,7 +68,6 @@ impl SymbolEffect {
             Kind::Bounce { .. } => None,
             Kind::Pulse => stop.is_none_or(|s| t < s).then(|| Shown { opacity: pulse(t), ..Shown::REST }),
             Kind::Rotate { back } => {
-                // One turn to gain speed, and one to lose it.
                 let gain = |t: f64| cubic_bezier(0.34, 0.01, 0.88, 0.83, (t / SLOW_TURN).clamp(0.0, 1.0));
                 let turns = match stop {
                     Some(s) if t >= s + SLOW_TURN => return None,
@@ -203,7 +201,6 @@ impl EffectState {
             }
             return shown;
         }
-        // Each change waits until the movement for the one before is over.
         while self.done.get() < self.asked.get() {
             let start = self.start.get().unwrap_or(now);
             if now - start < effect.duration() {
@@ -226,7 +223,6 @@ impl Element for EffectEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let Some(shown) = self.state.shown(self.effect) else { return n.paint_children(cx) };
         cx.animating = true;
-        // Without motion there is still the pulse.
         let shown = if self.still { Shown { opacity: shown.opacity, ..Shown::REST } } else { shown };
         let middle = cx.bounds().center().to_vec2();
         let place = Affine::translate(middle) * Affine::rotate(shown.turns * std::f64::consts::TAU) * Affine::scale(shown.scale) * Affine::translate(-middle);
@@ -268,7 +264,6 @@ mod tests {
             near(turning(t, None).unwrap(), degrees, 2.0);
         }
         near(turning(3.5, None).unwrap(), 180.0, 0.1);
-        // It was told to stop in its second turn, and took one more.
         assert_eq!(SymbolEffect::ROTATE.end_of_cycle(3.53), 4.5);
         near(turning(4.5 + 2.5 - 1.01, Some(4.5)).unwrap(), 360.0 - 88.7, 2.0);
         assert_eq!(turning(7.0, Some(4.5)), None);

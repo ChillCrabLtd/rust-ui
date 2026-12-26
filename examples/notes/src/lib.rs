@@ -210,9 +210,7 @@ impl View for NotePage {
                         self.chosen = None;
                     }
                 }
-                // A new note is there to be written.
                 .onAppear { if self.is_empty() { self.writing = true } }
-                // Saves when typing pauses, and when there may be no other chance.
                 .task(id: text) {
                     sleep(Duration::from_millis(500)).await;
                     if !self.is_empty() { self.notes.save(&self.id) }

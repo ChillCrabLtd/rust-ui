@@ -99,7 +99,6 @@ impl Page {
         }
     }
     pub async fn call_javascript(&self, page: &WebPage, body: &str) -> Result<String, String> {
-        // JSON says the same for every type, and `undefined` is nothing.
         let code = format!("const result = await (async () => {{ {body}\n }})(); return JSON.stringify(result === undefined ? null : result);");
         with_checked_continuation(|done| {
             let answer = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
@@ -192,7 +191,6 @@ define_class!(
         }
     }
 
-    // WKNavigationDelegate
     impl Observer {
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn started(&self, _: &WKWebView, _: Option<&NSObject>) {
@@ -224,7 +222,6 @@ impl Observer {
         unsafe { msg_send![super(this), init] }
     }
     fn failed(&self, error: &NSError) {
-        // NSURLErrorCancelled: another address took its place.
         if error.code() != -999 {
             self.ivars().error.set(Some(error.localizedDescription().to_string()));
         }

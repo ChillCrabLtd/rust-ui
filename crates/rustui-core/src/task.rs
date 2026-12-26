@@ -121,7 +121,6 @@ impl Task {
     }
     /// Drops the work where it is waiting. Does nothing once it is finished.
     pub fn cancel(&self) {
-        // Dropped outside the borrow, as its destructor may start or stop others.
         let _dropped = TASKS.with_borrow_mut(|t| t.remove(&self.id));
     }
 }
@@ -139,7 +138,6 @@ fn poll(id: u64) {
             t.remove(&id);
             Some(work)
         }
-        // Unless it was cancelled from within.
         Poll::Pending => match t.get_mut(&id) {
             Some(place) => place.replace(work),
             None => Some(work),
@@ -151,7 +149,6 @@ fn poll(id: u64) {
 pub(crate) struct Tied(pub Task);
 impl Drop for Tied {
     fn drop(&mut self) {
-        // The thread may be ending, and its tasks with it.
         let _dropped = TASKS.try_with(|t| t.borrow_mut().remove(&self.0.id));
     }
 }

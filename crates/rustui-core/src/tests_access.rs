@@ -189,7 +189,6 @@ Group ""
     act(&mut h, "Volume", AccessibilityAction::Adjust(AccessibilityAdjustmentDirection::Increment)).unwrap();
     act(&mut h, "Increment", AccessibilityAction::Activate).unwrap();
     act(&mut h, "Small", AccessibilityAction::Activate).unwrap();
-    // Without a frame in between, as VoiceOver reads the new value at once.
     let after = r#""Wi-Fi" [IS_BUTTON IS_TOGGLE] value="0"
 "Volume" [] value="50%"
 "Guests, Decrement" [IS_BUTTON] value="3" id="Decrement"
@@ -210,7 +209,6 @@ fn a_row_with_one_thing_in_it_is_as_large_as_the_row() {
     assert_eq!((frame("Wi-Fi").width(), frame("Wi-Fi").height().round()), (368.0, 54.0));
     assert_eq!(frame("Text").width(), 368.0);
     assert!(frame("Two").width() < 100.0);
-    // A touch goes to the switch.
     assert!(tree.element("Wi-Fi").unwrap().point.unwrap().x > 300.0);
     assert!(tree.element("Values").unwrap().traits.contains(AccessibilityTraits::IS_HEADER));
 }
@@ -427,7 +425,6 @@ Scroll ""
 "Inside" [IS_STATIC_TEXT]"#;
     assert_eq!(read(&mut h), page);
     assert_ne!(h.accessibility().screen, first);
-    // Scrubbing with two fingers goes back.
     act(&mut h, "Inside", AccessibilityAction::Escape).unwrap();
     for i in 0..60 {
         h.frame(1.0 + f64::from(i) / 60.0);
@@ -517,7 +514,6 @@ fn custom_actions_run() {
 fn lists_scroll_by_page_and_to_what_is_not_visible() {
     let mut h = host(|| List(ForEach(0..200, |i| Text(format!("Row {i}")))));
     let labels = |h: &mut Host| h.accessibility().elements().iter().map(|e| e.label.clone()).collect::<Vec<_>>();
-    // Some rows past the visible ones are there to go on to.
     let last = labels(&mut h).last().unwrap().clone();
     assert!(h.accessibility().element(&last).unwrap().frame.y0 > 800.0);
     act(&mut h, &last, AccessibilityAction::ScrollToVisible).unwrap();
@@ -529,7 +525,6 @@ fn lists_scroll_by_page_and_to_what_is_not_visible() {
     assert_ne!(labels(&mut h).last().unwrap(), &last);
     let said = act(&mut h, &last, AccessibilityAction::ScrollPage(None, true)).unwrap();
     assert!(said.starts_with("Page 3 of 1"), "{said}");
-    // There is nothing to the side of it.
     assert_eq!(act(&mut h, &last, AccessibilityAction::ScrollPage(Some(Axis::Horizontal), true)), None);
 }
 
@@ -590,7 +585,6 @@ fn items_of_a_bar_are_as_large_as_their_glass() {
     for (name, count) in [("Add", "1"), ("Edit", "2")] {
         let frame = h.accessibility().element(name).unwrap().frame;
         assert!(frame.width() >= 40.0 && frame.height() == 44.0, "{frame:?}");
-        // Beside the icon, but on the glass.
         let corner = Point::new(frame.x0 + 4.0, frame.y0 + 8.0);
         h.pointer_down(corner, 1.0);
         h.pointer_up(corner, 1.1);
@@ -598,8 +592,6 @@ fn items_of_a_bar_are_as_large_as_their_glass() {
         assert_eq!(h.accessibility().element("n").unwrap().label, count);
     }
 }
-
-// Settings of the system
 
 fn host_with<V: View>(settings: AccessibilitySettings, root: impl Fn() -> V + 'static) -> Host {
     let mut h = Host::new(root);
@@ -630,7 +622,6 @@ fn text_follows_the_size_the_user_wants() {
         let mut h = sized(size, view);
         assert_eq!(["Body", "Fixed", "Limited", "Set", "At least"].map(|n| (height(&mut h, n) * 3.0).round()), heights, "{size:?}");
     }
-    // It can change while the app runs.
     let mut h = host(view);
     h.set_accessibility_settings(AccessibilitySettings { dynamic_type_size: DynamicTypeSize::XxxLarge, ..Default::default() });
     h.frame(1.0);
@@ -650,7 +641,6 @@ fn rows_grow_with_their_text_but_bars_do_not() {
     for name in ["Edit", "Home"] {
         assert_eq!(height(&mut usual, name), height(&mut large, name), "{name}");
     }
-    // Large titles stop growing before they leave the bar.
     assert_eq!([&mut usual, &mut large].map(|h| (height(h, "Title") * 3.0).round()), [128.0, 151.0]);
 }
 
@@ -734,7 +724,6 @@ fn glass_becomes_opaque_and_stops_stretching() {
         let count = |h: &mut Host, t: f64, f: fn(&DrawOp) -> bool| h.frame(t).0.ops.iter().filter(|op| f(op)).count();
         let clear = count(&mut h, 0.1, |op| matches!(op, DrawOp::Glass(_)));
         let lines = count(&mut h, 0.1, |op| matches!(op, DrawOp::Stroke { .. }));
-        // How wide the text is drawn under a finger.
         h.pointer_down(Point::new(200.0, 400.0), 0.2);
         h.frame(0.2);
         let text = h.frame(0.5).0.ops.iter().find_map(|op| if let DrawOp::Glyphs { transform, .. } = op { Some(transform.as_coeffs()[0]) } else { None });
@@ -781,8 +770,6 @@ fn the_tab_bar_does_not_fold_under_voice_over() {
     assert_eq!((folds(false), folds(true)), (true, false));
 }
 
-// Right to left
-
 fn right_to_left<V: View>(root: impl Fn() -> V + 'static) -> Host {
     host(move || root().environment(LayoutDirection::RightToLeft))
 }
@@ -815,7 +802,6 @@ fn everything_is_the_other_way_round() {
             "{name}: {a:?} and {b:?}"
         );
     }
-    // The same when the language is what decides.
     let mut arabic = Host::new(view);
     arabic.resize(Size::new(400.0, 800.0), Insets::ZERO);
     arabic.locale = crate::resource::Locale("ar");
@@ -868,7 +854,6 @@ fn fingers_move_controls_the_other_way() {
     let at = touch(&mut h, "Toggle");
     drag(&mut h, at, -30.0, 3.0);
     assert_eq!(value(&mut h, "Toggle"), "1");
-    // What is dragged stays under the finger.
     let ball = |h: &mut Host| h.accessibility().element("Ball").unwrap().frame;
     let before = ball(&mut h);
     drag(&mut h, before.center(), 60.0, 5.0);

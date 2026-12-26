@@ -69,18 +69,16 @@ fn each(usual: u64, f: impl Fn(Random)) {
     }
 }
 
-// Layout
-
 const WORDS: [&str; 9] = [
     "",
     "a",
     "Some words that need more than one line",
     "👨‍👩‍👧‍👦 🇻🇳",
-    "العربية",
-    "Tiếng Việt",
+    "\u{627}\u{644}\u{639}\u{631}\u{628}\u{64a}\u{629}",
+    "Ti\u{1ebf}ng Vi\u{1ec7}t",
     "\n\n",
     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-    "日本語",
+    "\u{65e5}\u{672c}\u{8a9e}",
 ];
 
 fn view(r: &mut Random, depth: usize) -> AnyView {
@@ -184,9 +182,8 @@ fn any_layout_can_be_drawn_at_any_size() {
     });
 }
 
-// Typing
-
-const TYPED: [&str; 14] = ["a", " ", "\n", "é", "e\u{301}", "👨‍👩‍👧‍👦", "🇻🇳", "\u{200d}", "عربي", "한", "ngữ", "word another", "\u{0}", "\t"];
+const TYPED: [&str; 14] =
+    ["a", " ", "\n", "é", "e\u{301}", "👨‍👩‍👧‍👦", "🇻🇳", "\u{200d}", "\u{639}\u{631}\u{628}\u{64a}", "\u{d55c}", "ng\u{1eef}", "word another", "\u{0}", "\t"];
 
 fn event(r: &mut Random) -> TextEvent {
     use Motion::*;
@@ -195,7 +192,6 @@ fn event(r: &mut Random) -> TextEvent {
         0..=4 => TextEvent::Insert(r.pick(&TYPED).into()),
         5 => {
             let text = r.pick(&TYPED);
-            // Input methods count in units of their own, and can be wrong.
             let (a, b) = (r.below(text.len() + 2), r.below(text.len() + 2));
             TextEvent::Compose(text.into(), a.min(b)..a.max(b))
         }
@@ -265,8 +261,6 @@ fn touch(host: &mut Host, at: Point, time: f64) {
     host.pointer_down(at, time);
     host.pointer_up(at, time + 0.01);
 }
-
-// Touches
 
 #[view]
 struct Busy {

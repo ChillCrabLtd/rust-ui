@@ -348,12 +348,10 @@ fn every_label_is_tried_here() {
     let known = include_str!("../../rustui-macros/src/check.rs");
     let known = &known[known.find("const KNOWN").unwrap()..known.find("const CONTAINERS").unwrap()];
     let here = include_str!("labels.rs");
-    // Charts are in `content.rs`, maps in a crate of their own, and pictures need files.
     let elsewhere = [".interpolation(_:)", ".renderingMode(_:)", ".mapStyle(_:)", ".foregroundStyle(_:by:)", ".position(x:y:by:)", "LineStyle(pattern:color:)"];
     let mut missing = Vec::new();
     for entry in known.split('"').skip(1).step_by(2).filter(|e| e.contains('(') && !elsewhere.contains(e)) {
         let (name, labels) = entry.trim_end_matches(')').split_once('(').unwrap();
-        // `Animation.bouncy(..)` is written `.bouncy(..)`.
         let name = name.rsplit('.').next().unwrap();
         let calls: Vec<&str> = here.match_indices(&format!("{name}(")).map(|(i, _)| arguments(&here[i + name.len()..])).collect();
         let tried = |label: &str| calls.iter().any(|c| c.contains(&format!("{label}:")));

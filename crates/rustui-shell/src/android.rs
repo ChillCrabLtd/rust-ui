@@ -16,12 +16,12 @@ pub struct SystemInsets {
     pub keyboard: i32,
 }
 
-// Constants of android.view.WindowInsets.Type.
+/// Constants of android.view.WindowInsets.Type.
 const SYSTEM_BARS: i32 = 1 | 2 | 4;
 const IME: i32 = 8;
 const DISPLAY_CUTOUT: i32 = 128;
 
-// Constants of android.view.WindowInsetsController: dark icons on light bars.
+/// Constants of android.view.WindowInsetsController: dark icons on light bars.
 const LIGHT_BARS: i32 = 8 | 16;
 
 /// Reads the current insets; `None` until the window is attached, and before
@@ -60,7 +60,6 @@ pub fn language_tags(app: &AndroidApp) -> Option<String> {
 /// nothing before Android 11.
 pub fn set_bar_icons(app: &AndroidApp, scheme: ColorScheme) {
     let on_ui_thread = app.clone();
-    // Views may only be touched from the thread that created them.
     app.run_on_java_main_thread(Box::new(move || {
         with_window(&on_ui_thread, |env, window| {
             let sig = jni_sig!("()Landroid/view/WindowInsetsController;");
@@ -94,7 +93,6 @@ fn with_activity<T>(app: &AndroidApp, call: impl FnOnce(&mut Env, &JObject) -> j
         call(env, &activity)
     });
     if result.is_err() {
-        // An exception left pending would crash the next JNI call.
         let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
             env.exception_clear();
             Ok(())

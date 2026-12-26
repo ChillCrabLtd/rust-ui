@@ -116,7 +116,6 @@ impl Presented {
         self.owner.set(Scope::current());
         if self.shown.replace(wanted) != wanted {
             self.head_for(if wanted { 1.0 } else { 0.0 }, animation);
-            // The keyboard belongs to what was in front until now.
             set_focus(None);
         }
         wanted || self.progress.get().value().1
@@ -249,14 +248,11 @@ impl SheetState {
     pub fn release(&self, velocity: f64) {
         self.grabbed.set(None);
         if !self.open.shown.get() {
-            // It was closing already, and must not come back.
             return;
         }
         let (top, lowest, bottom) = (self.top(), self.lowest(), self.limits.get().1);
-        // Judged by where the finger was heading, like iOS.
         let end = top + velocity * 0.15;
         if end > lowest + (bottom - lowest) * 0.35 && !self.locked.get() {
-            // Folds the pull into the progress, so that it goes on from here.
             let pulled = self.pulled() / (bottom - lowest).max(1.0);
             self.at.set(Some(Tween::at(top.min(lowest))));
             self.open.progress.set(Tween::at(1.0 - pulled));
@@ -308,7 +304,6 @@ pub(crate) fn build_sheet(cx: &mut BuildCx, cover: bool, binding: Binding<bool>,
     let state = (*cx.local(|| Rc::new(SheetState::new(binding.clone(), cover)))).clone();
     let is_open = state.open.sync(binding.get(), OPEN);
     if state.was_open.replace(is_open) && !is_open {
-        // It opens at its first detent again next time.
         state.chosen.set(None);
         state.at.set(None);
         cx.store.callbacks.extend(on_dismiss);
@@ -372,7 +367,6 @@ pub(crate) fn build_item_sheet<T: Clone + 'static>(
     on_dismiss: Option<Rc<dyn Fn()>>,
     content: impl FnOnce(T) -> AnyView,
 ) {
-    // Still needed while the sheet goes away.
     let last = cx.scope("item", |cx| cx.local(|| RefCell::new(None::<T>)));
     if let Some(value) = item.get() {
         last.replace(Some(value));
@@ -439,7 +433,6 @@ impl SheetEl {
             None if self.beside => {
                 let low = if solid { [0.0; 2] } else { [LOW_CORNER, HINGE_CORNER] };
                 let top = if solid { [HINGE_CORNER, LOW_CORNER] } else { [CORNER; 2] };
-                // The hinge is where text starts.
                 if rtl { [top[1], top[0], low[1], low[0]] } else { [top[0], top[1], low[0], low[1]] }
             }
             None if solid => [CORNER, CORNER, 0.0, 0.0],
@@ -492,18 +485,15 @@ impl Element for SheetEl {
             return self.place_cover(n, size, cx);
         }
         let form = state.form.get();
-        // The keyboard lifts the content, not the sheet.
         let bottom = cx.safe.y1 + cx.keyboard;
         let top = cx.safe.y0.max(if self.beside { FLOAT } else { 10.0 });
         let tall = FORM.height.min(bottom - top);
-        // One in the middle moves up, though.
         let highest = if self.centred { ((size.height - tall) / 2.0).min(cx.safe.y1 - FLOAT - tall).max(top) } else { top };
         let lowest = if form { bottom } else { bottom.min(size.height - FLOAT) };
         let raised = if self.beside { FLOAT } else { 0.0 };
         let mut tops: Vec<_> = state.detents.borrow().iter().map(|d| (d.top(highest, lowest, raised), *d)).collect();
         tops.sort_by(|a, b| a.0.total_cmp(&b.0));
         let same = *state.tops.borrow() == tops && state.limits.get() == (highest, size.height);
-        // Opens at the lowest.
         let chosen = state.chosen.get().filter(|c| tops.iter().any(|t| t.1 == *c)).or(tops.last().map(|t| t.1));
         let rest = tops.iter().find(|t| Some(t.1) == chosen).map_or(highest, |t| t.0);
         state.chosen.set(chosen);
@@ -529,7 +519,6 @@ impl Element for SheetEl {
         self.place_backdrop(n, cx);
         let mut safe = cx.safe.intersect(panel);
         if self.beside && !form {
-            // As high as its detent says, above the space that is there anyway.
             safe.y1 = safe.y1.min(lowest - raised * (1.0 - state.solidity())).max(safe.y0);
         }
         let full = std::mem::replace(&mut cx.full, panel);
@@ -556,7 +545,6 @@ impl Element for SheetEl {
         let shift = self.shift();
         if state.cover {
             return cx.with_transform(Affine::translate((0.0, shift)), |cx| {
-                // Extends below the screen so a spring never uncovers the edge.
                 cx.fill_rect(Rect { y1: panel.y1 + 60.0, ..panel }, self.background);
                 self.paint_all(n, cx);
             });
@@ -747,7 +735,6 @@ primitive!([C: View] Actions<C>, |this, cx| {
     }
     let fields = kids.iter().filter(|k| k.dialog_part() == DialogPart::Field).count();
     let across = kids.len() - fields == 2 && this.layout == ActionLayout::Alert;
-    // The one that cancels is on the left, or at the bottom.
     kids.sort_by_key(|k| match k.dialog_part() {
         DialogPart::Field => 0,
         DialogPart::Cancel if across => 1,
@@ -811,7 +798,6 @@ pub(crate) fn build_alert(cx: &mut BuildCx, binding: Binding<bool>, title: Local
     if !state.sync(binding.get(), Animation::ease_out(0.2)) {
         return;
     }
-    // Large text gets most of the screen, a line for each button, and scrolls.
     let panel = if cx.env.settings.dynamic_type_size.is_accessibility_size() {
         let content = ScrollView(dialog(Some(title), message, actions, ActionLayout::Stacked, false)).frame(Frame::new().max_width(370));
         AnyView::new(GlassPanel(content).padding((Edge::HORIZONTAL, 12.0)))
@@ -866,7 +852,6 @@ impl Element for AlertEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let p = self.state.step(cx).clamp(0.0, 1.0);
         cx.fill_rect(cx.bounds(), [0.0, 0.0, 0.0, (self.dim * p) as f32]);
-        // Shrinks into place when opening, only fades when closing.
         let scale = if self.state.shown.get() { 1.15 - 0.15 * p } else { 1.0 };
         let c = cx.bounds().center().to_vec2();
         cx.push_opacity(p);

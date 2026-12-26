@@ -127,7 +127,6 @@ impl<T> FormattedField<T> {
     }
 }
 component!([T: FormattedValue] FormattedField<T>, |this, cx| {
-    // What was typed since the field got focus.
     let typed = cx.state(None::<String>);
     let focused = cx.scope("focus", |cx| cx.state(false));
     let FormattedField { value, style, placeholder, prompt } = this;
@@ -159,7 +158,6 @@ component!([T: FormattedValue] FormattedField<T>, |this, cx| {
     let field = field.focused(focused).on_change(focused.get(), move |_, now| {
         if !now && typed.get().is_some() {
             typed.set(None);
-            // A price of 9.505 is one of 9.50 now, as that is what it says.
             read(&write());
         }
     });
@@ -208,7 +206,6 @@ component!([] TextField, |this, cx| {
         focused,
         placeholder: ShapedSpan::new(this.placeholder.plain(&env.locale), font),
         color: color.resolve(env.look()),
-        // Searches are on glass.
         faint: if this.height.is_some() { super::presentation::ON_GLASS } else { Color::TERTIARY }.resolve(env.look()),
         colors,
         align,
@@ -220,10 +217,8 @@ component!([] TextField, |this, cx| {
         Kind::Line => text,
         _ => Node::new(id.child("scroll"), ScrollEl::for_text(scroll, env.scheme), vec![text]),
     };
-    // Building can go on during layout, when text cannot be measured here.
     let line = if font.lines.height > 0.0 { Some(font.lines.height.ceil()) } else { None };
     let bordered = env.text_field_style == TextFieldStyle::RoundedBorder;
-    // In an alert it is as large as a button, and the first one is ready for typing.
     let in_dialog = matches!(env.rows, crate::env::Rows::Dialog(_)) && this.kind == Kind::Line;
     if in_dialog && !cx.local(|| Cell::new(false)).replace(true) {
         cx.store.callbacks.push(Rc::new(move || {
@@ -250,7 +245,6 @@ component!([] TextField, |this, cx| {
         lines: (env.min_lines, env.line_limit),
         disabled: env.disabled,
         on_focus: this.on_focus,
-        // Forms have their own behind it.
         back: (this.kind == Kind::Page && !env.in_list && !env.scroll_background_hidden).then(|| Color::SYSTEM_BACKGROUND.resolve(env.look())),
         pill: in_dialog.then(|| super::popups::dialog_fill().resolve(env.look())),
         border: bordered.then(|| (Color::PRIMARY.opacity(0.2).resolve(env.look()), Color::SYSTEM_BACKGROUND.resolve(env.look()))),
@@ -275,7 +269,6 @@ impl Colors {
     fn new(env: &crate::env::Env) -> Self {
         let c = env.tint.resolve(env.look());
         let tinted = Colors { caret: c, handle: c, selection: [c[0], c[1], c[2], c[3] * 0.2], underline: c };
-        // Lists and forms have blues of their own.
         if !env.in_list || env.tint != Color::BLUE {
             return tinted;
         }
@@ -320,7 +313,6 @@ impl Element for FieldEl {
         let width = p.width.unwrap_or(200.0);
         let around = 2.0 * self.inset.1;
         let (line, more) = cx.text.line_steps(self.font, self.spacing);
-        // Text on several lines has the space between lines above it too.
         let lines = |n: usize| n as f64 * more;
         let above = more - line;
         let tall = |cx: &mut LayoutCx| n.children[0].measure(Proposal::new(self.room(Size::new(width, 0.0)).width, None), cx).height;
@@ -453,7 +445,6 @@ impl Element for TextArea {
         let (size, room) = (cx.size, cx.size.width - 2.0);
         let layout = e.layout(text, self.wrap(size.width), cx.text);
         let caret = layout.caret(e.to_shown(text, e.caret_in(text)));
-        // One line is placed, or scrolled, by hand.
         let slack = if self.wraps { 0.0 } else { room - layout.size.width };
         let mut x = match self.align {
             _ if slack < 0.0 => 0.0,
@@ -502,13 +493,11 @@ impl Element for TextArea {
 fn paint_areas(e: &Editor, colors: Colors, text: &str, layout: &crate::text::TextLayout, cx: &mut PaintCx) {
     let shown = |r: std::ops::Range<usize>| e.to_shown(text, r.start)..e.to_shown(text, r.end);
     let mut areas = layout.areas(shown(e.selection_in(text)));
-    // As tall as the caret, without covering anything twice.
     let (top, bottom) = areas.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), r| (a.min(r.y0), b.max(r.y1)));
     for r in &mut areas {
         r.y0 -= if r.y0 == top { 1.0 } else { 0.0 };
         r.y1 += if r.y1 == bottom { 1.0 } else { 0.0 };
     }
-    // Lines that go on are covered to their end.
     if let (Some(width), Some(last)) = (e.placement.get().wrap, areas.last().copied()) {
         areas.iter_mut().filter(|r| r.y0 < last.y0).for_each(|r| r.x1 = r.x1.max(width));
     }
@@ -517,7 +506,6 @@ fn paint_areas(e: &Editor, colors: Colors, text: &str, layout: &crate::text::Tex
     let line = |x: f64, r: &Rect| place(Rect::new(x - 1.0, r.y0, x + 1.0, r.y1));
     let all = areas.iter().copied().reduce(|a, b| a.union(b)).unwrap_or_default();
     let ends = areas.first().zip(areas.last()).map(|(a, b)| (line(a.x0, a), line(b.x1, b), place(all)));
-    // An input method moves its selection by itself.
     e.selected.set(ends.filter(|_| e.marked_in(text).is_none()));
     areas.iter().for_each(|r| cx.fill_rect(*r, colors.selection));
     for r in e.marked_in(text).map(|m| layout.areas(shown(m))).unwrap_or_default() {
@@ -531,11 +519,9 @@ impl TextArea {
         let caret = Rect::new(caret.x0 - 1.0, caret.y0 - 1.0, caret.x0 + 1.0, caret.y1 + 1.0);
         let in_window = cx.transform.transform_rect_bbox(caret);
         e.caret_shown.set(in_window);
-        // Brings it into view, also when the keyboard has made that smaller.
         let viewport: f64 = cx.scrollers.iter().map(super::scroll::Scroller::viewport).sum();
         if e.viewport.replace(viewport) != viewport || e.reveal.get() {
             e.reveal.set(false);
-            // The innermost can still bring it into the view of the others.
             for s in cx.scrollers.iter().rev() {
                 s.show(in_window.inflate(0.0, 10.0));
             }
@@ -556,8 +542,6 @@ impl TextArea {
         cx.wake_at(now() + left + 0.001);
     }
 }
-
-// Text that can only be selected
 
 /// What a [`Text`] needs for people to select a part of it.
 pub(super) struct Selecting {
@@ -624,8 +608,6 @@ impl Selecting {
         Gesture { tap: Some(Rc::new(tap)), tap_count: 1, hold: Some((0.5, drag)), ..Gesture::default() }
     }
 }
-
-// Tools: what floats above the text being edited
 
 const KNOB: f64 = 8.2;
 /// Size of the loupe, how far above the text it is, and how much it magnifies.
@@ -726,7 +708,6 @@ impl Element for GripEl {
     fn gesture(&self, _: &Node) -> Option<Gesture> {
         let (e, which, corner) = (&self.editor, self.which, self.area().origin().to_vec2());
         let (tapped, touched, changed, ended) = (e.clone(), e.clone(), e.clone(), e.clone());
-        // Where the text was when the finger came down.
         let start = Rc::new(Cell::new(Point::ZERO));
         let begin = start.clone();
         let drag = Drag {
@@ -783,7 +764,6 @@ impl ToolsEl {
         }
         let half = LOUPE.to_vec2() / 2.0;
         let on = e.caret_shown.get().center();
-        // Follows the finger along the line, as far as there is text.
         let bounds = cx.bounds();
         let above = Point::new(on.x.clamp(half.x + 4.0, (bounds.width() - half.x - 4.0).max(half.x + 4.0)), (on.y - LOUPE_ABOVE).max(half.y + 4.0));
         let at = on.lerp(above, p.min(1.0));
@@ -844,7 +824,6 @@ impl Element for MenuEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let (Some(text), Some(items)) = (self.editor.menu(), n.children.first()) else { return };
         let (size, window) = (items.frame.size(), cx.clip);
-        // Clear of the handles on either side.
         let gap = if self.editor.selected.get().is_some() { 19.0 } else { 8.0 };
         let x = (text.center().x - size.width / 2.0).min(window.x1 - 8.0 - size.width).max(8.0);
         let above = text.y0 - gap - size.height;

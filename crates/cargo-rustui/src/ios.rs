@@ -11,7 +11,6 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
     let app = &app.with_crates(TRIPLE)?;
     let rights = simulated_entitlements(app)?;
     let mut build = build(app, o, Some(TRIPLE), &["--bin", &app.bin]);
-    // `cargo rustc` hands these to the linker for the app alone.
     if o.hot.is_none() {
         build.arg("--");
     }
@@ -25,7 +24,6 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
     let device = choose(simulators()?, o.device.as_deref())?;
     if !device.booted {
         println!("Starting {}", device.name);
-        // Waits until it is ready, and starts it if needed.
         capture(&mut simctl(&["bootstatus", &device.udid, "-b"]))?;
     }
     show_simulators();
@@ -75,14 +73,11 @@ fn simulated_entitlements(app: &App) -> Result<PathBuf> {
     let mut content = String::from(PLIST);
     plist(&Value::Object(all), &mut content);
     content += "</plist>\n";
-    // With other content it needs another name, or Cargo would not link again.
     let number = content.bytes().fold(0xcbf2_9ce4_8422_2325u64, |n, b| (n ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
     let path = app.output_dir("ios")?.join(format!("{}-{number:016x}.xcent", app.identifier));
     write(&path, &content)?;
     Ok(path)
 }
-
-// Simulators
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Simulator {
@@ -119,7 +114,6 @@ fn parse(list: &Value) -> Vec<Simulator> {
             all.push(Simulator { udid: text("udid"), name: text("name"), booted: d["state"] == "Booted", version: version.clone() });
         }
     }
-    // The order within a version is Apple's, which starts with the best phone.
     all.sort_by_key(|s| (Reverse(s.booted), Reverse(s.version.clone()), !s.name.starts_with("iPhone")));
     all
 }
@@ -137,12 +131,9 @@ fn show_simulators() {
     let developer = Path::new(developer.trim());
     let apps = [developer.join("Applications/Simulator.app"), developer.join("../Applications/DeviceHub.app")];
     if let Some(app) = apps.iter().find(|a| a.is_dir()) {
-        // In the background, so that it does not take the keyboard away.
         let _ = capture(command("open").arg("-g").arg(app));
     }
 }
-
-// Files of the bundle
 
 /// Makes what the system reads icons from, in a folder that it returns.
 fn compile_icon(app: &App, icon: &Path, dir: &Path) -> Result<PathBuf> {
@@ -206,7 +197,6 @@ fn info_plist(app: &App) -> String {
         "UIDeviceFamily": [1, 2],
         "UILaunchScreen": {},
         "UISupportedInterfaceOrientations": orientations,
-        // The scene delegate is defined in rustui-shell; iOS 27 requires scenes.
         "UIApplicationSceneManifest": {
             "UIApplicationSupportsMultipleScenes": false,
             "UISceneConfigurations": {
@@ -215,7 +205,6 @@ fn info_plist(app: &App) -> String {
         },
     });
     if app.portrait && app.landscape {
-        // iPads can also be held upside down, and only then share their screen.
         orientations.push("UIInterfaceOrientationPortraitUpsideDown");
         all["UISupportedInterfaceOrientations~ipad"] = json!(orientations);
     }
@@ -303,8 +292,8 @@ mod tests {
 
     #[test]
     fn reasons_are_translated_like_other_text() {
-        let file = "title = \"Tên\"\n\n\"To \\\"scan\\\" codes\" = \"Để quét mã\"\n";
-        assert_eq!(translation(file, "To \"scan\" codes").as_deref(), Some("Để quét mã"));
+        let file = "title = \"Name\"\n\n\"To \\\"scan\\\" codes\" = \"To read codes\"\n";
+        assert_eq!(translation(file, "To \"scan\" codes").as_deref(), Some("To read codes"));
         assert_eq!(translation(file, "Else"), None);
     }
 

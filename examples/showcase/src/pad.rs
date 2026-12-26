@@ -47,8 +47,6 @@ impl View for PadTour {
     }
 }
 
-// Columns
-
 const FOLDERS: [(&str, &str); 5] = [("Inbox", "tray"), ("Drafts", "doc.text"), ("Sent", "paperplane"), ("Archive", "folder"), ("Bin", "trash")];
 
 #[view]
@@ -148,8 +146,6 @@ impl View for Library {
     }
 }
 
-// Where you left off
-
 /// The pages of [`Kept`], as values that can be stored.
 #[derive(Clone, PartialEq)]
 enum Page {
@@ -204,8 +200,6 @@ impl View for Kept {
         }
     }
 }
-
-// Scrolling
 
 #[view]
 struct Edges {
@@ -290,8 +284,6 @@ impl View for Months {
         }
     }
 }
-
-// Typing and holding
 
 #[view]
 struct Form3 {

@@ -34,7 +34,6 @@ fn a_friend_answers() {
     assert_eq!(app.find("Message").unwrap().value, "", "the field is empty again");
     app.wait(3.0);
     assert!(app.shows("I will answer that… soon.") && !app.shows("is writing…"));
-    // The new messages are above the field.
     let (answer, field) = (app.find("I will answer that… soon.").unwrap().frame, app.find("Message").unwrap().frame);
     assert!(answer.y1 <= field.y0 && field.y0 - answer.y1 < 60.0, "{answer:?} {field:?}");
 }
@@ -60,13 +59,6 @@ fn nothing_can_be_sent_without_text() {
     app.type_text("  ");
     app.tap("Send");
     assert_eq!(app.find("Message").unwrap().value, "  ");
-}
-
-#[test]
-fn it_speaks_vietnamese() {
-    let mut app = TestApp::on(Snapshot { locale: Locale("vi"), ..Snapshot::default() }, App);
-    app.tap("Rùa");
-    assert!(app.shows("Mình lúc nào cũng thế.") || app.shows("Sắp tới rồi."));
 }
 
 #[test]

@@ -138,7 +138,6 @@ impl Text {
             let gradient = a.foreground_gradient.clone().or_else(|| around.clone().filter(|_| a.foreground_color.is_none() && !is_link));
             let first = gradient.as_ref().and_then(|g| g.first_color());
             let color = first.or(a.foreground_color).or(is_link.then_some(env.tint)).or(env.foreground_color()).unwrap_or(Color::PRIMARY);
-            // Pieces with the same one share it.
             let gradient = gradient.map(|g| match gradients.last() {
                 Some((last, _)) if **last == *g => gradients.len() - 1,
                 _ => {
@@ -163,7 +162,6 @@ impl Text {
                 }
             }
             if let Some(to) = &a.link {
-                // A link can have several looks.
                 match links.last_mut().filter(|l| l.to == *to && l.spans.end == spans.len()) {
                     Some(l) => {
                         l.spans.end += 1;
@@ -192,7 +190,6 @@ impl Text {
             truncation: env.text.truncation,
             line_spacing: env.text.line_spacing,
         };
-        // Digits do not roll for those who want less motion.
         let transition = match env.content_transition {
             ContentTransition::NumericText(_) if env.settings.reduce_motion => ContentTransition::Opacity,
             other => other,
@@ -255,7 +252,6 @@ impl Change {
     }
     /// Until it is over.
     pub fn goes_on(&self) -> bool {
-        // Digits take their own time.
         now() - self.since < self.animation.seeming_duration().max(3.0) + 1.0
     }
 }
@@ -369,7 +365,6 @@ impl TextEl {
         let old = &change.old.spans;
         let elapsed = now() - change.since;
         let before = cx.text.layout(old, None, &self.paragraph);
-        // Both are centred on where the text is now.
         let shift = |l: &TextLayout| (cx.size.width - l.size.width) * self.paragraph.align.share();
         let (from, to) = (shift(&before), shift(layout));
         let text = |spans: &[ShapedSpan]| spans.iter().map(|s| s.text.as_str()).collect::<String>();
@@ -415,14 +410,12 @@ impl TextEl {
             });
             cx.pop();
         };
-        // The letters that stay slide to where they belong.
         let (slide, _) = DIGIT.at(elapsed);
         let x = |(run, i): Letter| f64::from(run.glyphs[i].x);
         let kept = (0..start).map(|i| (was[i].1, is[i].1)).chain((0..end).map(|i| (was[was.len() - end + i].1, is[is.len() - end + i].1)));
         for (a, b) in kept.collect::<Vec<_>>() {
             letter(cx, b, (from + x(a) - to - x(b)) * (1.0 - slide), 0.0, 1.0);
         }
-        // The others roll, lined up at their end.
         let count = gone.len().max(new.len());
         for i in 0..count {
             let t = elapsed - DIGIT_DELAY * i as f64;
@@ -452,7 +445,6 @@ impl TextEl {
         if self.minimum_scale >= 1.0 || !full.is_cut {
             return full;
         }
-        // The largest letters that show all of the text, or else the smallest.
         let mut at = |scale: f64| {
             let spans: Vec<ShapedSpan> = self.words.spans.iter().map(|s| s.resized(scale)).collect();
             self.fit(&spans, p, self.paragraph.line_spacing * scale, text)
@@ -477,7 +469,6 @@ impl TextEl {
         let paragraph = Paragraph { line_spacing, ..self.paragraph };
         let ideal = text.layout(spans, p.width, &paragraph);
         let Some(height) = p.height.filter(|h| h.is_finite() && ideal.size.height > h + 0.1) else { return ideal };
-        // Text would rather lose lines to an ellipsis than overflow its height.
         let fitting = text.lines_fitting(spans, height, line_spacing);
         if fitting >= paragraph.max_lines { ideal } else { text.layout(spans, p.width, &Paragraph { max_lines: fitting, ..paragraph }) }
     }
@@ -560,7 +551,6 @@ impl Element for TextEl {
         self.gradients.iter().for_each(|g| g.animatable(out));
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        // Laid out for its final size even while its frame animates.
         let layout = self.layout(Proposal::exact(n.frame.size()), cx.text);
         let paints = self.paints(&layout, &cx.data);
         if let Some(s) = &self.selecting {
@@ -588,7 +578,6 @@ impl Element for TextEl {
         if e.label.is_empty() {
             return;
         }
-        // Text that is one link is that link; others follow the text they are in.
         if let [only] = &self.links[..]
             && only.spans == (0..self.words.spans.len())
         {
@@ -601,7 +590,6 @@ impl Element for TextEl {
             let Some(area) = areas.iter().copied().reduce(|a, b| a.union(b)) else { continue };
             let mut e = cx.element_at(n.id.child(("link", i)), area);
             e.label.clone_from(&l.label);
-            // The middle of a link on two lines may be beside it.
             e.point = areas.first().map(|a| cx.element_at(e.id, *a).frame.center());
             cx.push(link(e, l));
         }

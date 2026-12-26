@@ -32,7 +32,6 @@ impl Random {
     }
     fn input(&mut self) -> Input {
         match self.below(20) {
-            // The tab bar and the navigation bar are small, but matter most.
             0..3 => Input::Tap(40.0 + self.below(5) as f64 * 80.0, 815.0),
             3 => Input::Tap(38.0, 84.0),
             4 => Input::Tap(300.0 + self.below(80) as f64, 84.0),
@@ -61,12 +60,10 @@ fn is_outside(op: &DrawOp) -> bool {
         DrawOp::Fill { path, transform, .. } => transform.transform_rect_bbox(path.bounding_box()),
         DrawOp::Stroke { path, style, transform, .. } => transform.transform_rect_bbox(path.bounding_box().inflate(style.width, style.width)),
         DrawOp::FillRect { rect, transform, .. } | DrawOp::Image { rect, transform, .. } => transform.transform_rect_bbox(*rect),
-        // A line of text and what may stick out of it.
         DrawOp::Glyphs { run, transform, .. } => {
             let (x, y, width) = run.baseline;
             transform.transform_rect_bbox(Rect::new(x, y - f64::from(run.size), x + width, y + f64::from(run.size) * 0.4))
         }
-        // A sheet that has left the screen may go a frame later.
         DrawOp::Glass(layer) => layer.bounds(),
         _ => return false,
     };
@@ -115,7 +112,6 @@ fn describe(ops: &[DrawOp], out: &mut Vec<String>) {
                 format!("{lens:?}")
             }
         };
-        // A layer with nothing visible in it is not visible either.
         if line == "pop" && out.last().is_some_and(|l| l.starts_with("opacity") || l.starts_with("clip")) {
             out.pop();
         } else {
@@ -139,7 +135,6 @@ enum Screen {
 
 /// Plays the inputs, and returns what every frame drew.
 fn play(inputs: Vec<Input>, screen: Screen, reuse: bool) -> Vec<Vec<String>> {
-    // Hosts on the same thread share the focus, so each gets its own.
     let run = move || {
         let wide = Snapshot { size: Size::new(1032.0, 874.0), ..Snapshot::default() };
         let device = if let Screen::Wide = screen { wide } else { Snapshot::default() };
@@ -244,7 +239,6 @@ fn nor_for_columns_side_by_side() {
 fn looks_same(a: &str, b: &str) -> bool {
     let in_number = |c: char| c.is_ascii_digit() || ".-e".contains(c);
     let equal = |(a, b): (&str, &str)| a == b || a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).is_some_and(|(a, b)| (a - b).abs() < 1e-6);
-    // What is between the numbers has to be the same.
     a == b || {
         a.chars().filter(|c| !in_number(*c)).eq(b.chars().filter(|c| !in_number(*c))) && a.split(|c| !in_number(c)).zip(b.split(|c| !in_number(c))).all(equal)
     }
@@ -259,7 +253,6 @@ fn compare(screen: Screen) {
         let (a, b) = (play(inputs.clone(), screen, true), play(inputs.clone(), screen, false));
         for (i, (a, b)) in a.iter().zip(&b).enumerate() {
             if let Some(at) = (0..a.len().max(b.len())).find(|k| !a.get(*k).zip(b.get(*k)).is_some_and(|(a, b)| looks_same(a, b))) {
-                // Around the first difference, as paths are long.
                 let same = a.get(at).zip(b.get(at)).map_or(0, |(a, b)| a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count());
                 let show = |ops: &[String]| {
                     let part = |o: &String| o.chars().skip(same.saturating_sub(60)).take(400).collect();

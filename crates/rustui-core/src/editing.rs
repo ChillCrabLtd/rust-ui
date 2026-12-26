@@ -135,8 +135,6 @@ pub enum EditCommand {
     Redo,
 }
 
-// Pasteboard
-
 /// The system's pasteboard.
 pub trait Pasteboard {
     fn read(&self) -> Option<String>;
@@ -174,8 +172,6 @@ pub fn use_system_menu() {
 pub(crate) fn has_system_menu() -> bool {
     SYSTEM_MENU.get()
 }
-
-// Finding characters and words
 
 /// The start of the character, as a reader sees it, that contains `i`.
 fn floor(text: &str, i: usize) -> usize {
@@ -215,8 +211,6 @@ fn paragraph_around(text: &str, i: usize) -> Range<usize> {
     let start = text[..i].rfind('\n').map_or(0, |n| n + 1);
     start..text[i..].find('\n').map_or(text.len(), |n| i + n)
 }
-
-// Undo
 
 #[derive(Clone, Copy, PartialEq)]
 enum Change {
@@ -316,7 +310,6 @@ pub struct Editor {
     pub(crate) held: Cell<Option<Point>>,
     taps: Cell<(f64, Point, u32)>,
 
-    // How the field was last drawn, in window coordinates.
     /// From the field's own coordinates.
     pub(crate) frame: Cell<Affine>,
     /// How far a single line is moved to keep the caret visible.
@@ -362,8 +355,6 @@ impl Editor {
         *self.setup.borrow_mut() = setup;
     }
 
-    // Reading
-
     fn value(&self) -> Binding<String> {
         self.setup.borrow().value.clone()
     }
@@ -397,8 +388,6 @@ impl Editor {
     pub fn is_focused(&self) -> bool {
         focus() == Some(self.setup.borrow().scope)
     }
-
-    // Selecting
 
     pub fn select(&self, range: Range<usize>) {
         self.set_ends(range.start, range.end);
@@ -445,7 +434,6 @@ impl Editor {
         let (anchor, _) = self.ends(&text);
         let selection = self.selection_in(&text);
         let to = match motion {
-            // Leaving a selection ends it at the side one leaves by.
             Motion::Left if !extend && !selection.is_empty() => selection.start,
             Motion::Right if !extend && !selection.is_empty() => selection.end,
             _ => self.destination(&text, motion),
@@ -455,8 +443,6 @@ impl Editor {
         self.set_ends(if extend { anchor } else { to }, to);
         self.column.set(column);
     }
-
-    // Changing the text
 
     /// Replaces `range` and puts the selection at `ends`.
     fn change(&self, range: Range<usize>, with: &str, ends: (usize, usize), kind: Change) {
@@ -481,7 +467,6 @@ impl Editor {
             h.text = text.clone();
             drop(h);
             self.value().set(text);
-            // The app may have its own idea of what it was given.
             self.history.borrow_mut().text = self.text();
         }
         self.selection.set(ends);
@@ -577,14 +562,11 @@ impl Editor {
             (s.submit.clone(), s.links.clone())
         };
         set_focus(None);
-        // Known before the actions run, which may give focus right back.
         if self.linked.replace(false) {
             links.iter().filter(|l| (l.is_on)()).for_each(|l| (l.set)(false));
         }
         submit.iter().for_each(|f| f());
     }
-
-    // Commands
 
     /// Whether a command would do anything.
     pub fn can(&self, command: EditCommand) -> bool {
@@ -608,7 +590,6 @@ impl Editor {
         let selection = self.selection_in(&text);
         match command {
             EditCommand::Copy => {
-                // Pictures are not text.
                 pasteboard().write(&text[selection].replace(crate::text::PICTURE, ""));
                 self.close_menu();
             }
@@ -670,8 +651,6 @@ impl Editor {
         self.setup.borrow().scope.refresh();
     }
 
-    // The edit menu
-
     pub fn open_menu(&self) {
         if !self.menu.replace(true) {
             let mut shown = Tween::at(0.0);
@@ -697,8 +676,6 @@ impl Editor {
         let shown = all.intersect(self.placement.get().visible.inflate(2.0, 2.0));
         (shown.height() > 0.0).then_some(shown)
     }
-
-    // Focus
 
     /// Gives the field focus with the caret at the end, as when an app does it.
     pub(crate) fn focus(&self) {
@@ -746,7 +723,6 @@ impl Editor {
         if stale.is_empty() {
             self.linked.set(has);
         }
-        // In line only once it is written, as the field may be built again before.
         let write = |l: FocusLink| {
             let this = self.clone();
             Rc::new(move || {
@@ -758,8 +734,6 @@ impl Editor {
         };
         stale.into_iter().map(write).collect()
     }
-
-    // Geometry
 
     /// What is drawn for the text: itself, or bullets.
     pub(crate) fn shown(&self, text: &str) -> String {
@@ -783,11 +757,9 @@ impl Editor {
             let s = self.setup.borrow();
             (s.font, s.align, s.line_spacing)
         };
-        // Lines that do not wrap are placed by the field.
         let align = if wrap.is_some() { align } else { TextAlignment::Leading };
         let mut span = ShapedSpan::new(self.shown(text), font);
         if self.traits().secure {
-            // The bullets of iOS are larger than those of the font here.
             span.font.size *= 1.38;
             span.spacing = -0.165 * font.size;
         }
@@ -818,8 +790,6 @@ impl Editor {
         self.with_layout(&text, |l| self.of_shown(&text, l.index_at(p)))
     }
 
-    // Fingers. All points are in the window.
-
     /// A tap: the first places the caret, the second selects a word and the
     /// third a paragraph.
     pub(crate) fn tap(&self, at: Point) {
@@ -836,7 +806,6 @@ impl Editor {
             _ if secure && count > 1 => self.perform(EditCommand::SelectAll),
             1 => {
                 let menu = self.menu.get();
-                // Fingers are too wide to point between letters.
                 let i = if cfg!(any(target_os = "ios", target_os = "android")) && !secure { word_edge(&text, i) } else { i };
                 let again = focused && (selection == (i..i) || (!selection.is_empty() && selection.start <= i && i <= selection.end));
                 if again {
@@ -880,7 +849,6 @@ impl Editor {
         let selection = self.selection_in(&text);
         let (anchor, i) = match end {
             None => (i, i),
-            // The ends never meet or change places.
             Some(HeldEnd::Start) => (selection.end, i.min(previous(&text, selection.end))),
             Some(HeldEnd::End) => (selection.start, i.max(next(&text, selection.start))),
         };
@@ -906,8 +874,6 @@ pub(crate) enum HeldEnd {
     Start,
     End,
 }
-
-// Words of the edit menu, as Apple translates them.
 
 const LANGUAGES: [&str; 35] = [
     "en", "ar", "ca", "cs", "da", "de", "el", "es", "fi", "fr", "he", "hi", "hr", "hu", "id", "it", "ja", "ko", "ms", "nb", "nl", "pl", "pt", "pt-PT", "ro",

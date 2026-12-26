@@ -85,7 +85,6 @@ fn a_new_id_replaces_the_work_so_only_the_latest_result_counts() {
                 Text("{self.result}").task(id: self.query.get()) {
                     let query = self.query.get();
                     let _guard = Guard(self.log.clone(), query.clone());
-                    // Waits for a pause in typing.
                     sleep(Duration::from_millis(300)).await;
                     self.log.borrow_mut().push(format!("search-{query}"));
                     self.result = query.clone();

@@ -131,7 +131,6 @@ type Root = Rc<dyn Fn() -> AnyView>;
 #[cfg(debug_assertions)]
 fn previewed(root: Root) -> Root {
     let Ok(name) = std::env::var("RUSTUI_PREVIEW") else { return root };
-    // Looked for each time, as its code may be new.
     Rc::new(move || match rustui_core::preview::Preview::named(&name).first() {
         Some(preview) => AnyView::new(preview.view()),
         None => AnyView::new(rustui_core::views::Text(format!("There is no preview {name:?}"))),
@@ -276,8 +275,6 @@ impl App {
         host.resize(logical, safe);
         host.set_display_scale(scale);
         host.set_keyboard_height(keyboard);
-        // The back gesture hides Android's keyboard without telling the app.
-        // Giving up focus lets the next tap on the field bring it back.
         let hidden = keyboard == 0.0 && self.keyboard_height > 0.0;
         self.keyboard_height = keyboard;
         if hidden && cfg!(target_os = "android") {
@@ -305,7 +302,6 @@ impl App {
 
     fn draw(&mut self) {
         let Some((size, scale)) = self.measure_window() else { return };
-        // The system ends apps that draw out of sight.
         if self.host.borrow().scene_phase() == ScenePhase::Background {
             return;
         }
@@ -337,7 +333,6 @@ impl App {
 
     fn sync_system_ui(&mut self) {
         let Some(window) = &self.window else { return };
-        // Not borrowed any more when the system asks back.
         let field = self.host.borrow().focused_field();
         #[cfg(target_os = "ios")]
         {
@@ -352,7 +347,6 @@ impl App {
                 window.set_ime_allowed(self.keyboard_shown);
             }
             if let Some(field) = field.filter(|f| f.marked().is_some()) {
-                // Suggestions appear next to what is being composed.
                 let r = field.caret(field.selection().start);
                 window.set_ime_cursor_area(LogicalPosition::new(r.x0, r.y0), LogicalSize::new(r.width(), r.height()));
             }
@@ -394,7 +388,6 @@ impl App {
             return;
         }
         let time = self.time();
-        // On iOS they come from UIKit.
         #[cfg(not(target_os = "ios"))]
         if let Some(press) = key_press(&event, self.modifiers)
             && self.host.borrow_mut().key_press(press, time)
@@ -450,7 +443,6 @@ fn key_press(event: &KeyEvent, held: ModifiersState) -> Option<KeyPress> {
     let (key, written) = match &event.logical_key {
         Key::Named(key) => (named(key)?, None),
         Key::Character(text) => {
-            // Android does not say what the key is without them.
             #[cfg(target_os = "android")]
             let base = event.logical_key.clone();
             #[cfg(not(target_os = "android"))]
@@ -505,7 +497,6 @@ fn text_event(event: &KeyEvent, held: ModifiersState) -> Option<TextEvent> {
             };
             Some(TextEvent::Command(command))
         }
-        // Android reports characters without text.
         Key::Character(c) => Some(TextEvent::Insert(event.text.as_ref().unwrap_or(c).to_string())),
         _ => event.text.as_ref().map(|t| TextEvent::Insert(t.to_string())),
     }
@@ -560,7 +551,6 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.update_languages();
         if self.window.is_none() {
-            // Phone-sized on desktop, where the window is a preview of the app.
             let attributes = Window::default_attributes().with_title("rustui").with_inner_size(LogicalSize::new(402.0, 800.0));
             let attributes = if cfg!(any(target_os = "ios", target_os = "android")) { Window::default_attributes() } else { attributes };
             let create = || event_loop.create_window(attributes).expect("the system can open a window");
@@ -601,7 +591,6 @@ impl ApplicationHandler for App {
         }
         self.host.borrow_mut().pointer_cancel();
         if cfg!(target_os = "android") {
-            // The native window is about to be destroyed.
             self.screen.detach();
         }
     }
@@ -612,9 +601,7 @@ impl ApplicationHandler for App {
 
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {}
 
-    fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
-        // Only wakes the loop; `about_to_wait` sees the queued work.
-    }
+    fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {}
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         guard(|| self.handle(event_loop, event));
@@ -637,11 +624,9 @@ impl App {
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::Resized(_) => self.next = NextFrame::Now,
             WindowEvent::ScaleFactorChanged { .. } => {
-                // winit reports every change of Android's configuration this way.
                 self.update_languages();
                 self.next = NextFrame::Now;
             }
-            // On phones the system says more about it than this.
             WindowEvent::Focused(on) if !cfg!(any(target_os = "ios", target_os = "android")) => {
                 self.host.borrow_mut().set_scene_phase(if on { ScenePhase::Active } else { ScenePhase::Inactive });
                 if on {
@@ -669,8 +654,6 @@ impl App {
             WindowEvent::CursorLeft { .. } => self.host.borrow_mut().hover(None, time),
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 self.host.borrow_mut().pointer_down(self.cursor, time);
-                // As in Apple's simulator, the option key adds a second finger
-                // on the other side of the middle.
                 self.pinching = self.modifiers.alt_key();
                 if self.pinching {
                     self.host.borrow_mut().touch_down(1, self.opposite(), time);
@@ -701,7 +684,6 @@ impl App {
     }
 
     fn schedule(&mut self, event_loop: &ActiveEventLoop) {
-        // These change without an event of their own; the loop does wake up.
         self.measure_window();
         let Some(window) = self.window.clone().filter(|_| self.screen.is_ready()) else {
             return event_loop.set_control_flow(ControlFlow::Wait);

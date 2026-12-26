@@ -77,7 +77,6 @@ pub struct Hooked<V> {
 }
 primitive!([V: View] Hooked<V>, |this, cx| {
     cx.scope("hook", |cx| (this.hook)(cx));
-    // A scope of its own, so hooks on the same view do not share storage.
     cx.scope("hooked", |cx| this.content.build(cx));
 });
 
@@ -171,7 +170,6 @@ impl Element for Frame {
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let q = self.child_proposal(p);
         let c = n.children[0].measure(q, cx);
-        // An unspecified proposal resolves to the ideal size, when there is one.
         let (pw, ph) = (p.width.or(self.ideal.0), p.height.or(self.ideal.1));
         Size::new(Self::resolve(self.width, self.min.0, self.max.0, pw, c.width), Self::resolve(self.height, self.min.1, self.max.1, ph, c.height))
     }
@@ -181,7 +179,6 @@ impl Element for Frame {
         n.children[0].place(self.alignment.offset(size, s), q, cx);
     }
     fn rim(&self, n: &Node, top: bool) -> Rim {
-        // With a height of its own it is no longer what is inside.
         let is_free = self.height.or(self.min.1).or(self.ideal.1).or(self.max.1).is_none();
         if is_free { n.children[0].rim(top) } else { Rim::PLAIN }
     }
@@ -312,17 +309,13 @@ pub struct Layered<V, W> {
 fn page_color(background: &dyn Any) -> Option<Color> {
     type Past = Modified<Color, IgnoresSafeArea>;
     let past_edges = || background.downcast_ref::<Past>().map(|m| &m.content);
-    // In braces it is a view among others.
     let in_braces = || background.downcast_ref::<(Past,)>().map(|m| &m.0.content);
     background.downcast_ref::<Color>().or_else(past_edges).or_else(in_braces).copied().filter(Color::is_opaque)
 }
 primitive!([V: View, W: View] Layered<V, W>, |this, cx| {
-    // Bars over a scroll view look like what is behind it.
     let page = page_color(&this.other).filter(|_| this.behind).unwrap_or(cx.env.backdrop);
     let kids = cx.with_env(|e| e.backdrop = page, |cx| cx.collect("p", |cx| this.content.build(cx)));
-    // Built once per node the primary view produces; almost always one.
     let single = kids.len() == 1;
-    // Unlike a view, a colour goes on under what is at the edges of the screen.
     let spills = this.behind && shapes::is_fill(&this.other);
     let mut other = cx.with_env(|e| (e.stack, e.fills_edges) = (None, spills), |cx| cx.collect("o", |cx| this.other.build(cx)));
     let base = if single { kids } else { vec![Node::new(cx.id.child("group"), GroupEl, kids)] };
@@ -366,12 +359,10 @@ impl Element for LayeredEl {
         self.behind
     }
     fn silhouette(&self, n: &Node, size: Size) -> Option<f64> {
-        // What a background fills hides everything behind.
         let of = |c: &Node| if c.frame.size() == size { c.el.silhouette(c, size) } else { None };
         n.children.iter().skip(usize::from(self.behind)).find_map(of).or_else(|| of(&n.children[0]))
     }
     fn is_modifier(&self) -> bool {
-        // Only layout priority and transitions are forwarded, from the first child.
         true
     }
 }
@@ -449,7 +440,6 @@ impl Element for Transform {
         if n.rtl {
             c.x = size.width - c.x;
         }
-        // A zero scale would not be invertible for hit testing.
         let nonzero = |v: f64| if v.abs() < 1e-4 { 1e-4 } else { v };
         Affine::translate((d[0] * side, d[1]))
             * Affine::translate(c)
@@ -552,14 +542,12 @@ fn unit(ops: &[DrawOp]) -> usize {
 /// times. What only is beside something else can share its picture.
 fn layers(mut ops: Vec<DrawOp>) -> Vec<Vec<DrawOp>> {
     const MOST: usize = 6;
-    // Glass needs to see everything below it.
     let whole =
         |op: &DrawOp| matches!(op, DrawOp::Glass(_) | DrawOp::Lens { .. } | DrawOp::Material { .. } | DrawOp::Native { .. } | DrawOp::ScrollEdge { .. });
     if ops.iter().any(whole) {
         return vec![ops];
     }
     let area = |ops: &[DrawOp]| match ops {
-        // Lines of one text are close to each other.
         [DrawOp::Glyphs { run, transform, .. }] => {
             let ((x, y, w), size) = (run.baseline, f64::from(run.size));
             transform.transform_rect_bbox(Rect::new(x, y - 0.75 * size, x + w, y + 0.22 * size))
@@ -601,14 +589,11 @@ impl Element for ShadowEl {
         let below = std::mem::take(&mut cx.scene.ops);
         n.paint_children(cx);
         let content = std::mem::replace(&mut cx.scene.ops, below);
-        // Everything that is drawn has a shadow of its own, also on what is behind
-        // it in the same view.
         let mut layers = layers(content);
         let card = n.children[0].el.silhouette(&n.children[0], n.frame.size());
         if let Some(corner) = card
             && let Some(first) = layers.first_mut()
         {
-            // Cards and the like have a simple shadow, which is much cheaper.
             cx.shadow(cx.bounds() + offset, corner, radius * 2.0, color);
             let rest = first.split_off(unit(first));
             cx.scene.ops.append(first);
@@ -758,7 +743,6 @@ primitive!([V: View, K: Hash + Clone + 'static] Identified<V, K>, sections V::SE
     if !cx.env.scroll_ids {
         return cx.scope(("id", this.key), |cx| this.content.build(cx));
     }
-    // Something may want to scroll to it.
     let target = (hash_of(&this.key), Rc::new(this.key.clone()) as Rc<dyn std::any::Any>);
     let nodes = cx.collect(("id", this.key), |cx| this.content.build(cx));
     cx.scope(("mark", target.0), |cx| {
@@ -961,8 +945,6 @@ impl<V: View> ElementExt for V {}
 
 /// Modifiers for every view.
 pub trait ViewExt: View {
-    // Layout
-
     /// Accepts `()` for the default, a length, an [`Edge`], or `(edge, length)`.
     fn padding(self, padding: impl IntoPadding) -> impl View {
         self.element(Padding(padding.into_insets()))
@@ -1073,8 +1055,6 @@ pub trait ViewExt: View {
     fn ignores_safe_area_edges(self, edges: Edge) -> impl View {
         self.element(IgnoresSafeArea(edges))
     }
-
-    // Layers and appearance
 
     /// Puts something behind the view, as large as it. In `ui!`: `.background(.yellow)`,
     /// `.background { .. }`, `.background(.yellow, in: .capsule)`. A colour goes on
@@ -1235,8 +1215,6 @@ pub trait ViewExt: View {
         Masked { content: self, mask, alignment }
     }
 
-    // Environment
-
     env_modifiers! {
         /// The font of the text inside that sets none itself: `.font(.title)`.
         font(font: Font) |e| e.font = font;
@@ -1360,8 +1338,6 @@ pub trait ViewExt: View {
         color_scheme(scheme: ColorScheme) |e| e.scheme = scheme;
     }
 
-    // Charts
-
     env_modifiers! {
         /// `.chartXAxis(.hidden)` leaves out the lines and what is written there.
         chart_x_axis(visibility: Visibility) |e| Rc::make_mut(&mut e.chart).axis_hidden[0] = visibility == Visibility::Hidden;
@@ -1408,8 +1384,6 @@ pub trait ViewExt: View {
         EnvModified::new(self.element(HitTesting(!disabled, disabled)), move |e: &mut Env| e.disabled |= disabled)
     }
 
-    // Geometry and preferences
-
     /// Calls `action` when the value `of` makes from the view's geometry has
     /// changed, and once at the start: `.onGeometryChange(of: |g| g.size) { |size| .. }`.
     fn on_geometry_change<T: PartialEq + Clone + 'static>(self, of: impl Fn(GeometryProxy) -> T + 'static, action: impl Fn(T) + 'static) -> impl View {
@@ -1431,8 +1405,6 @@ pub trait ViewExt: View {
     fn on_preference_change<K: PreferenceKey>(self, key: K, action: impl Fn(K::Value) + 'static) -> impl View {
         preference::observer(self, key, action)
     }
-
-    // Text input
 
     env_modifiers! {
         /// Which keys the on-screen keyboard shows for the fields inside.
@@ -1472,8 +1444,6 @@ pub trait ViewExt: View {
         let link = FocusLink { is_on: Rc::new(is_on), set: Rc::new(move |on| state.set(on.then(|| value.clone()))) };
         EnvModified::new(self, move |e: &mut Env| e.focus_links.push(link))
     }
-
-    // Interaction
 
     /// Recognizes a gesture, unless one in a view inside comes first.
     fn gesture(self, gesture: impl crate::gesture::Gesture) -> impl View {
@@ -1580,8 +1550,6 @@ pub trait ViewExt: View {
         self.on_change(trigger, move |old, new| kind(old, new).into_iter().for_each(feedback))
     }
 
-    // Lifecycle
-
     /// Runs once, after the view first appears.
     fn on_appear(self, action: impl Fn() + 'static) -> impl View {
         let action = Rc::new(action);
@@ -1630,7 +1598,6 @@ pub trait ViewExt: View {
             }
             *running.0.borrow_mut() = Some(id);
             cx.store.callbacks.push(Rc::new(move || {
-                // The old one ends before the new one begins.
                 running.1.take();
                 let task = Tied(Task::new(action()));
                 running.1.replace(Some(task));
@@ -1648,8 +1615,6 @@ pub trait ViewExt: View {
             }
         })
     }
-
-    // Lists
 
     /// Shows `background` instead of the card behind this row of a list.
     fn list_row_background(self, background: impl View) -> impl View {
@@ -1698,8 +1663,6 @@ pub trait ViewExt: View {
     fn refreshable<W: Future<Output = ()> + 'static>(self, action: impl Fn() -> W + 'static) -> impl View {
         scroll::Refreshable { content: self, action: Rc::new(move || Box::pin(action()) as LocalFuture) }
     }
-
-    // Scrolling
 
     /// Where the scroll views inside come to rest.
     fn scroll_target_behavior(self, behavior: ScrollTargetBehavior) -> impl View {
@@ -1756,8 +1719,6 @@ pub trait ViewExt: View {
         let margins = margins.into_insets();
         EnvModified::new(self, move |e: &mut Env| e.content_margins = margins)
     }
-
-    // Identity and animation
 
     /// Ties the view's identity to `key`: a new key means a new view, with
     /// fresh state.
@@ -1840,8 +1801,6 @@ pub trait ViewExt: View {
     fn keyframe_animator<T: Clone + 'static, V: View>(self, initial_value: T, content: impl Fn(Self, T) -> V + 'static) -> KeyframeAnimator<T> {
         KeyframeAnimator(initial_value, move |v| content(self.clone(), v))
     }
-
-    // Containers
 
     /// Sets the width of the column of a split view that this is in. In `ui!` also
     /// `.navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 320)`.
@@ -2064,7 +2023,6 @@ pub trait ViewExt: View {
     ) -> impl View {
         let (item, make) = (item.into(), Rc::new(destination));
         self.presenter(move |cx| {
-            // Still shown while the page goes away.
             let last = cx.scope("item", |cx| cx.local(|| RefCell::new(None::<T>)));
             if let Some(value) = item.get() {
                 last.replace(Some(value));

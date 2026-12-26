@@ -110,7 +110,6 @@ component!([] DatePicker, |this, cx| {
                 HStack((Text("Time").font(Font::HEADLINE), Spacer(), pill)).padding((Edge::HORIZONTAL, 8.0)).padding((Edge::BOTTOM, 31.0))
             });
             let calendar = components.date.then(|| Calendar { selection, limits, arrows: cx.env.tint, step: None });
-            // By itself it has the space before it that a label would need.
             let before = if cx.env.in_list || cx.env.labels_hidden { 0.0 } else { 8.0 };
             let all = VStack((calendar, time)).spacing(4.0).padding((Edge::LEADING, before)).accessibility_element(AccessibilityChildBehavior::CONTAIN).accessibility_label(title);
             cx.with_env(Env::fix_type_size, |cx| all.build(cx));
@@ -120,7 +119,6 @@ component!([] DatePicker, |this, cx| {
             if cx.env.labels_hidden {
                 return wheels.build(cx);
             }
-            // Rows of a list have no room for a label beside it.
             if cx.env.in_list || cx.env.settings.dynamic_type_size.is_accessibility_size() {
                 return VStack((Text(title), wheels)).alignment(HorizontalAlignment::LEADING).spacing(4.0).build(cx);
             }
@@ -148,7 +146,6 @@ component!([] Pill, |this, cx| {
         _ => Color::PRIMARY,
     };
     let label = Text(text).font(Font::BODY).foreground_style(color).line_limit(1).padding((Edge::HORIZONTAL, 12.0));
-    // Times are a little higher, and a day beside one is as high.
     let around = if this.is_time || this.beside_time { 15.667 } else { 14.0 };
     let label = label.frame(Frame::new().height(cx.env.scaled(Font::BODY).lines.height + around)).background(Capsule().fill(Color::TERTIARY_SYSTEM_FILL));
     let button = Button(label, move || open.set(true)).button_style(ButtonStyle::custom(|c| c.label.opacity(if c.is_pressed { 0.5 } else { 1.0 })));
@@ -192,10 +189,8 @@ struct Calendar {
 const ABOVE_DAYS: f64 = 88.33;
 component!([] Calendar, |this, cx| {
     let selected = this.selection.get();
-    // The first day of the month that is showing.
     let month = cx.scope("month", |cx| cx.state(Date(selected.year(), selected.month(), 1)));
     let turning = cx.scope("turning", |cx| cx.state(false));
-    // Goes to the month of a date that was set elsewhere.
     let followed = cx.local(|| std::cell::Cell::new(selected));
     if !followed.replace(selected).is_same_day(&selected) {
         month.set(Date(selected.year(), selected.month(), 1));
@@ -210,7 +205,6 @@ component!([] Calendar, |this, cx| {
     );
     let title = HStack(title).spacing(4.0).frame(Frame::new().min_height(37.67));
     let title = Button(title, move || with_animation(Animation::SMOOTH, || turning.toggle())).button_style(ButtonStyle::Plain);
-    // The arrows are part of it for VoiceOver.
     let turn_page = move |direction| {
         let there = month.get().adding_months(if direction == AccessibilityAdjustmentDirection::Increment { 1 } else { -1 });
         if there.adding_months(1) > low && there <= high {
@@ -256,7 +250,6 @@ primitive!([] Days, |this, cx| {
     let tint = cx.env.tint;
     let mut cells = Vec::new();
     for i in 0..7 {
-        // A week that starts on a Monday.
         let name = Date(2024, 1, 1).adding_days(start + i).weekday_name(&this.locale).to_uppercase();
         cells.push(AnyView::new(Text(name).font(Font::FOOTNOTE.weight(FontWeight::SEMIBOLD)).foreground_style(Color::SECONDARY).line_limit(1).accessibility_hidden(true)));
     }
@@ -347,10 +340,8 @@ primitive!([] DateWheels, |this, cx| {
     let locale = cx.env.locale.clone();
     let now = selection.get();
     let ways = Conventions::of(&locale);
-    // Whether a part of the time is within the limits, if only in part.
     let some = move |from: Date, to: Date| from <= limits.1 && to >= limits.0;
     let all_day = |d: Date| (d.at(0, 0), d.at(23, 59));
-    // `is` tells the row of a date, and `to` the date that a row leads to.
     let wheel = |name, is: fn(Date) -> i64, to: Rc<dyn Fn(Date, i64, i64) -> Date>, allows: Rc<dyn Fn(i64) -> bool>, text: Rc<dyn Fn(i64) -> String>| {
         let (read, write) = (selection.clone(), selection.clone());
         Wheel {
@@ -368,7 +359,6 @@ primitive!([] DateWheels, |this, cx| {
     };
     let mut wheels: Vec<Wheel> = Vec::new();
     if components.date && components.time {
-        // One wheel for the day, as there are three more.
         let names = locale.clone();
         let today = Date::now().days();
         let text = move |i: i64| if i == today { LocalizedStringResource("Today").resolve(&names) } else { Date::from_days(i).short_day(&names).replace(',', "") };
@@ -380,7 +370,6 @@ primitive!([] DateWheels, |this, cx| {
             wheels.push(match part {
                 Part::Day if month_only => continue,
                 Part::Day => {
-                    // All months have 31 here, and those that do not exist are pale.
                     let day = |i: i64| (i - 1).rem_euclid(31) as u8 + 1;
                     let allows = move |i| {
                         let (from, to) = all_day(now.on(now.year(), now.month(), day(i)));
@@ -415,7 +404,6 @@ primitive!([] DateWheels, |this, cx| {
     }
     if components.time {
         let twelve = ways.twelve_hours;
-        // The wheel goes on from 11 at night to 12, which is in the morning.
         let to = |d: Date, from: i64, i: i64| d.at((i64::from(d.hour()) + i - from).rem_euclid(24) as u8, d.minute());
         let allows = move |i: i64| {
             let hour = (i64::from(now.hour()) / 12 * 12 * i64::from(twelve) + i.rem_euclid(if twelve { 12 } else { 24 })) as u8;

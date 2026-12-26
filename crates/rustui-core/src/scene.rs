@@ -155,7 +155,6 @@ pub enum Effect {
 }
 /// The area that all of these are drawn in, in points.
 pub fn all_bounds(ops: &[DrawOp]) -> Rect {
-    // What a clip leaves of what is in it.
     let mut clips: Vec<Rect> = Vec::new();
     let mut all: Option<Rect> = None;
     let whole = Rect::new(-1e6, -1e6, 1e6, 1e6);
@@ -182,7 +181,6 @@ pub fn bounds(op: &DrawOp) -> Rect {
         DrawOp::FillRect { rect, transform, .. } | DrawOp::Image { rect, transform, .. } | DrawOp::ScrollEdge { rect, transform, .. } => {
             transform.transform_rect_bbox(*rect)
         }
-        // Corners and square ends reach further than half the width.
         DrawOp::Stroke { path, style, transform, .. } => transform.transform_rect_bbox(path.control_box().inflate(style.width * 2.0, style.width * 2.0)),
         DrawOp::Glyphs { run, transform, .. } => {
             let size = f64::from(run.size);
@@ -204,7 +202,6 @@ pub fn bounds(op: &DrawOp) -> Rect {
                 Effect::Mask(mask) => r.intersect(all_bounds(mask)),
                 Effect::Project(m) => {
                     let corners = [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)].map(|(x, y)| {
-                        // Behind the eye it goes on for ever.
                         let w = (m[6] * x + m[7] * y + m[8]).max(1e-3);
                         ((m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w)
                     });

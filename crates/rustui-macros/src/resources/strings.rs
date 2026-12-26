@@ -44,7 +44,6 @@ impl Output<'_> {
                 Err(e) => self.error(&path, e),
             }
         }
-        // The language the app is written in comes first, and names the values.
         files.sort_by_key(|(language, ..)| language != source);
         let has_source = files.first().is_some_and(|f| f.0 == source);
         let mut languages: Vec<&str> = files.iter().map(|f| &f.0[..]).collect();
@@ -72,7 +71,6 @@ impl Output<'_> {
                 if entry.symbol.is_some() {
                     self.errors.push(format!("{}: \"{}\" also needs a text in {source}.toml, the language the app is written in", entry.origin, entry.key));
                 }
-                // A text is its own translation.
                 let mut names = entry.names.clone();
                 entry.translations[0] = format(&entry.key, &mut names, false).unwrap_or_default();
             }
@@ -80,7 +78,6 @@ impl Output<'_> {
                 self.errors.push(format!("{}: \"{}\": {e}", entry.origin, entry.key));
             }
         }
-        // Sorted by the keys that are looked up, which `BTreeMap` takes care of.
         let strings = entries.iter().map(|(lookup, entry)| {
             let translations = entry.translations.iter().map(|t| pieces(t));
             quote!((#lookup, &[#(#translations),*]))
@@ -106,7 +103,7 @@ impl Output<'_> {
                 const #constant: #resource = #resource::generated(&CATALOG, #lookup, ::std::vec::Vec::new());
             }
         } else {
-            // Names a method of every type, or of this one, already has.
+            /// Names a method of every type, or of this one, already has.
             const TAKEN: [&str; 11] = ["clone", "eq", "fmt", "formatted", "from", "generated", "interpolated", "into", "ne", "resolve", "to_string"];
             if TAKEN.contains(&name.as_str()) || syn::parse_str::<Ident>(name).is_err() {
                 return Err(format!("the name `{name}` is taken in Rust; use another key"));
@@ -153,7 +150,6 @@ fn add(entries: &mut BTreeMap<String, Entry>, key: &str, value: &Value, index: u
     let lookup = lookup(&format(key, &mut names, true)?, &names)?;
     let known = entries.get(&lookup);
     if symbol.is_some() {
-        // The key says nothing about the values, so the first file decides.
         names = known.map(|e| e.names.clone()).unwrap_or_default();
     }
     let translation = read(value, &mut names, symbol.is_some() && known.is_none())?;
@@ -196,7 +192,6 @@ fn read(value: &Value, names: &mut Vec<String>, collect: bool) -> Result<Vec<Pie
         }
         return Ok(vec![Piece::Plural(0, forms)]);
     };
-    // `birds = { one = .. }` next to the text says how to write its {birds}.
     let mut out = format(text, names, collect)?;
     for (name, forms) in table.iter().filter(|(k, _)| *k != "text") {
         let index = names.iter().position(|n| n == name).ok_or(format!("there is no {{{name}}} in the text"))?;
@@ -212,7 +207,6 @@ fn plural(table: &toml::Table, names: &mut Vec<String>, collect: bool) -> Result
     if let Some(k) = table.keys().find(|k| CATEGORIES.iter().all(|c| c.0 != *k)) {
         return Err(format!("`{k}` is not a plural form; use zero, one, two, few, many or other"));
     }
-    // `other` has every value, so it decides their order.
     let other = table.get("other").and_then(Value::as_str).ok_or("a plural needs the form `other`")?;
     format(other, names, collect)?;
     let forms = CATEGORIES.iter().filter_map(|(name, variant)| table.get(*name).map(|text| (*variant, text)));
@@ -292,7 +286,7 @@ mod tests {
     use super::Piece::*;
     use super::*;
 
-    /// Reads one string from an English and a Vietnamese file.
+    /// Reads one string from two files.
     fn entry(key: &str, en: &str, vi: &str) -> Result<(String, Entry)> {
         let mut entries = BTreeMap::new();
         for (i, value) in [en, vi].into_iter().enumerate().filter(|v| !v.1.is_empty()) {
@@ -312,9 +306,9 @@ mod tests {
         assert_eq!(e.translations[1], [text("Xong "), Argument(1), text("%, "), Argument(0)]);
         assert_eq!(e.symbol, None);
 
-        let (_, e) = entry("trip", r#""{who} to {place}""#, r#""Tới {place}: {who}""#).unwrap();
+        let (_, e) = entry("trip", r#""{who} to {place}""#, r#""Off to {place}: {who}""#).unwrap();
         assert_eq!((e.symbol.as_deref(), &e.names[..]), (Some("trip"), &["who".to_string(), "place".into()][..]));
-        assert_eq!(e.translations[1], [text("Tới "), Argument(1), text(": "), Argument(0)]);
+        assert_eq!(e.translations[1], [text("Off to "), Argument(1), text(": "), Argument(0)]);
     }
 
     #[test]
@@ -355,11 +349,11 @@ mod tests {
             title = "Your cart"
         "#;
         let vi = r#"
-            greeting = "Xin chào"
-            "Plain English" = "Tiếng Anh"
+            greeting = "Hello there"
+            "Plain English" = "Other words"
             "{a} same" = "{a}"
             "{b} same" = "{b}"
-            only_here = "Chỉ ở đây"
+            only_here = "Only here"
             count = 3
         "#;
         let (code, errors) = generate("strings", &[("strings/en.toml", en), ("strings/vi.toml", vi), ("strings/notes.txt", "")]);

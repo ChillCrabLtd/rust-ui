@@ -16,7 +16,6 @@ fn each_mistake_gives_one_error_that_explains_it() {
     );
     std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
     std::fs::copy(here.join("../../Cargo.lock"), dir.join("Cargo.lock")).unwrap();
-    // Everything it needs has been downloaded to build this test.
     let mut cargo = Command::new(env!("CARGO"));
     cargo.args(["check", "--offline", "--message-format=short", "--color=never", "--target-dir"]).arg(dir.join("target")).current_dir(&dir);
     let out = String::from_utf8(cargo.output().unwrap().stderr).unwrap();

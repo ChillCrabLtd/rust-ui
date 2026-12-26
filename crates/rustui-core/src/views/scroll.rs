@@ -67,7 +67,6 @@ impl ScrollDismissesKeyboardMode {
 
 primitive!([C: View] ScrollView<C>, |this, cx| {
     let state = cx.local(ScrollState::default);
-    // Scrolling content behaves like a stack along the other axis.
     let scroll = (this.axis, state.clone());
     let vertical = this.axis == Axis::Vertical;
     let margins = cx.env.content_margins;
@@ -93,7 +92,6 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
     };
     let inside = |e: &mut crate::env::Env| {
         (e.stack, e.scroll) = (Some(this.axis), Some(scroll));
-        // These are for this scroll view, not for those inside it.
         (e.content_margins, e.scroll_targets, e.scroll_position, e.scroll_goal) = (Insets::ZERO, None, None, None);
         (e.scroll_anchor, e.scroll_clip_disabled) = (None, false);
         e.scroll_observers.clear();
@@ -343,7 +341,6 @@ impl ScrollState {
         let to = self.max.get() * share;
         match self.heading.get() {
             _ if self.is_held() || self.velocity.get() != 0.0 || self.is_at(share) => {}
-            // On its way already.
             Some(mut t) if animation.is_none() => {
                 t.to = to;
                 self.heading.set(Some(t));
@@ -443,7 +440,6 @@ impl ScrollState {
         }
         let rest = self.rest.get();
         let max = self.max.get().max(rest);
-        // Small fixed steps keep the motion independent of the frame rate.
         let steps = (dt * 1000.0).round() as usize;
         let (mut x, mut v, mut snapping) = (self.offset.get(), self.velocity.get(), self.snapping.get());
         let snap = self.snap.get().min(max).max(0.0);
@@ -457,7 +453,7 @@ impl ScrollState {
             if x == target {
                 v *= DECELERATION;
             } else {
-                // Critically damped spring back to the edge.
+                /// Critically damped spring back to the edge.
                 const OMEGA: f64 = 12.0;
                 v += (-OMEGA * OMEGA * (x - target) - 2.0 * OMEGA * v) * 0.001;
             }
@@ -501,14 +497,12 @@ impl Scroller {
         self.state.viewport.get()
     }
     pub fn turn_page(&self, axis: Option<Axis>, forward: bool) -> Option<(usize, usize)> {
-        // Fingers move the other way there, but "next" is always forwards.
         let forward = forward != (self.rtl && axis == Some(Axis::Horizontal));
         axis.is_none_or(|a| a == self.axis).then(|| self.state.turn_page(forward)).flatten()
     }
     /// The part of the window that it scrolls in, without what is under bars.
     pub fn window(&self) -> Rect {
         let (from, to) = (self.state.offset.get(), self.state.offset.get() + self.state.viewport.get());
-        // Whatever is beside it is not its business.
         let far = 1e6;
         let area = match self.axis {
             Axis::Horizontal if self.rtl => Rect::new(-from, -far, self.viewport() - from, far),
@@ -644,12 +638,10 @@ impl ScrollEl {
         if x <= 0.0 || x >= max {
             return;
         }
-        // Where it would come to rest by itself.
         let end = x + v * 0.5;
         let stop = match behavior {
             ScrollTargetBehavior::Paging => {
                 let page = s.viewport.get().max(1.0);
-                // One page at a time, however hard the push.
                 (end / page).round().clamp((x / page).floor(), (x / page).ceil()) * page
             }
             ScrollTargetBehavior::ViewAligned => match self.target(n, end + s.margins.get().0) {
@@ -697,7 +689,6 @@ impl ScrollEl {
                 _ => s.offset.get(),
             },
             Some(a) => start - before + (end - start - (view - before - after)) * self.pick(Point::new(a.0, a.1)),
-            // Just far enough to be seen.
             None if start - before < x => start - before,
             None if end + after > x + view => end + after - view,
             None => x,
@@ -758,7 +749,6 @@ impl ScrollEl {
             return;
         }
         let (s, (content, frame, o), m) = (&self.state, self.laid.get(), self.extras.margins);
-        // Only along the way that it scrolls.
         let o = if self.axis == Axis::Vertical && self.sideways.is_none() { Insets { x0: 0.0, x1: 0.0, ..o } } else { o };
         let insets = Insets::new(o.x0 + m.x0, o.y0 + m.y0, o.x1 + m.x1, o.y1 + m.y1);
         let across = self.sideways.as_ref().map_or(0.0, |s| s.offset.get());
@@ -770,7 +760,6 @@ impl ScrollEl {
             container_size: (frame.to_vec2() - m.size().to_vec2()).to_size(),
         };
         let both = || std::iter::once(s).chain(&self.sideways);
-        // Nothing says that a wheel has stopped but the time that goes by.
         both().map(|s| s.hold.get()).filter(|t| *t > now()).for_each(|t| cx.wake_at(t));
         let phase = if both().any(|s| s.is_held() || now() < s.hold.get()) {
             ScrollPhase::Interacting
@@ -797,7 +786,6 @@ impl ScrollEl {
         }
         let c = Point::new(cx.size.width / 2.0, REFRESHING / 2.0 - s.snap.get());
         match s.refreshing.get() {
-            // Pops when it starts.
             Some(since) => super::controls::spinner(cx, c, 14.5 * (1.2 - (now() - since).min(0.2)), color),
             None => {
                 let progress = (pull - 26.0) / (PULL - 26.0);
@@ -874,12 +862,10 @@ impl Element for ScrollEl {
         let content = n.children[0].measure(q, cx) + margins.size();
         let (length, extent, at) = match self.axis {
             Axis::Horizontal => (size.width, content.width, Point::ZERO),
-            // As in SwiftUI, small content stays in the corner.
             Axis::Vertical if self.sideways.is_some() => (size.height, content.height, Point::ZERO),
             Axis::Vertical => (size.height, content.height, Point::new((size.width - content.width) / 2.0, 0.0)),
         };
         let share = self.extras.anchor.map(|a| self.pick(Point::new(a.0, a.1)));
-        // Content that is smaller goes to the same side.
         let at = at + share.map_or(Vec2::ZERO, |a| self.along((length - extent).max(0.0) * a, false));
         let o = match self.axis {
             _ if self.sideways.is_some() => cx.overflow(size, Edge::ALL),
@@ -892,9 +878,7 @@ impl Element for ScrollEl {
         s.insets.set(if self.axis == Axis::Horizontal { (o.x0, o.x1) } else { (o.y0, o.y1) });
         s.viewport.set(length);
         s.snap.set(self.bar.as_ref().map_or(0.0, |b| b.large.get()));
-        // Content that scrolls at all can scroll the large title away.
         let max = if extent > length { (extent - length).max(s.snap.get()) } else { 0.0 };
-        // Otherwise it may be on its way back from past the edge.
         if s.max.replace(max) != max && s.grabbed.get().is_none() && s.velocity.get() == 0.0 {
             match share {
                 Some(share) if !s.painted.get() => s.offset.set(max * share),
@@ -909,7 +893,6 @@ impl Element for ScrollEl {
                 s.offset.set(s.clamped(s.offset.get()));
             }
         }
-        // What moves touches the edges of the screen in no fixed way.
         let safe = if self.axis == Axis::Vertical && self.sideways.is_none() { nowhere_down(cx.safe) } else { NOWHERE };
         cx.with_safe(safe, |cx| n.children[0].place(at + Vec2::new(margins.x0, margins.y0), q, cx));
         cx.container = container;
@@ -939,7 +922,6 @@ impl Element for ScrollEl {
             cx.animating |= s.step();
         }
         let offset = self.state.offset.get();
-        // The first one is the outermost.
         if let Some(tab) = self.extras.tab.as_ref().filter(|t| t.scroll.borrow().upgrade().is_none()) {
             tab.scroll.replace(Rc::downgrade(&self.state));
         }
@@ -950,7 +932,6 @@ impl Element for ScrollEl {
             bar.below.set(self.state.max.get() - offset);
         }
         if let Some(f) = &self.folding {
-            // Bouncing at either end is not scrolling.
             let now = offset.clamp(0.0, self.state.max.get());
             let before = self.state.seen.replace(Some(now)).unwrap_or(now);
             if now != before {
@@ -992,11 +973,9 @@ impl Element for ScrollEl {
         let pick = move |v: Vec2| if axis == Axis::Horizontal { v.x * side } else { v.y };
         let (a, b, c, d) = (self.state.clone(), self.state.clone(), self.state.clone(), self.state.clone());
         let (refresh, sheet) = (self.extras.refresh.clone(), self.extras.sheet.clone());
-        // Pulling down a page that can be closed that way is not for its content.
         let closes = self.bar.as_ref().is_some_and(|b| b.closes_downwards()) && refresh.is_none();
         let start = self.state.clone();
         let closing = closes.then(|| Rc::new(move |by: Vec2| by.y < 0.0 || start.offset.get() > 0.0) as Rc<dyn Fn(Vec2) -> bool>);
-        // Whether this drag moves the sheet around the content.
         let lifts = Rc::new(Cell::new(None));
         let (sheet_too, lifted) = (sheet.clone(), lifts.clone());
         let across = self.sideways.clone().filter(|s| s.max.get() > 0.0);
@@ -1018,7 +997,6 @@ impl Element for ScrollEl {
                     if dismiss {
                         set_focus(None);
                     }
-                    // As on iOS, what the finger does until this is a drag is lost.
                     let by = pick(v.translation);
                     let by = by - by.clamp(-SLACK, SLACK);
                     if lifts.get().is_none() {
@@ -1076,17 +1054,13 @@ impl ScrollEl {
         }
         let alpha = (if s.grabbed.get().is_some() { 1.0 } else { ((1.0 - idle) / 0.3).min(1.0) }) as f32 * 0.35;
         let past = (-offset).max(offset - max).max(0.0);
-        // As measured, it is at the edge of the screen, whose round corner it leaves
-        // out, and also what is behind the bars counts as seen.
         let o = self.laid.get().2;
         let (before, after) = s.insets.get();
         let corner = match () {
             _ if after < 20.0 => 0.0,
-            // The iPhone Duo has the same space beside the page.
             _ if o.x1 >= 60.0 => DUO_CORNER,
             _ => SCREEN_CORNER,
         };
-        // A large title scrolls away, so it is not in the way.
         let title = s.snap.get();
         let track = view + title - 6.0 - (corner - after).max(0.0);
         let (seen, all) = (view + before + after, view + max + before + after);
@@ -1202,7 +1176,6 @@ fn observed(content: impl View, watch: impl Fn(&ScrollNews) -> Option<Rc<dyn Fn(
     let watch: Watch = Rc::new(watch);
     let observer = (*cx.scope("observer", |cx| cx.local(|| Rc::new(ScrollObserver(RefCell::new(watch.clone())))))).clone();
     observer.0.replace(watch);
-    // A scope of its own, so that several on the same view do not share storage.
     cx.scope("observed", |cx| cx.with_env(|e| e.scroll_observers.push(observer), |cx| content.build(cx)));
 }
 pub(crate) struct GeometryWatch<V, T> {
@@ -1223,7 +1196,6 @@ primitive!([V: View, T: PartialEq + Clone + 'static] GeometryWatch<V, T>, |this,
         if last.borrow().as_ref() == Some(&new) {
             return None;
         }
-        // Told once at the start, like other changes of the geometry.
         let old = last.borrow_mut().replace(new.clone()).unwrap_or_else(|| new.clone());
         let action = action.clone();
         Some(Rc::new(move || action(old.clone(), new.clone())) as Rc<dyn Fn()>)
@@ -1276,7 +1248,6 @@ impl<V: Clone, T> Clone for WithPosition<V, T> {
     }
 }
 component!([V: View, T: Hash + Clone + 'static] WithPosition<V, T>, |this, cx| {
-    // Runs again when the binding changes, so that a frame is drawn.
     this.binding.get();
     let position: Rc<dyn Position> = Rc::new(Positioned(this.binding, this.anchor));
     cx.with_env(|e| (e.scroll_position, e.scroll_ids) = (Some(position), true), |cx| this.content.build(cx));
@@ -1366,7 +1337,6 @@ impl ScrollPosition {
 #[derive(Clone)]
 pub(crate) struct WithGoal<V>(pub V, pub Binding<ScrollPosition>);
 component!([V: View] WithGoal<V>, |this, cx| {
-    // Runs again when it changes, so that a frame is drawn.
     this.1.get();
     cx.with_env(|e| (e.scroll_goal, e.scroll_ids) = (Some(this.1), true), |cx| this.0.build(cx));
 });
@@ -1418,7 +1388,6 @@ pub(crate) struct Refreshable<V> {
     pub action: Rc<dyn Fn() -> LocalFuture>,
 }
 primitive!([V: View] Refreshable<V>, |this, cx| {
-    // One for as long as the view exists, as what is inside depends on it.
     let refresh = cx.scope("refresh", |cx| (*cx.local(|| Rc::new(Refresh(RefCell::new(this.action.clone()))))).clone());
     refresh.0.replace(this.action);
     cx.with_env(|e| e.refresh = Some(refresh), |cx| this.content.build(cx));
@@ -1450,7 +1419,6 @@ mod tests {
         s.viewport.set(800.0);
         s.release(-1000.0);
         let end = settle(&s);
-        // v / (1 - rate) per ms is about half the velocity in points.
         assert!((400.0..520.0).contains(&end), "stopped at {end}");
     }
 
@@ -1465,7 +1433,6 @@ mod tests {
             s.release(velocity);
             assert_eq!(settle(&s), end, "from {from} at {velocity}");
         }
-        // As when the content shrinks under a view at rest.
         s.offset.set(30.0);
         assert_eq!(settle(&s), 52.0);
     }

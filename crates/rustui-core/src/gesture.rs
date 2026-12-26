@@ -251,8 +251,6 @@ impl CoordinateSpace {
     pub const GLOBAL: Self = Self::Global;
 }
 
-// Taps
-
 /// How far a finger may wander before a touch stops being a tap.
 pub(crate) const TAP_SLOP: f64 = 10.0;
 /// How long to wait for another tap, and how far away it can be.
@@ -377,8 +375,6 @@ impl Recognizer<SpatialTapValue> for Tap {
     }
 }
 
-// Long press
-
 /// A finger that rests on the view. Its value is true from the start, and the
 /// gesture ends once the finger has rested long enough.
 #[derive(Clone)]
@@ -456,8 +452,6 @@ impl Recognizer<bool> for LongPress {
     }
 }
 
-// Drag
-
 /// State of a drag, in the coordinates of the view that receives it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DragValue {
@@ -524,7 +518,6 @@ impl Recognizer<DragValue> for Dragging {
         let local = self.gesture.space == CoordinateSpace::Local;
         let place = |t: &Touch| if local { (t.start, t.at, t.velocity.0) } else { (t.global.0, t.global.1, t.velocity.1) };
         let still = e.down().count();
-        // The last finger counts as it is lifted.
         let touches: Vec<Touch> = e.touches.iter().filter(|t| t.down || still == 0).copied().collect();
         let Some(first) = touches.first() else { return if self.active { Phase::Ended } else { Phase::Failed } };
         let n = touches.len() as f64;
@@ -552,8 +545,6 @@ impl Recognizer<DragValue> for Dragging {
         self.value.filter(|_| self.active)
     }
 }
-
-// Two fingers
 
 /// Two fingers that move apart or together.
 #[derive(Clone, Copy, Debug)]
@@ -662,7 +653,6 @@ impl Pair {
             }
         };
         let span = b.at - a.at;
-        // Goes on past half a turn.
         let turned = (span.atan2() - self.span.atan2()).to_degrees();
         self.last_angle += (turned - self.last_angle + 180.0).rem_euclid(360.0) - 180.0;
         Some(Moved { scale: span.hypot() / self.span.hypot().max(1.0), degrees: self.last_angle, middle: a.at.midpoint(b.at) })
@@ -720,8 +710,6 @@ fn without_pair(active: bool, had_one: bool, e: &Event) -> Phase {
         _ => Phase::Possible,
     }
 }
-
-// What gestures do
 
 macro_rules! wrapper {
     ($name:ident { $($field:ident: $ty:ty),* } $(, $extra:ident)?) => {
@@ -892,8 +880,6 @@ impl<V, U> Recognizer<U> for Mapped<V, U> {
     }
     pass_on!(rest);
 }
-
-// Combinations
 
 /// Two recognizers, and how far each is.
 struct Both<A, B> {

@@ -112,7 +112,7 @@ fn folder(name: &'static str, files: impl Into<Vec<File>>) -> File {
 }
 fn files() -> Vec<File> {
     vec![
-        folder("Trips", [folder("Đà Lạt", [file("Hotel.pdf"), file("Waterfall.jpg")]), folder("Huế", [file("Food.txt")]), file("Packing.txt")]),
+        folder("Trips", [folder("The lake", [file("Hotel.pdf"), file("Waterfall.jpg")]), folder("The old town", [file("Food.txt")]), file("Packing.txt")]),
         folder("Work", [file("Plan.txt"), file("Budget.xls")]),
         file("Readme.md"),
     ]

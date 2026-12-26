@@ -40,8 +40,6 @@ fn small(size: (f64, f64)) -> Snapshot {
     Snapshot { size: size.into(), safe_area: Default::default(), ..Snapshot::default() }
 }
 
-// In front and behind
-
 #[test]
 fn views_in_front_are_drawn_last_and_touched_first() {
     let touched = Log::default();
@@ -79,8 +77,6 @@ fn a_depth_counts_only_among_the_views_of_one_container() {
     assert_eq!(colors.last(), Some(&Color::GREEN.resolve(ColorScheme::Light)));
 }
 
-// Space at the edges
-
 #[test]
 fn padding_of_the_safe_area_is_space_that_scrolling_uses() {
     let touched = Log::default();
@@ -99,7 +95,6 @@ fn padding_of_the_safe_area_is_space_that_scrolling_uses() {
         }
     });
     near(filled(&mut app, Color::RED)[0], 40.0, 30.0, 100.0, 40.0);
-    // The last one in sight goes on to the edge, and can be touched there.
     app.tap_at(Point::new(290.0, 50.0));
     assert_eq!(*touched.borrow(), ["2"]);
     app.drag(Point::new(200.0, 50.0), Point::new(130.0, 50.0));
@@ -120,7 +115,6 @@ fn padding_of_the_safe_area_is_as_large_as_other_padding() {
     let yellow = filled(&mut app, Color::YELLOW)[0];
     near(yellow, 120.0, 90.0, 60.0, 60.0);
     near(red[0], 140.0, 110.0, 20.0, 20.0);
-    // Without regard for the safe area a view gets that space back.
     near(red[1], 100.0, 150.0, 100.0, 60.0);
 }
 
@@ -141,12 +135,9 @@ fn bars_can_be_at_every_edge() {
     near(green[0], 38.0, 0.0, 162.0, 80.0);
     near(red[1], 170.0, 140.0, 30.0, 20.0);
     near(green[1], 0.0, 80.0, 170.0, 80.0);
-    // What does not take all the space does not get larger than it needs.
     near(green[2], 75.0, 160.0, 50.0, 20.0);
     near(red[2], 95.0, 188.0, 10.0, 10.0);
 }
-
-// Placeholders
 
 #[test]
 fn placeholders_say_nothing_and_keep_their_place() {
@@ -174,7 +165,6 @@ fn placeholders_say_nothing_and_keep_their_place() {
         })
         .collect();
     let [(bar, color)] = bars[..] else { panic!("{bars:?}") };
-    // Eleven characters of 17 points, from the baseline to the top of capitals.
     assert!((bar.width() - 86.9).abs() < 0.5 && (bar.height() - 12.0).abs() < 0.1, "{bar:?}");
     let red = Color::RED.resolve(ColorScheme::Light);
     assert_eq!(color[..3], red[..3]);
@@ -214,18 +204,16 @@ struct Profile {
 impl View for Profile {
     fn body(self) -> impl View {
         let is_real = self.reasons.is_empty();
-        ui! { VStack { Text("Lan"); if is_real { Text("Real") } } }
+        ui! { VStack { Text("Ada"); if is_real { Text("Real") } } }
     }
 }
 #[test]
 fn views_know_why_they_are_redacted() {
     let mut app = TestApp::new(Loading);
-    assert!(!app.shows("Lan") && !app.shows("Real"));
+    assert!(!app.shows("Ada") && !app.shows("Real"));
     app.tap("Load");
-    assert!(app.shows("Lan") && app.shows("Real"));
+    assert!(app.shows("Ada") && app.shows("Real"));
 }
-
-// Lists
 
 fn rows(app: &mut TestApp, names: &[&str]) -> Vec<f64> {
     let tree = app.tree();
@@ -285,8 +273,6 @@ fn lists_and_editors_show_what_is_behind_them_when_asked() {
     let (mut a, mut b) = (TestApp::new(move || editor(false)), TestApp::new(move || editor(true)));
     assert_eq!(white(&mut a), white(&mut b) + 1);
 }
-
-// Scrolling
 
 #[test]
 fn scrolling_tells_where_it_is_and_why() {
@@ -349,8 +335,6 @@ fn what_sticks_out_of_a_scroll_view_can_be_seen() {
     assert_eq!(clips(&mut a), clips(&mut b) + 1);
 }
 
-// Colours
-
 #[test]
 fn a_gradient_goes_across_the_text_that_has_it() {
     let gradient = || LinearGradient([Color::RED, Color::BLUE], Alignment::LEADING, Alignment::TRAILING);
@@ -388,8 +372,6 @@ fn a_picture_can_have_the_colour_of_text() {
     let mut app = TestApp::new(move || picture().interpolation(Interpolation::None).resizable());
     assert!(ops(&mut app).iter().any(|op| matches!(op, DrawOp::Image { sharp: true, .. })));
 }
-
-// Layouts
 
 #[layout]
 struct Stairs {
@@ -431,8 +413,6 @@ fn layouts_of_an_app_take_views_in_braces() {
     assert_eq!(red.len(), 5);
     near(red[1], red[0].x0 + 20.0, red[0].y0 + 20.0, 10.0, 10.0);
 }
-
-// Keys and pointers
 
 #[view]
 struct Keys {
@@ -548,15 +528,12 @@ fn views_know_when_a_pointer_is_above_them() {
     assert!(seen.borrow().is_empty(), "fingers do not hover");
 }
 
-// Sheets
-
 #[test]
 fn a_sheet_can_have_a_background_of_its_own() {
     let mut app = TestApp::on(small((400.0, 800.0)), || {
         ui! { Text("Page").sheet(isPresented: .constant(true)) { Text("Sheet").presentationDetents([.medium]).presentationBackground(.yellow).presentationCornerRadius(5) } }
     });
     let yellow = filled(&mut app, Color::YELLOW);
-    // It is laid out as wide as the screen, and drawn 16 points narrower.
     near(yellow[0], 8.0, 363.9, 384.0, 428.1);
 }
 
@@ -583,8 +560,6 @@ fn keys_reach_buttons_in_the_rows_of_a_form() {
     assert_eq!(app.host.keyboard_shortcuts(), [("s".into(), "Key, Save".to_string())]);
 }
 
-// Tints and labels
-
 #[test]
 fn the_tint_is_that_of_the_place_where_it_is_drawn() {
     let mut app = TestApp::on(small((200.0, 300.0)), || {
@@ -598,7 +573,6 @@ fn the_tint_is_that_of_the_place_where_it_is_drawn() {
                 }
                 .tint(.red)
                 Text("c").tint(.green).foregroundStyle(.tint)
-                // A tint of itself changes nothing.
                 Text("d").foregroundStyle(.tint).tint(.tint).tint(.orange)
             }
         }
@@ -613,7 +587,6 @@ fn the_tint_is_that_of_the_place_where_it_is_drawn() {
     }
     let half = Color::RED.opacity(0.5);
     let expected = [Color::BLUE, Color::RED, Color::RED, half, Color::GREEN, Color::ORANGE];
-    // The page comes first.
     assert_eq!(found[1..], expected.map(|c| c.resolve(ColorScheme::Light)));
 }
 
@@ -624,7 +597,6 @@ fn a_view_can_be_the_icon_of_a_label() {
     let mut app = TestApp::on(small((200.0, 100.0)), label);
     let (icon, text) = (filled(&mut app, Color::RED)[0], title(&mut app));
     assert_eq!(text.x0 - icon.x1, 8.0);
-    // In a list icons share a column, and do not make rows higher.
     let mut app = TestApp::on(small((440.0, 400.0)), move || ui! { List { label(); Text("Row") } });
     let icon = filled(&mut app, Color::RED)[0];
     assert_eq!((icon.center().x, icon.center().y), (52.0, 35.0 + 27.0));

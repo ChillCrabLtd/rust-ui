@@ -27,7 +27,6 @@ fn cache_folder() -> Option<Retained<AnyObject>> {
         let files: *mut AnyObject = msg_send![class!(NSFileManager), defaultManager];
         let urls: *mut AnyObject = msg_send![files, URLsForDirectory: CACHES, inDomains: USER];
         let caches: *mut AnyObject = msg_send![urls, firstObject];
-        // Apps on a Mac share the folder.
         let process: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
         let name = text(msg_send![process, processName]).unwrap_or_default();
         msg_send![caches, URLByAppendingPathComponent: string(&format!("{name}/images")).as_deref()]
@@ -161,7 +160,6 @@ mod tests {
             for stream in server.incoming().take(3) {
                 let mut stream = stream.unwrap();
                 let mut request = String::new();
-                // What is sent comes after the head.
                 while !request.ends_with(if request.starts_with("POST") { "}" } else { "\r\n\r\n" }) {
                     let mut part = [0; 2048];
                     let length = stream.read(&mut part).unwrap();
@@ -181,16 +179,13 @@ mod tests {
             let _stop = fetch(&request, Box::new(move |r| send.send(r).unwrap()));
             receive.recv().unwrap()
         };
-        // The port is part of the address, so that no other test run cached it.
         let here = UrlRequest(format!("{address}here")).header("X-Test", "yes");
         let data = |request: UrlRequest| load(request).map(|(data, _)| data);
         assert_eq!(data(here.clone()), Ok(b"data".to_vec()));
         let (_, missing) = load(UrlRequest(format!("{address}gone"))).unwrap();
         assert_eq!((missing.status_code, missing.is_success(), missing.header("cache-control")), (404, false, Some("max-age=600")));
-        // Not to the same address, whose data would count as old then.
         assert_eq!(data(UrlRequest(format!("{address}here/new")).header("X-Test", "yes").method("POST").body("{\"a\":1}")), Ok(b"taken".to_vec()));
         assert_eq!(served.join().unwrap(), [(true, true), (false, false), (false, true)]);
-        // The server is gone now.
         assert_eq!(data(here.clone().cache_policy(CachePolicy::ReturnCacheDataDontLoad)), Ok(b"data".to_vec()));
         assert!(load(here.cache_policy(CachePolicy::ReloadIgnoringLocalCacheData)).is_err());
         assert_eq!(load(UrlRequest("not an address")).unwrap_err().kind, UrlErrorKind::BadUrl);

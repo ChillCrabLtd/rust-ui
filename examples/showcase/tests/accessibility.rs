@@ -248,13 +248,11 @@ fn the_largest_text_stays_on_screen() {
             app.open(page);
             app.nothing_sticks_out(page);
         }
-        // The board is meant to stick out.
         for page in WINDOWS.into_iter().filter(|p| *p != "Both ways at once") {
             let mut app = App::with(shot(), move || NavigationStack(showcase::pad::PadTour()).environment(direction));
             app.open(page);
             app.nothing_sticks_out(page);
         }
-        // Cards scroll sideways, and a table with three columns is too wide.
         for page in PARTS.into_iter().filter(|p| !["Pages and cards", "Up to the edges", "Grids"].contains(p)) {
             let mut app = App::with(shot(), move || NavigationStack(showcase::parts::PartsTour()).environment(direction));
             app.open(page);

@@ -66,7 +66,7 @@ impl View for Fonts {
             List {
                 Section("A font of the app", footer: "Pacifico is a file in resources/fonts. It grows with the text size.") {
                     Text("Hello from the beach").font(.custom("Pacifico", size: 28, relativeTo: .title))
-                    Text("Xin chào từ bãi biển").font(.custom("Pacifico", size: 20))
+                    Text("Hello from the beach").font(.custom("Pacifico", size: 20))
                 }
                 Section("Designs", footer: "The letters of the system, which differ between platforms.") {
                     Text("Rounded").fontDesign(.rounded)

@@ -61,7 +61,6 @@ pub fn answer() -> Option<Answer> {
 /// A host that shows the last panic.
 pub fn screen(code_is_watched: bool) -> Host {
     let panic = LAST.take();
-    // What it interrupted would otherwise go on here.
     let mut host = Host::new(move || AnyView::new(explanation(panic.clone(), code_is_watched)));
     host.recover();
     host

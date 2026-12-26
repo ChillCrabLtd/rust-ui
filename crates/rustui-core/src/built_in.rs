@@ -10,12 +10,10 @@ macro_rules! words {
             strings: &[$(($key, &[$(words!(@ $text)),*])),*],
         };
     };
-    // Around a value.
     (@ ($before:literal, $after:literal)) => { &[Piece::Text($before), Piece::Argument(0), Piece::Text($after)] };
     (@ $text:literal) => { &[Piece::Text($text)] };
 }
 
-// Sorted by key.
 #[rustfmt::skip]
 words! {
     BUILT_IN ["en" "ar" "ca" "cs" "da" "de" "el" "es" "fi" "fr" "he" "hi" "hr" "hu" "id" "it" "ja" "ko" "nb" "nl" "pl" "pt-BR" "ro" "ru" "sk" "sl" "sv" "th" "tr" "uk" "vi" "zh-Hans" "zh-Hant"]
@@ -75,8 +73,6 @@ words! {
     ]
 }
 
-// What is only spoken. Unlike `BUILT_IN` it does not translate an app's own text.
-// Sorted by key.
 #[rustfmt::skip]
 words! {
     SPOKEN ["en" "ar" "ca" "cs" "da" "de" "el" "es" "fi" "fr" "he" "hi" "hr" "hu" "id" "it" "ja" "ko" "nb" "nl" "pl" "pt-BR" "ro" "ru" "sk" "sl" "sv" "th" "tr" "uk" "vi" "zh-Hans" "zh-Hant"]

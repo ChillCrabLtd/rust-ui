@@ -32,7 +32,6 @@ impl View for Screen {
 }
 
 impl Screen {
-    // Arguments
 
     fn missing_colon(self) -> impl View {
         ui! { VStack(spacing 16) { Text("a").font(.title) } } //~ spacing => `spacing` needs a colon: `spacing: 16`
@@ -86,7 +85,6 @@ impl Screen {
         ui! { VStack(spacing: 1, spacing: 2) { Text("a") } } //~ spacing: 2 => `spacing:` is here twice
     }
 
-    // Views of the app
 
     fn misspelt_label_of_an_own_view(self) -> impl View {
         ui! { Card(titel: "a", subtitle: "b") } //~ titel => no field `titel` on type `&CardLabels`
@@ -98,7 +96,6 @@ impl Screen {
         ui! { Card("a") } //~ Card => this function takes 2 arguments but 1 argument was supplied
     }
 
-    // Names
 
     fn misspelt_view(self) -> impl View {
         ui! { VStak(spacing: 16) { Text("a").font(.title) } } //~ VStak => cannot find function, tuple struct or tuple variant `VStak`
@@ -125,7 +122,6 @@ impl Screen {
         ui! { Toggle("a", isOn: $onn) } //~ onn => no field `onn` on type `Screen`
     }
 
-    // Braces and dots
 
     fn views_without_braces(self) -> impl View {
         ui! { VStack(spacing: 16) } //~ VStack => the views of `VStack` go in braces: `VStack { .. }`
@@ -155,7 +151,6 @@ impl Screen {
         }
     }
 
-    // Values
 
     fn number_for_a_view(self) -> impl View {
         ui! { VStack { 5 Text("a") } } //~ 5 => this is not a view; `Text("5")` shows it
@@ -182,7 +177,6 @@ impl Screen {
         ui! { Toggle("a", isOn: true) } //~ true => `isOn:` needs a binding, such as `$name`
     }
 
-    // One mistake does not hide another
 
     fn three_mistakes(self) -> impl View {
         ui! {
@@ -194,7 +188,6 @@ impl Screen {
     }
 }
 
-// Attributes
 
 #[view]
 struct Misspelt {

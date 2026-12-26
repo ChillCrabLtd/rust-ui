@@ -100,7 +100,6 @@ impl AttributeContainer {
             font_width: self.font_width.or(outer.font_width),
             monospaced_digit: self.monospaced_digit.or(outer.monospaced_digit),
             foreground_color: self.foreground_color.or(outer.foreground_color),
-            // One of the two is what this part asked for.
             foreground_gradient: self.foreground_gradient.or_else(|| outer.foreground_gradient.clone().filter(|_| self.foreground_color.is_none())),
             background_color: self.background_color.or(outer.background_color),
             underline_style: self.underline_style.or(outer.underline_style),
@@ -214,8 +213,6 @@ impl std::ops::Add for AttributedString {
         self
     }
 }
-
-// Markdown
 
 /// Whether text could mean more than it says.
 pub(crate) fn may_be_markdown(text: &str) -> bool {
@@ -350,7 +347,6 @@ fn emphasize(nodes: &mut [Node], first: usize) {
         };
         let fits = |n: &Node| match n.kind {
             Kind::Mark(d, left, all, true, closes) if d == c && left > 0 => {
-                // `*a**b*` is one emphasis, not two.
                 let odd = (closes || opens) && (all + were) % 3 == 0 && (all % 3 != 0 || were % 3 != 0);
                 if c == '~' { left == count && left <= 2 } else { !odd }
             }
@@ -369,7 +365,6 @@ fn emphasize(nodes: &mut [Node], first: usize) {
                 (_, 2) => n.attributes.font_weight = Some(FontWeight::BOLD),
                 _ => n.attributes.italic = Some(true),
             }
-            // Marks in between that found no partner stay as they are written.
             if let Kind::Mark(_, _, _, open, close) = &mut n.kind {
                 (*open, *close) = (false, false);
             }
@@ -447,7 +442,6 @@ fn address(text: &str, before: Option<char>) -> Option<(String, String, usize)> 
     let prefix = ["https://", "http://", "www."].into_iter().find(|p| text.get(..p.len()).is_some_and(|t| t.eq_ignore_ascii_case(p)));
     if let Some(prefix) = prefix {
         let mut all = &text[..text.find(|c: char| c.is_whitespace() || "<]".contains(c)).unwrap_or(text.len())];
-        // What belongs to the sentence around it.
         loop {
             let unopened = all.ends_with(')') && all.matches(')').count() > all.matches('(').count();
             match all.strip_suffix(['.', ',', ':', ';', '!', '?', '"', '\'', '*', '_', '~', ']']).or(all.strip_suffix(')').filter(|_| unopened)) {
@@ -471,8 +465,6 @@ fn mail(text: &str) -> Option<usize> {
     let (first, last) = host.rsplit_once('.')?;
     (!first.is_empty() && last.len() > 1 && last.chars().all(|c| c.is_ascii_alphabetic())).then_some(name + 1 + host.len())
 }
-
-// Values
 
 /// Stands for a value in a template while it is parsed, followed by a character
 /// that says which. What values say is not Markdown.
@@ -523,7 +515,6 @@ mod tests {
         for (source, expected) in [
             ("**Bold**, *it*, ***both***, `co*d*e`, ~~gone~~", "{b|Bold}, {i|it}, {bi|both}, {c|co*d*e}, {s|gone}"),
             ("**a *b* c** __under__ _it_", "{b|a }{bi|b}{b| c} {b|under} {i|it}"),
-            // As it looks in SwiftUI on iOS 27.3.
             ("# Title\n- item\n1. \\*no\\* &amp; snake_case_word 2 * 3 * 4", "# Title\n- item\n1. *no* & snake_case_word 2 * 3 * 4"),
             ("*open and **unclosed", "*open and **unclosed"),
             ("*a**b*", "{i|a**b}"),

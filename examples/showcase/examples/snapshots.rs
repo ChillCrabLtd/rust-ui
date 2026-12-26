@@ -66,7 +66,6 @@ fn main() {
         d.tap(200.0, 195.0);
         d.wait(1.0);
         d.save(dir, name);
-        // A finger on the middle pane, then on the tab bar.
         d.host.pointer_down(Point::new(160.0, 135.0), d.time);
         d.wait(0.5);
         d.host.pointer_cancel();
@@ -117,9 +116,8 @@ fn main() {
     d.scroll(120.0);
     d.save(dir, "icons-dark");
 
-    // Every language in both appearances, from the same code.
     for (color_scheme, appearance) in [(ColorScheme::Light, "light"), (ColorScheme::Dark, "dark")] {
-        for language in ["en", "vi"] {
+        for language in ["en", "en-US"] {
             for (i, screen) in ["home", "controls", "motion", "settings"].into_iter().enumerate() {
                 let mut d = Device::with(Snapshot { color_scheme, locale: Locale(language), ..Snapshot::default() });
                 d.tap(tab(i).0, tab(i).1);

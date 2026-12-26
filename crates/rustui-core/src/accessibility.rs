@@ -424,7 +424,6 @@ pub(crate) fn combine(mut into: AccessibilityNode, parts: Vec<AccessibilityNode>
     for mut p in sorted(parts) {
         p.each(&mut |e| all.push(e.clone()));
     }
-    // Pictures say nothing beside words.
     let pictures = all.iter().filter(|e| e.traits.contains(AccessibilityTraits::IS_IMAGE)).count();
     if pictures < all.len() {
         all.retain(|e| !e.traits.contains(AccessibilityTraits::IS_IMAGE));
@@ -518,12 +517,10 @@ impl Host {
                 say = crate::resource::spoken("Page {0} of {1}", &self.locale, &[&page.to_string(), &pages.to_string()]);
             }
             AccessibilityAction::ScrollToVisible => {
-                // From the inside out, as with the caret of a text field.
                 n.scrollers.iter().rev().for_each(|s| s.show(n.frame));
             }
             AccessibilityAction::Focus(on) => n.focus.iter().filter(|l| (l.is_on)() != on).for_each(|l| (l.set)(on)),
         }
-        // VoiceOver reads the new value right away.
         self.settle();
         state::request_repaint();
         self.accessibility = None;

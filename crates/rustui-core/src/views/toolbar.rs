@@ -97,12 +97,10 @@ primitive!([C: View] ToolbarItem<C>, |this, cx| {
         cx.with_env(change, |cx| cx.collect("items", |cx| this.content.clone().build(cx)))
     };
     let mut nodes = build(cx, false);
-    // An icon that confirms is on glass in the accent colour. Words are not.
     if confirms && matches!(cx.env.button_style, ButtonStyle::Automatic) && !nodes.iter().any(shows_text) {
         nodes = build(cx, true);
     }
     for (i, node) in nodes.into_iter().enumerate() {
-        // A plain spacer does the same as one for toolbars.
         let is_space = node.el.is_spacer();
         let slot = Slot { is_space, grows: is_space, ..slot };
         cx.scope(i, |cx| cx.push(SlotEl(slot), vec![node]));
@@ -182,14 +180,12 @@ impl ToolbarEl {
         for c in &n.children {
             let slot = c.bar_slot().unwrap_or_default();
             let own = c.wears_glass();
-            // Words stay on the page.
             let fits = !slot.is_space && !slot.grows && !shows_text(c) && c.measure(Proposal::UNSPECIFIED, cx).width <= COLUMN;
             if !fits {
                 joined &= !slot.is_space;
                 out.push(None);
                 continue;
             }
-            // Those that belong together share a piece of glass.
             let start = match end {
                 0.0 => 0.0,
                 _ if joined && !own => end + COLUMN_STEP - COLUMN,
@@ -232,10 +228,8 @@ impl ToolbarEl {
                 continue;
             }
             let slot = slot(c);
-            // Its size comes from what is left.
             let s = if slot.is_space || slot.grows { Size::ZERO } else { c.measure(p, cx) };
             let own = c.wears_glass();
-            // Icons sit closer to the rim than words do.
             let side = if s.width <= 30.0 { 11.0 } else { 16.0 };
             let width = match () {
                 _ if slot.is_space || slot.grows => 0.0,
@@ -246,7 +240,6 @@ impl ToolbarEl {
         }
         let gap = |i: usize| match i {
             0 => 0.0,
-            // A space is as wide as one gap, not two.
             _ if cells[i].2.is_space => 0.0,
             _ if cells[i - 1].2.is_space || cells[i].3 || cells[i - 1].3 => GAP,
             _ => 8.0,
@@ -279,7 +272,6 @@ impl ToolbarEl {
         let items: Vec<_> = on_screen(n).into_iter().filter(|(i, _)| aside[*i].is_none()).collect();
         for (at, (i, c)) in items.iter().enumerate() {
             let Some(r) = glass.iter().find(|r| r.contains(c.frame.center())).filter(|_| !Self::stands_alone(c)) else { continue };
-            // Neighbours share what is between them.
             let start = at.checked_sub(1).map_or(r.x0, |b| ((items[b].1.frame.x1 + c.frame.x0) / 2.0).max(r.x0));
             let end = items.get(at + 1).map_or(r.x1, |a| ((c.frame.x1 + a.1.frame.x0) / 2.0).min(r.x1));
             out[*i] = Rect::new(start, 0.0, end, self.height) - Vec2::new(0.0, self.gone.get());
@@ -325,8 +317,6 @@ impl ToolbarEl {
                 joined = false;
                 continue;
             }
-            // Glass reaches halfway to a neighbour on the same piece, and
-            // otherwise as far as the item's own margin.
             let side = |f: Rect| (if f.width() <= 30.0 { 11.0_f64 } else { 16.0 }).max((self.height - f.width()) / 2.0);
             let shares = |other: Option<&Node>| other.filter(|o| !stands_alone(o)).map(|o| o.frame);
             let before = if i > 0 { shares(at(i - 1)) } else { None };
@@ -491,7 +481,6 @@ component!([] SearchField, |this, cx| {
     const MOVE: crate::animation::Animation = crate::animation::Animation::spring(0.35, 1.0);
     let SearchField(search, searching) = this;
     let (start, stop, text) = (searching.clone(), searching.clone(), search.text.clone());
-    // Typing begins when the app starts the search, too.
     let typing = cx.state(false);
     let is_empty = text.get().is_empty();
     let clear = (!is_empty).then(|| {
@@ -528,7 +517,6 @@ component!([] SearchField, |this, cx| {
     };
     let appears = searching.clone();
     let field = HStack((bar, close)).spacing(GAP).on_change(searching.get(), begin);
-    // Where a button opened it, it is new.
     let field = field.on_appear(move || {
         if appears.get() && !typing.get() {
             typing.set(true);

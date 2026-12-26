@@ -41,7 +41,6 @@ fn a_note_is_kept() {
     assert_eq!(files(&folder), ["Shopping"], "saved when typing paused");
     app.go_back();
     assert!(app.shows("1 note"));
-    // After a new start it is still there.
     let mut app = open(&folder);
     app.tap("Shopping");
     assert_eq!(app.find("Note").unwrap().value, "Shopping");
@@ -91,22 +90,12 @@ fn an_ipad_has_both_side_by_side() {
 }
 
 #[test]
-fn it_speaks_vietnamese() {
-    let folder = with(&[("1.txt", "Đi chợ")]);
-    let mut app = TestApp::on(Snapshot { locale: Locale("vi"), ..Snapshot::default() }, move || App(folder.clone()));
-    assert!(app.shows("Ghi chú") && app.shows("1 ghi chú"));
-    app.tap("Đi chợ");
-    assert!(app.shows("2 từ"));
-}
-
-#[test]
 fn it_is_easy_to_read_and_to_touch() {
     let folder = with(&[("1.txt", "Trip\nTickets"), ("2.txt", "Recipe")]);
     for color_scheme in [ColorScheme::Light, ColorScheme::Dark] {
         let folder = folder.clone();
         let mut app = TestApp::on(Snapshot { color_scheme, ..Snapshot::default() }, move || App(folder.clone()));
         let mut issues = app.host.accessibility_audit();
-        // The grey of the search field is that of iOS.
         issues.retain(|i| i.element != "Search");
         assert_eq!(issues, []);
         app.tap("Trip");

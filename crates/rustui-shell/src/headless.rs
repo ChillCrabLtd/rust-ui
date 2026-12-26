@@ -99,7 +99,6 @@ pub fn run(root: &Root) {
     for (subject, root) in &subjects {
         for (device_name, device) in &plan.devices {
             let name = if device_name.is_empty() { subject.clone() } else { format!("{subject}, {device_name}") };
-            // A panic in one does not stop the others.
             let done = crate::crash::guard(|| show(&plan, &name, device, root.clone()));
             match done {
                 Some(Ok(picture)) => pictures.push(picture),
@@ -128,7 +127,6 @@ struct Picture {
 
 fn show(plan: &Plan, name: &str, device: &Snapshot, root: Root) -> Result<Picture, String> {
     let mut app = TestApp::on(device.clone(), move || root());
-    // What it looks like then is still worth seeing.
     let result = app.run(&plan.script);
     let (width, height, pixels) = app.pixels();
     let picture = Picture { name: name.into(), width, height, pixels, scale: device.scale };

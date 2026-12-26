@@ -70,7 +70,6 @@ struct Made<V: NativeView> {
 }
 impl<V: NativeView> Drop for Made<V> {
     fn drop(&mut self) {
-        // The thread may be ending, and what it keeps with it.
         let known = HANDLES.try_with(|h| h.borrow_mut().remove(&self.id));
         if known.is_ok_and(|k| k.is_some()) {
             V::dismantle(&self.handle);

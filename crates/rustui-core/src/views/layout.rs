@@ -238,8 +238,6 @@ impl Element for FitsEl {
     }
 }
 
-// Grids
-
 /// Rows whose cells line up in columns. All of it is built, unlike `LazyVGrid`.
 #[derive(Clone)]
 pub struct Grid<C> {
@@ -315,7 +313,6 @@ struct GridRowEl {
 }
 impl Element for GridRowEl {
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
-        // Only asked outside a grid, where it is a plain row.
         let sizes: Vec<Size> = n.children.iter().map(|c| c.measure(p, cx)).collect();
         Size::new(p.width.unwrap_or(sizes.iter().map(|s| s.width).sum()), p.height.unwrap_or(sizes.iter().map(|s| s.height).fold(0.0, f64::max)))
     }
@@ -390,7 +387,6 @@ impl GridLayoutEl {
                 share(total, &limits, |i, w| singles(i).map(|c| c.2.measure(Proposal::new(w, None), cx).width).fold(0.0, f64::max))
             }
         };
-        // What spans several columns widens all of them alike.
         for (row, child) in rows.iter().zip(&n.children) {
             let whole = [(0, count.max(1), child)];
             for &(start, span, c) in row.as_deref().unwrap_or(&whole) {
@@ -440,7 +436,6 @@ impl Element for GridLayoutEl {
             starts.push(x);
             x += w + self.spacing.0;
         }
-        // The first cell that has an alignment for its column decides.
         let across: Vec<f64> = (0..columns.len())
             .map(|i| {
                 let cells = n.children.iter().filter(|r| r.el.grid_row().is_some()).flat_map(Self::cells);
@@ -464,7 +459,6 @@ impl Element for GridLayoutEl {
                         places.push((Point::new(starts[start], 0.0) + anchor.offset(cell, s).to_vec2(), q));
                     }
                     row.el.put_cells(places);
-                    // Its cells may go elsewhere although its own size is the same.
                     row.forget_layout();
                     row.place(Point::new(0.0, y), area, cx);
                 }
@@ -477,8 +471,6 @@ impl Element for GridLayoutEl {
         }
     }
 }
-
-// Sizes that depend on what is around
 
 /// How a view is sized by the window or the scroll view it is in.
 pub(crate) struct RelativeFrame {
@@ -555,7 +547,6 @@ impl Element for InsetAreaEl {
         n.children[0].measure(p.inset(taken), cx) + taken.size()
     }
     fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
-        // Beside the content the bar is no longer than that.
         let (q, s, taken) = self.bar(n, Proposal { width: p.width.map(|_| size.width), height: p.height.map(|_| size.height) }, cx);
         let rest = (size.to_vec2() - s.to_vec2()) * self.alignment;
         let at = match self.edge {
@@ -565,7 +556,6 @@ impl Element for InsetAreaEl {
             _ => Point::new(size.width - s.width, rest.y),
         };
         n.children[1].place(at, q, cx);
-        // The safe area ends at the bar, and what scrolls goes on under it.
         place_inside(&mut n.children[0], size, p, taken, cx);
     }
     fn first_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {

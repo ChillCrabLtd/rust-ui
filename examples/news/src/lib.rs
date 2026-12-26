@@ -15,21 +15,17 @@ rustui::resources!();
 pub struct App {
     /// Where the last feed is kept.
     folder: PathBuf,
-    #[environment]
-    locale: Locale,
 }
 impl View for App {
     fn body(self) -> impl View {
-        let language = if self.locale.identifier().starts_with("vi") { "vi" } else { "en" };
-        ui! { Front(language, self.folder.clone()).id(language).tint(.sea) }
+        ui! { Front(self.folder.clone()).tint(.sea) }
     }
 }
 
 #[view]
 struct Front {
-    language: String,
     folder: PathBuf,
-    #[state_object(Today::new(&language, folder))]
+    #[state_object(Today::new(folder))]
     today: Today,
     #[environment(HorizontalSizeClass)]
     across: UserInterfaceSizeClass,

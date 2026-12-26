@@ -113,7 +113,6 @@ fn memory_does_not_grow() {
     let _turn = turn();
     let rounds = std::env::var("RUSTUI_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(60);
     let mut app = TestApp::new(Everything);
-    // Until caches are full and buffers have their size.
     (0..20).for_each(|i| round(&mut app, i));
     let before = used();
     (0..rounds).for_each(|i| round(&mut app, i));

@@ -32,12 +32,10 @@ fn names_are_there_or_not_as_the_table_says() {
     for name in ["rustui", "rustui-core"] {
         sources(&root.join("crates").join(name).join("src"), &mut code);
     }
-    // Several types are made by one macro, which starts a line with their name.
     let starts = |name: &str| {
         let rest = |l: &str| l.trim().strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(['(', ',', ';', ':', ' ']));
         code.lines().any(rest)
     };
-    // A function, a modifier that a macro makes, or a type.
     let exists = |name: &str| {
         if let Some(modifier) = name.strip_prefix('.') {
             let name = snake(modifier);
@@ -61,7 +59,6 @@ fn names_are_there_or_not_as_the_table_says() {
             "—" => false,
             _ => continue,
         };
-        // Only plain names; the rest is prose.
         let is_name = |n: &&str| n.trim_start_matches('.').chars().all(|c| c.is_ascii_alphanumeric());
         for name in names.split('`').skip(1).step_by(2).filter(is_name) {
             count += 1;

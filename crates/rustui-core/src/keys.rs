@@ -120,7 +120,6 @@ impl KeyPress {
     /// What it can be the shortcut of.
     fn shortcuts(&self) -> impl Iterator<Item = KeyboardShortcut> {
         let own = KeyboardShortcut { key: self.key, modifiers: self.modifiers };
-        // Nobody thinks of "+" as a key that is pressed with shift.
         let sign = self.written.filter(|c| !c.is_alphabetic() && *c != self.key.0 && self.modifiers.contains(EventModifiers::SHIFT));
         let sign = sign.map(|c| KeyboardShortcut { key: KeyEquivalent(c), modifiers: self.modifiers.without(EventModifiers::SHIFT) });
         std::iter::once(own).chain(sign)

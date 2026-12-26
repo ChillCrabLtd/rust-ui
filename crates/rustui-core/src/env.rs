@@ -436,7 +436,6 @@ impl Env {
 }
 impl PartialEq for Env {
     fn eq(&self, other: &Env) -> bool {
-        // Names every field, so that a new one cannot be forgotten here.
         let Env {
             font,
             weight,
@@ -711,7 +710,6 @@ impl SizeClasses {
     /// What iOS would say about a window of this size.
     pub fn of(window: Size) -> Self {
         use UserInterfaceSizeClass::{Compact, Regular};
-        // The largest iPhones have room across when they lie on their side.
         let across = window.width >= 640.0 && window.height >= 480.0 || window.width >= 900.0;
         SizeClasses { horizontal: if across { Regular } else { Compact }, vertical: if window.height >= 480.0 { Regular } else { Compact } }
     }

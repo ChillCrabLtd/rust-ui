@@ -36,7 +36,6 @@ pub fn GeometryReader<V: View>(content: impl Fn(GeometryProxy) -> V + 'static) -
     GeometryReader { build: Rc::new(move |g, cx| content(g).build(cx)) }
 }
 primitive!([] GeometryReader, |this, cx| {
-    // The content is a component that only layout can build.
     let content = cx.id.child("reader");
     cx.keep(content);
     let el = ReaderEl { build: this.build, env: cx.env.clone(), content, parent: cx.owner, built: Cell::new(None) };
@@ -236,7 +235,6 @@ impl VisualEffect {
     pub(crate) fn transform(&self, size: Size, rtl: bool) -> Affine {
         let (side, anchor) = (if rtl { -1.0 } else { 1.0 }, self.anchor.on_screen(rtl));
         let c = anchor.point(size).to_vec2();
-        // A zero scale would not be invertible for hit testing.
         let nonzero = |v: f64| if v.abs() < 1e-4 { 1e-4 } else { v };
         Affine::translate(Vec2::new(self.offset.x * side, self.offset.y) + c)
             * Affine::rotate(self.degrees.to_radians() * side)

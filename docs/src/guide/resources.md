@@ -9,7 +9,7 @@ resources/
   icons/                 crab.svg
   fonts/                 Pacifico-Regular.ttf
   strings/en.toml
-  strings/vi.toml
+  strings/en-US.toml
   icon.png               the icon of the app, 1024 × 1024 pixels
 ```
 
@@ -33,10 +33,9 @@ In other files, write `use crate::app_resources::*;` to have the names there as 
 There is one file for each language. A text in the code is the key of its translation:
 
 ```toml
-# resources/strings/vi.toml
-"Delete" = "Xóa"
-"{count} guests" = "{count} khách"
-greeting = "Xin chào {name}!"
+# resources/strings/en-US.toml
+"My favourite colour" = "My favorite color"
+greeting = "Hi, {name}!"
 ```
 
 ```toml
@@ -54,5 +53,5 @@ Text(.greeting(self.name.get()))
 - Values go by their place, so the names between braces need not be those in the code.
 - `one`, `few`, `many` and `other` are the plural forms that the language needs.
 - Numbers, dates and money are written as the language does. RustUI has its own words, such as "Cancel" and "Search", in 32 languages.
-- `.environment(Locale("vi"))` sets the language of a view, and `cargo rustui snapshot --language en,vi` draws the app in several.
+- `.environment(Locale("de"))` sets the language of a view, and `cargo rustui snapshot --language en,de` draws the app in several.
 - Arabic and Hebrew start at the right, and layouts turn around by themselves. That is why there are `leading` and `trailing`, and not left and right.

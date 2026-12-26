@@ -111,7 +111,6 @@ impl Repeater {
         self.ran.set(false);
         self.task.set(Some(Tied(Task::new(async move {
             for i in 0.. {
-                // As measured: slow for five, fast for fifteen, then faster.
                 sleep(Duration::from_millis(if i < 5 {
                     500
                 } else if i < 20 {
@@ -177,7 +176,6 @@ component!([L: View] Button<L>, |this, cx| {
     let tint = match (env.disabled, this.destructive) {
         (true, _) => Color::TERTIARY,
         (_, true) => Color::RED,
-        // Items of a bar are not tinted.
         _ if env.in_bar => Color::PRIMARY,
         _ => env.tint,
     };
@@ -192,14 +190,12 @@ component!([L: View] Button<L>, |this, cx| {
         };
         let color = match env.rows {
             Rows::Swipe(_) => prominent,
-            // On the glass of an alert red stands out more.
             Rows::Dialog(_) if this.destructive && !env.disabled => Color::light_dark(Color::hex(0xEE2D30), Color::hex(0xFF686B)),
             _ => color,
         };
         let (rows, stays, destructive) = (env.rows.clone(), this.stays_open, this.destructive);
         let tap = move |_| match &rows {
             Rows::Swipe(row) => {
-                // Lists animate what becomes of their rows.
                 with_animation(Animation::DEFAULT, || action());
                 row.finish(destructive);
             }
@@ -214,7 +210,6 @@ component!([L: View] Button<L>, |this, cx| {
         };
         let press = move |down| state.set(down);
         let gesture = Gesture { tap: Some(Rc::new(tap)), tap_count: 1, press: Some(Rc::new(press)), ..Gesture::default() };
-        // The checkmark says that a row is selected.
         let chosen = if this.mark == Some(true) { AccessibilityTraits::IS_SELECTED } else { AccessibilityTraits::default() };
         let row = super::popups::row(AnyView::new(this.label), &env.rows, is_pressed, color, this.mark, &env);
         return row.element(ButtonEl { gesture, disabled: env.disabled, cancels: this.cancels }).accessibility_add_traits(chosen).build(cx);
@@ -222,7 +217,6 @@ component!([L: View] Button<L>, |this, cx| {
     let repeater = cx.local(Repeater::default);
     let repeats = env.button_repeat_behavior == ButtonRepeatBehavior::Enabled && !env.disabled;
     let (run, held) = (action, repeater.clone());
-    // Nothing is left to do once it is disabled.
     repeater.action.replace(repeats.then(|| run.clone()));
     let gesture = Gesture {
         tap: Some(Rc::new(move |_| {
@@ -263,7 +257,6 @@ component!([L: View] Button<L>, |this, cx| {
             return AnyView::new(v.font(font).padding(4).frame(Frame::new().min_width(side).min_height(side)));
         }
         let v = v.font(font).padding((Edge::HORIZONTAL, across)).padding((Edge::VERTICAL, down));
-        // Outside of bars icons make buttons that are not as high as texts do.
         let least = Frame::new().min_width(height);
         AnyView::new(v.frame(if in_bar { least.min_height(height) } else { least }))
     };
@@ -275,7 +268,6 @@ component!([L: View] Button<L>, |this, cx| {
     };
     let label = AnyView::new(this.label);
     let label = if env.default_action && env.weight.is_none() { AnyView::new(label.font_weight(FontWeight::SEMIBOLD)) } else { label };
-    // What the app says about the colour goes before all of these.
     let given = env.foreground_given;
     let faded = if env.disabled { 0.75 } else { 1.0 };
     let in_color = move |v: AnyView, color: Color| if given { AnyView::new(v.opacity(faded)) } else { AnyView::new(v.colored(color)) };
@@ -310,7 +302,6 @@ component!([L: View] Button<L>, |this, cx| {
         }
         ButtonStyle::Custom(make) => make(ButtonConfiguration { label, is_pressed }),
     };
-    // Dims at once and fades back, without animating anything else on screen.
     let was_pressed = cx.shown(is_pressed);
     let fade = (was_pressed == Some(true) && !is_pressed).then_some(Animation::ease_out(0.25));
     body.element(TransactionEl::new(fade)).element(ButtonEl { gesture, disabled: env.disabled, cancels: this.cancels }).build(cx);
@@ -410,7 +401,6 @@ component!([L: View] Toggle<L>, |this, cx| {
         ToggleStyle::Button => {
             let on = is_on.get();
             let (tint, disabled) = (cx.env.tint, cx.env.disabled);
-            // As large as a button with a border, in the tint, on a hint of it when on.
             let style = ButtonStyle::custom(move |c| {
                 let color = if disabled { Color::TERTIARY } else { tint };
                 let back = if on { tint.opacity(if disabled { 0.09 } else { 0.18 }) } else { Color::CLEAR };
@@ -455,12 +445,10 @@ impl<L: View, C: View> LabeledRow<L, C> {
 }
 primitive!([L: View, C: View] LabeledRow<L, C>, |this, cx| {
     let stacks = this.stacks && cx.env.settings.dynamic_type_size.is_accessibility_size();
-    // Rows of a list stay as high as their text.
     let slack = if cx.env.in_list && !stacks { -this.overhang } else { 0.0 };
     let value = this.value.map(|v| crate::format::number(v.get(), &cx.env.locale)).unwrap_or_default();
     let control = this.control.padding((Edge::VERTICAL, slack));
     if cx.env.labels_hidden {
-        // VoiceOver still says what the control is for.
         let label = ZStack(this.label).element(Unseen);
         return HStack((label, control)).spacing(0.0).element(LabeledEl { value }).build(cx);
     }
@@ -518,7 +506,6 @@ const SWITCHED: SensoryFeedback = SensoryFeedback::Impact(ImpactWeight::Light, 1
 const TRAVEL: f64 = 22.0;
 impl Element for SwitchEl {
     fn measure(&self, _: &Node, _: Proposal, _: &mut LayoutCx) -> Size {
-        // The track is wider than the space it takes, as on iOS.
         Size::new(TRACK.width - 2.0, TRACK.height)
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
@@ -753,7 +740,6 @@ impl Element for SliderEl {
                         x = (lo + ((x - lo) / step).round() * step).min(hi);
                     }
                     if value.get() != x {
-                        // Steps can be felt, and so can the ends.
                         if step.is_some() || x == lo || x == hi {
                             feedback(SensoryFeedback::Selection);
                         }
@@ -954,7 +940,6 @@ primitive!([] ProgressView, |this, cx| {
             ZStack((Circle().stroke(Color::SYSTEM_FILL, 3), Circle().trim(0.0, v).stroke(cx.env.tint, 3).rotation_effect(-90))).frame(Frame::new().width(24).height(24))
         });
         let label = this.label.map(|l| l.colored(Color::SECONDARY));
-        // A label says better what is in progress.
         let spinner = value.is_none().then(|| Progress(None).accessibility_hidden(label.is_some()));
         let text = value.map(|v| crate::format::percent(v.clamp(0.0, 1.0), &cx.env.locale)).unwrap_or_default();
         let all = VStack((spinner, ring, label, current)).spacing(8).accessibility_element(AccessibilityChildBehavior::COMBINE);
@@ -1003,7 +988,6 @@ impl Element for BarEl {
 struct SpinnerEl([f32; 4], f64, Locale);
 impl Element for SpinnerEl {
     fn measure(&self, _: &Node, _: Proposal, _: &mut LayoutCx) -> Size {
-        // The large one has a little space around it.
         let side = (2.0 * self.1 / 0.95).round().min(2.0 * self.1 + 2.0);
         let side = if self.1 > 10.0 { side } else { 2.0 * self.1 };
         Size::new(side, side)

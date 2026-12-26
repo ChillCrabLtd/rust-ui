@@ -236,7 +236,6 @@ define_class!(
         #[unsafe(method(accessibilityActivationPoint))]
         fn activation_point(&self) -> CGPoint {
             let at = self.ask(None, |v, n| {
-                // Something half under a bar is touched where it shows.
                 let shown = v.shown_part(n);
                 let point = n.point.unwrap_or(if shown.is_zero_area() { n.frame } else { shown }.center());
                 Some(to_screen(Rect::from_origin_size(point, (0.0, 0.0)), v).origin)
@@ -350,9 +349,6 @@ fn toggle_trait() -> UIAccessibilityTraits {
     unsafe { dlsym(RTLD_DEFAULT, c"UIAccessibilityTraitToggleButton".as_ptr()).cast::<UIAccessibilityTraits>().as_ref() }.copied().unwrap_or(0)
 }
 
-// What elements and the keyboard's view, which stands for the field in use,
-// have in common.
-
 /// Asks the node with this id, if it is still there.
 pub fn ask<R>(id: Id, otherwise: R, f: impl FnOnce(&AccessibilityView, &AccessibilityNode) -> R) -> R {
     let Some(v) = view() else { return otherwise };
@@ -380,8 +376,6 @@ pub fn container(id: Id) -> Option<Retained<AnyObject>> {
 }
 pub fn scroll(id: Id, direction: UIAccessibilityScrollDirection) -> bool {
     let (axis, forward) = match direction {
-        // Fingers move to the left to see what is on the right, but down and up
-        // are where the page goes.
         UIAccessibilityScrollDirection::Left => (Some(Axis::Horizontal), true),
         UIAccessibilityScrollDirection::Right => (Some(Axis::Horizontal), false),
         UIAccessibilityScrollDirection::Down => (Some(Axis::Vertical), true),
@@ -419,7 +413,6 @@ pub fn focused(id: Id, on: bool) {
         v.ivars().visited.borrow_mut().insert(tree.screen, id);
     }
     perform(id, AccessibilityAction::Focus(on));
-    // What is out of sight comes into view when VoiceOver goes there.
     if on {
         bring_into_view(id);
     }
@@ -470,7 +463,6 @@ impl AccessibilityView {
             let this: Retained<Self> = msg_send![super(this), initWithFrame: bounds];
             this.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight);
             let _: () = msg_send![parent, addSubview: &*this];
-            // Winit's own view takes keys, and so passes for a text field.
             let _: () = msg_send![super::ui_view(window), setAccessibilityElementsHidden: true];
             this
         }
@@ -503,7 +495,6 @@ impl AccessibilityView {
         if let Some(input) = n.field.as_ref().filter(|f| f.is_focused()).and_then(|f| input::element_for(f, n.id)) {
             return input;
         }
-        // It knows best what is in it.
         if let Some(view) = n.native.and_then(super::native::view) {
             return view.into_super().into_super().into_super();
         }
@@ -514,7 +505,6 @@ impl AccessibilityView {
     fn element_at(&self, at: Point, tree: &AccessibilityTree) -> Option<Retained<AnyObject>> {
         let mut hit: Option<&AccessibilityNode> = None;
         for n in tree.elements().into_iter().filter(|n| !self.shown_part(n).is_zero_area() && self.on_screen(n).contains(at)) {
-            // The later one is in front, unless it only surrounds the other.
             if hit.is_none_or(|h| n.frame.area() <= h.frame.area()) {
                 hit = Some(n);
             }
@@ -566,19 +556,14 @@ impl AccessibilityView {
             let told = ivars.told.borrow();
             (told.wanted, told.field)
         };
-        // VoiceOver goes where the app wants it, or stays with a text field
-        // that is another object now.
         let target = wanted.filter(|w| before.wanted != Some(*w)).or_else(|| {
             let changed = field.or(before.field).filter(|_| field != before.field);
             changed.filter(|f| listening && (ivars.focused.get() == Some(*f) || field.is_some()))
         });
-        // On a new screen it starts from the top, unless what it was on is still
-        // there, such as a tab. Coming back, it goes on where it was.
         let stays = ivars.focused.get().is_some_and(|f| tree.node(f).is_some());
         let new_screen = old.screen != tree.screen && !stays;
         let visited = ivars.visited.borrow().get(&tree.screen).copied().filter(|_| new_screen);
         let argument = target.or(visited).and_then(|id| tree.node(id)).map(|n| self.object(n));
-        // VoiceOver does not go to what it cannot see.
         target.or(visited).into_iter().for_each(bring_into_view);
         if new_screen {
             post(screen, argument.as_deref());

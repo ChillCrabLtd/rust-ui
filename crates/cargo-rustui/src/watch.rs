@@ -12,7 +12,6 @@ pub fn watch(app: &App, o: &Options, run: impl Fn(&App, &Options) -> Result<Opti
     let mut running = None;
     loop {
         match run(&app, &once) {
-            // The old window stays until there is a new one.
             Ok(new) => std::mem::replace(&mut running, new).into_iter().for_each(end),
             Err(e) => eprintln!("error: {e}"),
         }
@@ -20,11 +19,9 @@ pub fn watch(app: &App, o: &Options, run: impl Fn(&App, &Options) -> Result<Opti
         while newest(&app.dir) == seen {
             std::thread::sleep(Duration::from_millis(300));
         }
-        // Editors often save several files at once.
         std::thread::sleep(Duration::from_millis(100));
         let before = std::mem::replace(&mut seen, newest(&app.dir));
         if before.2 != seen.2 {
-            // Cargo does not know about new resources.
             touch(&app.dir.join("src/lib.rs"));
             seen = newest(&app.dir);
         }

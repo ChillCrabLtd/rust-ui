@@ -63,7 +63,6 @@ impl Locale {
         let hours = match self.twelve_hours {
             Some(twelve) if !self.identifier.contains("-u-") => {
                 let start = if base.contains("-u-") { "" } else { "-u" };
-                // Keys are in alphabetical order.
                 let hours = if twelve { "hc-h12" } else { "hc-h23" };
                 match base.split_once("-u-") {
                     Some((language, rest)) => format!("{language}-u-{hours}-{rest}"),
@@ -106,7 +105,6 @@ impl Locale {
     /// else the language the app is written in.
     pub(crate) fn choose(preferred: &[Locale]) -> Locale {
         let supported = |l: &&Locale| registered().any(|c| l.best_of(c.languages).is_some());
-        // In the user's region all the same.
         let written_in = || {
             let own = Locale(registered().next().map_or("en", |c| c.languages[0]));
             let Some(first) = preferred.first() else { return own };
@@ -122,7 +120,6 @@ impl Locale {
         let score = |other: &str| match parts(other) {
             _ if other.eq_ignore_ascii_case(&self.identifier) => 3,
             (l, s) if !l.eq_ignore_ascii_case(language) || (s != script && s.is_some() && script.is_some()) => 0,
-            // Written for the whole language rather than for another region.
             _ if !other.split('-').skip(1).any(|part| part.len() < 4) => 2,
             _ => 1,
         };
@@ -140,8 +137,6 @@ fn parts(identifier: &str) -> (&str, Option<&str>) {
     let implied = (language == "zh").then_some(if traditional { "Hant" } else { "Hans" });
     (language, script.or(implied))
 }
-
-// Strings
 
 /// Text to be shown in the language of the environment.
 ///
@@ -424,7 +419,6 @@ impl LocalizedStringResource {
         let mut found = catalog.into_iter().chain(registered()).chain([&BUILT_IN]).filter_map(|c| c.translations(key).map(|t| (c, t)));
         let mut written = None;
         let translated = found.find_map(|(catalog, translations)| {
-            // The first language is the one the app is written in.
             written.get_or_insert((catalog.languages[0], translations[0]));
             let i = locale.best_of(catalog.languages).filter(|i| !translations[*i].is_empty())?;
             Some((catalog.languages[i], translations[i]))
@@ -445,7 +439,6 @@ impl LocalizedStringResource {
                 Piece::Plural(i, forms) => {
                     let form = |wanted| forms.iter().find(|(category, _)| *category == wanted);
                     let number = self.arguments.get(i).map_or("", Argument::number);
-                    // As on iOS, a form for zero applies to 0 in every language.
                     let zero = form(PluralCategory::Zero).filter(|_| number.parse() == Ok(0.0));
                     if let Some((_, pieces)) = zero.or_else(|| form(plural_category(number, language))).or_else(|| form(PluralCategory::Other)) {
                         self.write(pieces, language, locale, out);
@@ -575,8 +568,6 @@ pub(crate) fn spoken(words: &str, locale: &Locale, arguments: &[&str]) -> String
     arguments.iter().enumerate().fold(text.to_string(), |text, (i, a)| text.replace(&format!("{{{i}}}"), a))
 }
 
-// Images
-
 /// A picture from the app's `resources/images`, in every appearance and scale it
 /// has, or an icon from `resources/icons`.
 #[derive(Clone, Copy, PartialEq)]
@@ -631,7 +622,6 @@ impl ImageResource {
             Kind::Drawing(light, night) => return Loaded::Drawing(if dark { night } else { light }),
             Kind::Icon(icon) => return Loaded::Icon(icon),
         };
-        // Anything without a dark version looks the same in the dark.
         let dark = dark && variants.iter().any(|v| v.dark);
         let candidates = || variants.iter().filter(|v| v.dark == dark);
         let sharp = candidates().filter(|v| f64::from(v.scale) >= display_scale).min_by_key(|v| v.scale);
@@ -668,7 +658,6 @@ mod tests {
         assert_eq!(best("en_GB", &["en", "en-GB"]), Some("en-GB"));
         assert_eq!(best("en-AU", &["en-GB", "en"]), Some("en"));
         assert_eq!(best("fr", &["en", "vi"]), None);
-        // What Bundle.preferredLocalizations answers on macOS.
         assert_eq!(best("pt-PT", &["en", "pt-BR", "zh-Hant", "fr"]), Some("pt-BR"));
         assert_eq!(best("zh-HK", &["en", "zh-Hans", "zh-Hant"]), Some("zh-Hant"));
         assert_eq!(best("zh-CN", &["en", "zh-Hant", "zh-Hans"]), Some("zh-Hans"));
@@ -710,10 +699,8 @@ mod tests {
         assert!(SPOKEN.strings.is_sorted_by_key(|s| s.0));
         assert_eq!(spoken("Back", &Locale("vi-VN"), &[]), "Quay lại");
         assert_eq!(spoken("Page {0} of {1}", &Locale("de"), &["2", "5"]), "Seite 2 von 5");
-        // Languages without a column, and words without a line.
         assert_eq!(spoken("Back", &Locale("eo"), &[]), "Back");
         assert_eq!(spoken("Something", &Locale("de"), &[]), "Something");
-        // Apps say what they want on screen.
         assert_eq!(LocalizedStringResource("Back").resolve(&Locale("de")), "Back");
     }
 

@@ -174,7 +174,6 @@ impl StackEl {
     }
     fn gap(&self, a: &Node, b: &Node) -> f64 {
         self.spacing.unwrap_or_else(|| match self.axis {
-            // Spacers bring their own minimum length instead of default spacing.
             _ if a.el.is_spacer() || b.el.is_spacer() => 0.0,
             Axis::Horizontal => DEFAULT_SPACING,
             Axis::Vertical => a.rim(false).space_to(b.rim(true)),
@@ -211,7 +210,6 @@ impl StackEl {
         let mut i = 0;
         while i < items.len() {
             let end = i + items[i..].iter().take_while(|x| x.priority == items[i].priority).count();
-            // Lower priorities keep only their minimum until this group is done.
             reserved -= items[i..end].iter().map(|x| x.min).sum::<f64>();
             for (k, item) in items[i..end].iter().enumerate() {
                 let share = ((remaining - reserved) / (end - i - k) as f64).max(0.0);
@@ -417,7 +415,6 @@ primitive!([] Divider, |_this, cx| {
         return super::popups::MenuGap().build(cx);
     }
     let vertical = cx.env.stack == Some(Axis::Horizontal);
-    // Darker than the lines of lists.
     let color = Color::light_dark(Color::hex(0x3C3C43).opacity(0.29), Color::hex(0x545458).opacity(0.6)).resolve(cx.env.look());
     cx.push(DividerEl { vertical, color }, vec![]);
 });

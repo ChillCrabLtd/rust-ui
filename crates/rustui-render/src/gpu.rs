@@ -28,9 +28,6 @@ impl Gpu {
         }
         let vulkan = with(wgpu::Backends::VULKAN);
         let adapters = pollster::block_on(vulkan.enumerate_adapters(wgpu::Backends::VULKAN));
-        // The Android emulator's Vulkan driver crashes on the second
-        // `vkQueueSubmit`: it reads `pWaitSemaphoreValues` even when there are
-        // only binary semaphores to wait for, and wgpu then leaves it null.
         let usable = adapters.iter().any(|a| !a.get_info().name.contains("GFXStream"));
         if usable { vulkan } else { with(wgpu::Backends::GL) }
     }
@@ -42,13 +39,11 @@ impl Gpu {
         let adapter = pollster::block_on(instance.request_adapter(&options)).map_err(|e| e.to_string())?;
         let descriptor = wgpu::DeviceDescriptor {
             label: Some("rustui"),
-            // Whatever the device offers, so older phones are not turned away.
             required_limits: adapter.limits(),
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         };
         let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).map_err(|e| e.to_string())?;
-        // A faulty frame should not take the app down.
         device.on_uncaptured_error(Arc::new(|e| eprintln!("rustui: GPU error: {e}")));
         device.set_device_lost_callback(|reason, message| eprintln!("rustui: GPU lost ({reason:?}): {message}"));
         Ok(Gpu { instance, adapter, device, queue })

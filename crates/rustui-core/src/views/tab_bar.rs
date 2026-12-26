@@ -95,7 +95,6 @@ pub(super) fn top_bar(items: &[TabItem], selected: usize, slide: Rc<Slide>, choo
         }));
     }
     let tabs: Vec<Vec<usize>> = entries.iter().map(|e| e.tabs.clone()).collect();
-    // A tab in a section stays the one it was.
     let tap = move |i: usize| {
         if let Some(tabs) = tabs.get(i) {
             choose(if tabs.contains(&selected) { selected } else { tabs[0] });
@@ -189,7 +188,6 @@ impl Element for TopBarEl {
     fn gesture(&self, n: &Node) -> Option<Gesture> {
         let centers: Vec<f64> = self.cells.borrow().iter().map(|c| c.0 + c.1 / 2.0).collect();
         let (rtl, width) = (n.rtl, n.frame.width());
-        // Between the middles of two tabs is between their numbers.
         let position = move |x: f64| {
             let x = if rtl { width - x } else { x };
             match centers.iter().position(|c| *c > x) {
@@ -258,7 +256,6 @@ impl Element for SideBarEl {
         let mark = Some((pill, 1.0 - lift.clamp(0.0, 1.0) as f32));
         cx.glass(Look { light: 0.06 * lift as f32, mark, ..self.look }, cx.bounds(), SIDE_WIDTH / 2.0, None);
         let (plain, chosen) = n.children.split_at(self.choice.count);
-        // It gives the other way, as it moves up and down.
         labels(cx, pill, (Vec2::new(6.0, 8.0) + Vec2::new(give.y, give.x)) * lift, lift, 0.2, plain, chosen);
     }
     fn child_takes_hits(&self, _: &Node, _: usize) -> bool {
@@ -269,7 +266,6 @@ impl Element for SideBarEl {
         bar.container = Some(crate::accessibility::ContainerKind::Group);
         bar.traits = AccessibilityTraits::IS_TAB_BAR;
         let selected = Some(self.slide.target().round() as usize);
-        // Cells that do not overlap, unlike the marker.
         let cell = |i: usize| Rect::from_origin_size((0.0, 6.0 + SIDE_STEP * i as f64), (SIDE_WIDTH, SIDE_STEP));
         bar.children = cx.collect(|cx| self.choice.access(n, 0, selected, AccessibilityTraits::default(), cell, cx));
         cx.push(bar);

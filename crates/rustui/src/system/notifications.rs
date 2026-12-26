@@ -285,8 +285,6 @@ impl Permission for Notifications {
     }
 }
 
-// Who hears about responses
-
 type Handler = Rc<dyn Fn(NotificationResponse)>;
 type Slot = RefCell<Option<Handler>>;
 thread_local! {
@@ -476,7 +474,6 @@ mod ios {
             match t {
                 NotificationTrigger::Now => None,
                 NotificationTrigger::TimeInterval { seconds, repeats } => {
-                    // The system throws an exception for less.
                     let seconds = seconds.max(if *repeats { 60.0 } else { 0.01 });
                     msg_send![class!(UNTimeIntervalNotificationTrigger), triggerWithTimeInterval: seconds, repeats: *repeats]
                 }
@@ -546,7 +543,6 @@ mod ios {
 
         unsafe impl NSObjectProtocol for AppDelegate {}
 
-        // UIApplicationDelegate
         impl AppDelegate {
             #[unsafe(method(application:didRegisterForRemoteNotificationsWithDeviceToken:))]
             fn registered(&self, _: &AnyObject, token: &NSData) {
@@ -585,7 +581,6 @@ mod ios {
         // SAFETY: class methods with the arguments that UserNotifications declares.
         unsafe {
             let action = |a: &NotificationAction| -> Retained<AnyObject> {
-                // UNNotificationActionOptions
                 let options = usize::from(a.is_destructive) << 1 | usize::from(a.opens_app) << 2;
                 match &a.placeholder {
                     None => msg_send![class!(UNNotificationAction), actionWithIdentifier: &*text(&a.identifier), title: &*text(&a.title), options: options],
@@ -635,7 +630,7 @@ mod ios {
     }
     pub async fn request() -> PermissionStatus {
         connect();
-        // Badge, sound and alert.
+        /// Badge, sound and alert.
         const ALL: usize = 1 | 2 | 4;
         with_checked_continuation(|done| {
             let answer = RcBlock::new(move |_: Bool, _: *mut AnyObject| done.resume(()));
@@ -657,7 +652,6 @@ mod ios {
             let mut user_info = Vec::new();
             for key in info.allKeys().iter() {
                 let value = info.objectForKey(&key);
-                // Those that a server sent have other things in them too.
                 let words = |o: &AnyObject| o.downcast_ref::<NSString>().map(ToString::to_string);
                 user_info.extend(words(&key).zip(value.and_then(|v| words(&v))));
             }
@@ -684,11 +678,9 @@ mod ios {
 
         unsafe impl NSObjectProtocol for Delegate {}
 
-        // UNUserNotificationCenterDelegate
         impl Delegate {
             #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
             fn will_present(&self, _: &AnyObject, _: &AnyObject, done: &Block<dyn Fn(usize)>) {
-                // Badge, sound, list and banner.
                 done.call((if IN_FRONT.get() { 1 | 2 | 8 | 16 } else { 0 },));
             }
             #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]

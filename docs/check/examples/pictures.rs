@@ -41,8 +41,6 @@ fn component(view: fn() -> AnyView, color_scheme: ColorScheme) -> Vec<u8> {
     render::png(width, (last - first) as u32, &pixels[first * row..last * row])
 }
 
-// The apps
-
 fn notes(device: Snapshot) -> Vec<u8> {
     let folder = std::env::temp_dir().join("rustui-pictures");
     _ = fs::remove_dir_all(&folder);
@@ -55,7 +53,6 @@ fn notes(device: Snapshot) -> Vec<u8> {
     ];
     for (i, text) in texts.iter().enumerate() {
         fs::write(folder.join(format!("{i}.txt")), text).unwrap();
-        // The newest note comes first.
         thread::sleep(Duration::from_millis(20));
     }
     TestApp::on(device, move || notes::App(folder.clone())).screenshot()
@@ -69,7 +66,6 @@ fn news(device: Snapshot) -> Vec<u8> {
     }
     set_fetch(fetch);
     let mut app = TestApp::on(device, || news::App(std::env::temp_dir().join("rustui-pictures-news")));
-    // Pictures are decoded on other threads.
     for _ in 0..40 {
         thread::sleep(Duration::from_millis(5));
         app.wait(0.05);

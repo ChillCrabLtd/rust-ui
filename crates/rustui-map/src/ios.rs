@@ -96,7 +96,6 @@ impl UIViewRepresentable for MapView {
         }
         let new_pins = *state.pins.borrow() != self.pins;
         if new_pins {
-            // The map may ask what they look like right away.
             state.pins.replace(self.pins.clone());
             show_pins(map, &self.pins);
         }
@@ -123,7 +122,6 @@ fn go(map: &MKMapView, position: MapCameraPosition, pins: &[Pin], animated: bool
     unsafe {
         match position {
             MapCameraPosition::PositionedByUser => {}
-            // MapKit's own method for this needs to know the size of the map.
             MapCameraPosition::Automatic => {
                 if let Some(all) = MapRegion::of(pins.iter().map(|p| p.coordinate)) {
                     go(map, MapCameraPosition::Region(all), pins, animated);
@@ -179,7 +177,6 @@ define_class!(
 
     unsafe impl NSObjectProtocol for Delegate {}
 
-    // MKMapViewDelegate
     impl Delegate {
         #[unsafe(method_id(mapView:viewForAnnotation:))]
         fn view_for(&self, _: &MKMapView, annotation: &AnyObject) -> Option<Retained<UIView>> {
@@ -231,7 +228,6 @@ impl Delegate {
 }
 /// Whether a finger moves the map, or has just let go of it.
 fn is_touched(map: &MKMapView) -> bool {
-    // MapKit's gestures are on the view inside.
     let inner = map.subviews().firstObject();
     let busy = |v: Retained<UIView>| {
         // SAFETY: a list of gesture recognizers, and their state: 0 is possible, and

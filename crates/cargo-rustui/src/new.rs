@@ -3,13 +3,12 @@
 use crate::*;
 
 const ONLINE: &str = "git = \"https://github.com/ChillCrabLtd/rust-ui\"";
-const FILES: [(&str, &[u8]); 9] = [
+const FILES: [(&str, &[u8]); 8] = [
     ("src/lib.rs", include_bytes!("../template/lib.rs")),
     ("src/main.rs", include_bytes!("../template/main.rs")),
     ("tests/app.rs", include_bytes!("../template/test.rs")),
     ("resources/colors.toml", include_bytes!("../template/colors.toml")),
     ("resources/strings/en.toml", include_bytes!("../template/en.toml")),
-    ("resources/strings/vi.toml", include_bytes!("../template/vi.toml")),
     ("resources/icon.png", include_bytes!("../template/icon.png")),
     (".gitignore", b"target/\n.DS_Store\n"),
     ("README.md", include_bytes!("../template/README.md")),
@@ -51,7 +50,6 @@ pub fn run(name: &str, id: Option<&str>, path: Option<&Path>) -> Result<()> {
         std::fs::write(&to, content).map_err(|e| format!("cannot write {}: {e}", to.display()))?;
     }
     let mut manifest = fill(include_str!("../template/app.toml")).replace("{{rustui}}", &source);
-    // Otherwise Cargo expects a workspace around it to know the app.
     let parent = std::env::current_dir().ok().map(|d| d.join(dir));
     if parent.iter().flat_map(|d| d.ancestors().skip(1)).any(|d| d.join("Cargo.toml").exists()) {
         manifest += "\n# Keeps the app apart from the workspace around it.\n[workspace]\n";

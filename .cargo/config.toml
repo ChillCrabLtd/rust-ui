@@ -1,4 +1,2 @@
 [alias]
 rustui = "run --quiet --package cargo-rustui --"
-# The name it had before.
-xtask = "run --quiet --package cargo-rustui --"

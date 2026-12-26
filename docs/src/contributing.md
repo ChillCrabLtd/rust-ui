@@ -13,7 +13,8 @@ cargo rustui ios --package showcase             # in a simulator
 - The type that a modifier returns names the view only once: two of them double it, and ten make a thousand. A closure names all the types of the function that it is in, so keep closures in an `Rc`. `crates/rustui/tests/types.rs` tries every modifier.
 - `cargo test` compiles the code in `docs/src/guide`, and checks the names in `docs/src/swiftui.md`. After a change to how components look: `cargo run -p guide-check --example pictures`.
 - Every `unsafe` block says why it is sound, which clippy checks. What only exists on iOS is checked with `--target aarch64-apple-ios-sim`.
-- Comments and documentation are in plain English.
+- Everything in the repository is in plain English: code, comments, documentation, samples and commit messages. Only the words that the framework itself has in other languages are not.
+- Comments are documentation: `///` for functions, types, fields and constants, `//!` for files. No comments inside of functions that tell what the code does or how it came about, and no notes. The one exception is `// SAFETY:` at `unsafe` blocks, which clippy asks for.
 - All documentation is this website. Its pages are in `docs/src`, and a new one gets a line in `docs/src/SUMMARY.md`. `mdbook serve docs --open` shows them while you write (`cargo install mdbook`). A push to `main` that changes them publishes the site.
 - No server runs the tests: the first three commands above have to pass before a push.
 

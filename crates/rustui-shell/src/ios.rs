@@ -86,13 +86,11 @@ pub fn size_classes(window: &Window) -> (SizeClasses, bool) {
         let traits: *mut AnyObject = msg_send![ui_window, traitCollection];
         (msg_send![traits, horizontalSizeClass], msg_send![traits, verticalSizeClass], msg_send![traits, userInterfaceIdiom])
     };
-    // UIUserInterfaceSizeClass: compact is 1, regular is 2.
     let class = |c: isize| if c == 1 { UserInterfaceSizeClass::Compact } else { UserInterfaceSizeClass::Regular };
     (SizeClasses { horizontal: if across == 0 { UserInterfaceSizeClass::Compact } else { class(across) }, vertical: class(down) }, idiom == 1)
 }
 
 /// Two of UIKit's protocols, which the delegate has to have by name.
-// A class may say that it has one if its methods have the right signatures.
 #[allow(clippy::missing_safety_doc)]
 mod protocols {
     objc2::extern_protocol!(
@@ -152,11 +150,9 @@ define_class!(
         }
     }
 
-    // The life of the app's only scene.
     impl SceneDelegate {
         #[unsafe(method(sceneDidBecomeActive:))]
         fn did_become_active(&self, _: &AnyObject) {
-            // Settings may have been changed in the system's app for them.
             rustui_core::storage::reload();
             enter(ScenePhase::Active);
         }
@@ -178,7 +174,6 @@ define_class!(
         }
     }
 
-    // Links that open the app while it runs: of its own scheme, and universal ones.
     impl SceneDelegate {
         #[unsafe(method(scene:openURLContexts:))]
         fn open_urls(&self, _: &AnyObject, contexts: *mut AnyObject) {
@@ -198,7 +193,6 @@ define_class!(
     impl SceneDelegate {
         #[unsafe(method(scene:willConnectToSession:options:))]
         fn will_connect(&self, scene: &AnyObject, _: &AnyObject, options: &AnyObject) {
-            // Links that started the app.
             // SAFETY: UIKit passes the connection options of the scene.
             unsafe {
                 open_contexts(msg_send![options, URLContexts]);
@@ -288,7 +282,6 @@ unsafe fn open(url: *mut AnyObject) {
 }
 fn enter(phase: ScenePhase) {
     let host = HOST.with_borrow(Weak::upgrade);
-    // UIKit calls this between events, when nothing else uses the host.
     if let Some(mut host) = host.as_ref().and_then(|h| h.try_borrow_mut().ok()) {
         host.set_scene_phase(phase);
     }
@@ -340,7 +333,6 @@ thread_local! {
 /// another orientation.
 pub fn in_scene<R>(create: impl FnOnce() -> R) -> R {
     extern "C-unwind" fn init(this: *mut AnyObject, _: Sel, frame: CGRect) -> *mut AnyObject {
-        // Whatever is called from here gets the real one.
         restore();
         let scene = scene();
         // SAFETY: a UIWindow that has just been allocated is initialised once,
@@ -409,7 +401,6 @@ pub fn take_over_from_launch_screen(window: &Window) {
         let layer: *mut AnyObject = msg_send![view, layer];
         let layers: *mut AnyObject = msg_send![layer, sublayers];
         let drawn: *mut AnyObject = layers.as_ref().map_or(std::ptr::null_mut(), |l| msg_send![l, firstObject]);
-        // The colour of the view, for the appearance the system is in.
         let color: *mut accessibility::CgColor = msg_send![layer, backgroundColor];
         if let Some(drawn) = drawn.as_ref() {
             let _: () = msg_send![drawn, setBackgroundColor: color];
@@ -419,7 +410,6 @@ pub fn take_over_from_launch_screen(window: &Window) {
 
 /// Gives system UI over the app, such as the keyboard, the app's appearance.
 pub fn set_window_style(window: &Window, scheme: ColorScheme) {
-    // UIUserInterfaceStyle: light is 1, dark is 2.
     let style: isize = if scheme == ColorScheme::Dark { 2 } else { 1 };
     let ui_window = ui_window(window);
     if !ui_window.is_null() {
@@ -441,7 +431,6 @@ fn ui_window(window: &Window) -> *mut AnyObject {
     }
     // SAFETY: called on the main thread with a view winit keeps alive, or null.
     let now: Option<Retained<AnyObject>> = unsafe { ui_view(window).as_ref().and_then(|v| msg_send![v, window]) };
-    // UIKit takes the view out while something covers all of the screen.
     LAST.with_borrow_mut(|last| {
         if now.is_some() {
             *last = now;
@@ -459,7 +448,6 @@ pub fn twelve_hours() -> bool {
         let locale: *mut AnyObject = msg_send![class!(NSLocale), autoupdatingCurrentLocale];
         text(msg_send![class!(NSDateFormatter), dateFormatFromTemplate: string("j").as_deref(), options: 0usize, locale: locale])
     };
-    // Such as "h a" and "HH".
     pattern.is_some_and(|p| p.contains(['a', 'h', 'K']))
 }
 
@@ -477,7 +465,6 @@ pub fn color_scheme() -> ColorScheme {
 /// Plays what iPhones can. The others are for watches and trackpads, as in
 /// SwiftUI.
 pub fn feedback(kind: SensoryFeedback) {
-    // UINotificationFeedbackType and UIImpactFeedbackStyle.
     let (notification, impact): (Option<isize>, Option<(isize, f64)>) = match kind {
         SensoryFeedback::Success => (Some(0), None),
         SensoryFeedback::Warning => (Some(1), None),

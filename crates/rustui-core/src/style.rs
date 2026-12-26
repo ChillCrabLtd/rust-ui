@@ -200,7 +200,6 @@ impl Color {
     pub fn resolve(&self, appearance: impl Into<Appearance>) -> [f32; 4] {
         let a = appearance.into();
         if self.is_tint {
-            // A tint is no tint of itself, see `ViewExt::tint`.
             return Color { is_tint: false, ..self.or_tint(a.tint) }.resolve(a);
         }
         if a.elevated && a.scheme == ColorScheme::Dark {
@@ -378,7 +377,6 @@ impl TextCase {
     pub const UPPERCASE: Self = Self::Uppercase;
     pub const LOWERCASE: Self = Self::Lowercase;
     pub(crate) fn apply(self, text: &str, locale: &crate::resource::Locale) -> String {
-        // The languages with a dotless i keep the two apart.
         let turkic = ["tr", "az"].contains(&locale.identifier().split('-').next().unwrap_or_default());
         match self {
             TextCase::Uppercase if turkic => text.replace('i', "İ").to_uppercase(),
@@ -489,7 +487,6 @@ impl Font {
         if let Some(sizes) = self.sizes.take() {
             let now = sizes[size as usize];
             if self.name.is_some() {
-                // By as much as lines of the style grow, like UIFontMetrics.
                 self.size *= leading(now.size) / leading(sizes[DynamicTypeSize::Large as usize].size);
             } else {
                 (self.size, self.lines) = (now.size, now);
@@ -652,7 +649,6 @@ mod tests {
             (f.size, (f.lines.height * 3.0).round())
         };
         use DynamicTypeSize::*;
-        // SwiftUI on iOS 27.3, in pixels of a third of a point.
         for (font, sizes) in [
             (Font::LARGE_TITLE, [(31., 117.), (34., 128.), (40., 151.), (44., 166.), (60., 226.)]),
             (Font::TITLE, [(25., 101.), (28., 113.), (34., 137.), (38., 153.), (58., 232.)]),
@@ -665,7 +661,6 @@ mod tests {
         }
         assert_eq!(at(Font::system(20), Accessibility5), (20., 72.));
         assert_eq!(at(Font::system(17), Large), (17., 61.));
-        // UIFontMetrics on iOS 27.3, which rounds to pixels.
         for (size, style, expected) in
             [(Accessibility1, Font::BODY, 30.91), (Accessibility5, Font::BODY, 56.36), (Accessibility1, Font::TITLE, 27.06), (XSmall, Font::BODY, 17.27)]
         {

@@ -1,5 +1,5 @@
 //! What Wikipedia shows on its front page today. It is free to use, needs no
-//! key, and is told nothing about the reader but the language.
+//! key, and is told nothing about the reader.
 
 use rustui::platform::{UrlError, UrlErrorKind};
 use rustui::prelude::*;
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Feed {
-    /// The article of the day, which not every language has.
+    /// The article of the day, which not every day has.
     #[serde(rename = "tfa")]
     pub featured: Option<Article>,
     #[serde(rename = "mostread")]
@@ -88,22 +88,20 @@ impl From<UrlError> for Problem {
     }
 }
 
-/// The feed of one language. The last one is kept as a file, so that there is
+/// The feed. The last one is kept as a file, so that there is
 /// something to read at once, and without a connection.
 #[observable]
 #[derive(Debug)]
 pub struct Today {
-    #[observation_ignored]
-    language: String,
     #[observation_ignored]
     folder: PathBuf,
     pub feed: Option<Feed>,
     pub problem: Option<Problem>,
 }
 impl Today {
-    pub fn new(language: &str, folder: PathBuf) -> Self {
-        let kept = fs::read(folder.join(format!("{language}.json"))).ok();
-        Today(language, folder, kept.and_then(|data| serde_json::from_slice(&data).ok()), None)
+    pub fn new(folder: PathBuf) -> Self {
+        let kept = fs::read(folder.join("feed.json")).ok();
+        Today(folder, kept.and_then(|data| serde_json::from_slice(&data).ok()), None)
     }
     /// Asks for the feed of today, and for the one of yesterday if that is still
     /// being made.
@@ -117,7 +115,6 @@ impl Today {
         }
         match result {
             Ok(mut feed) => {
-                // What was read most is only known in the course of the day.
                 if feed.most_read.is_none()
                     && let Ok(before) = self.fetch(Date::now().adding_days(-1)).await
                 {
@@ -131,7 +128,7 @@ impl Today {
         }
     }
     async fn fetch(&self, day: Date) -> Result<Feed, Problem> {
-        let url = format!("https://{}.wikipedia.org/api/rest_v1/feed/featured/{}/{:02}/{:02}", self.language, day.year(), day.month(), day.day());
+        let url = format!("https://en.wikipedia.org/api/rest_v1/feed/featured/{}/{:02}/{:02}", day.year(), day.month(), day.day());
         let (data, response) = UrlSession::shared().data(url).await?;
         if !response.is_success() {
             return Err(Problem::Server);
@@ -141,6 +138,6 @@ impl Today {
     /// Without the file there is only nothing to read next time.
     fn keep(&self, feed: &Feed) {
         let Ok(data) = serde_json::to_vec(feed) else { return };
-        _ = fs::create_dir_all(&self.folder).and_then(|()| fs::write(self.folder.join(format!("{}.json", self.language)), data));
+        _ = fs::create_dir_all(&self.folder).and_then(|()| fs::write(self.folder.join("feed.json"), data));
     }
 }

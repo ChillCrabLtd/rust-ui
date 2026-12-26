@@ -55,7 +55,6 @@ fn state_pages_and_places_outlive_the_code() {
             }
         }
     };
-    // The type of every container is another one here.
     let new = || {
         ui! {
             TabView {

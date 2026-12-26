@@ -21,7 +21,6 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
         c.args(args);
         c
     };
-    // Emulators on Intel machines are the only common x86_64 devices.
     let abi = if o.run {
         capture(&mut on_device(&["shell", "getprop", "ro.product.cpu.abi"])).map_err(|e| format!("{e}\nIs a device or emulator connected?"))?
     } else {
@@ -66,7 +65,6 @@ fn package(app: &App, o: &Options, sdk: &Sdk, triple: &str, abi: &str) -> Result
     let xml_folder = dir.join("res/xml");
     create_dir(&xml_folder)?;
     write(&xml_folder.join("languages.xml"), &locale_config(app))?;
-    // The system makes it smaller for each screen.
     for (folder, icon) in [("mipmap-xxxhdpi", &app.icon), ("mipmap-night-xxxhdpi", &app.dark_icon)] {
         let folder = dir.join("res").join(folder);
         if folder.exists() {
@@ -125,10 +123,7 @@ fn locale_config(app: &App) -> String {
 }
 
 fn manifest(app: &App, sdk: &Sdk) -> String {
-    // Predictive back would finish the activity without telling native code, so
-    // it is off and back arrives as a key.
     let (id, title, version, lib, api) = (xml(&app.identifier), xml(&app.title), xml(&app.version), &app.lib, &sdk.api);
-    // Older platforms do not know the attribute, and fail to package it.
     let languages = if api.parse().is_ok_and(|api: u32| api >= 33) { "\n      android:localeConfig=\"@xml/languages\"" } else { "" };
     let icon = if app.icon.is_some() { "\n      android:icon=\"@mipmap/icon\"" } else { "" };
     let build = app.build;

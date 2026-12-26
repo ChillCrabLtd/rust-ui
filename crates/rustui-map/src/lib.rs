@@ -2,7 +2,7 @@
 //!
 //! ```ignore
 //! Map(position: $position) {
-//!     Marker("Hoàn Kiếm", coordinate: Coordinate(21.0287, 105.8524)).systemImage("leaf.fill").tint(.green)
+//!     Marker("The park", coordinate: Coordinate(40.7829, -73.9654)).systemImage("leaf.fill").tint(.green)
 //! }
 //! .mapStyle(.hybrid)
 //! ```
@@ -239,7 +239,6 @@ struct Marked {
 impl View for Marked {
     fn body(self) -> impl View {
         let pins = self.pins;
-        // In one view, or each marker would be told about on its own.
         let content = ZStack(self.content).on_preference_change(Pins, move |new| pins.set(new));
         MapView(self.position, self.style, self.changed, self.pins.get()).background(content)
     }
@@ -270,7 +269,6 @@ mod tests {
         let two = MapRegion::of([Coordinate(21.0, 105.0), Coordinate(11.0, 107.0)]).unwrap();
         assert_eq!(two.center, Coordinate(16.0, 106.0));
         assert!(two.latitude_delta > 10.0 && two.longitude_delta > 2.0);
-        // Degrees are narrower far from the equator.
         let north = MapRegion::around(Coordinate(60.0, 10.0), 1000.0);
         assert!((north.longitude_delta / north.latitude_delta - 2.0).abs() < 1e-6);
     }

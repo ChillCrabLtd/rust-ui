@@ -85,7 +85,6 @@ impl Date {
     }
     /// Days since 1 January 1970.
     pub(crate) fn days(&self) -> i64 {
-        // Years start in March here, so that leap days come last.
         let y = i64::from(self.year) - i64::from(self.month <= 2);
         let m = (i64::from(self.month) + 9) % 12;
         let (era, of_era) = (y.div_euclid(400), y.rem_euclid(400));
@@ -189,7 +188,6 @@ pub(crate) struct Conventions {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Part {
-    // In the order in which dates are read.
     Day,
     Month,
     Year,
@@ -198,8 +196,6 @@ impl Conventions {
     pub fn of(locale: &Locale) -> Self {
         let icu = locale.for_dates();
         let first_weekday = WeekInformation::try_new((&icu).into()).map_or(0, |w| w.first_weekday as i64 - 1);
-        // ICU has no function for these, but a date with three different
-        // numbers and a time in the evening show them.
         let probe = Date(2033, 11, 22).at(23, 0);
         let short = probe.with(locale, YMD::short());
         let mut order = [(Part::Day, "22"), (Part::Month, "11"), (Part::Year, "33")].map(|(part, text)| (short.find(text), part));
@@ -275,7 +271,6 @@ mod tests {
         assert_eq!(write("en"), ("Nov 15, 2023".into(), "5:13 AM".into(), "November 2023".into()));
         assert_eq!(write("en-GB"), ("15 Nov 2023".into(), "05:13".into(), "November 2023".into()));
         assert_eq!(write("vi").2, "tháng 11 năm 2023");
-        // As measured on iOS, where the region is Vietnam.
         assert_eq!(write("en-VN"), ("15 Nov 2023".into(), "05:13".into(), "November 2023".into()));
         let hours = |l: &str, twelve: bool| date.at(17, 5).formatted_time(&Locale(l).with_twelve_hours(twelve)).replace('\u{202f}', " ");
         assert_eq!((hours("en", false), hours("en", true)), ("17:05".into(), "5:05 PM".into()));

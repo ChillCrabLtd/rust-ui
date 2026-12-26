@@ -92,21 +92,19 @@ impl Chat {
 }
 const PER_DAY: usize = 24;
 
-/// All conversations, in the language of the app.
+/// All conversations.
 #[observable]
 #[derive(Debug)]
 pub struct Chats {
     pub all: Vec<Chat>,
 }
 impl Chats {
-    pub fn new(locale: &Locale) -> Self {
-        let friends = if locale.identifier().starts_with("vi") { &VIETNAMESE } else { &ENGLISH };
-        // One of them is long, to show that this makes no difference.
-        Chats(friends.iter().zip([5000, 60, 9]).enumerate().map(|(i, (friend, length))| Chat::new(i, friend, length)).collect())
+    pub fn of_friends() -> Self {
+        Chats(FRIENDS.iter().zip([5000, 60, 9]).enumerate().map(|(i, (friend, length))| Chat::new(i, friend, length)).collect())
     }
 }
 
-static ENGLISH: [Friend; 3] = [
+static FRIENDS: [Friend; 3] = [
     Friend {
         name: "Crab",
         emoji: "🦀",
@@ -140,45 +138,5 @@ static ENGLISH: [Friend; 3] = [
             ("What are you reading?", "A book about the stars. It has no pictures, only better words."),
         ],
         answers: &["Who said that?", "Look it up, and then tell me.", "Ask me again after sunset."],
-    },
-];
-static VIETNAMESE: [Friend; 3] = [
-    Friend {
-        name: "Cua",
-        emoji: "🦀",
-        color: Color::ORANGE,
-        talk: &[
-            ("Bạn đang ở bãi biển à?", "Lúc nào chẳng ở. Thủy triều đang rút nên có nhiều thứ để xem lắm."),
-            ("Bạn tìm được gì?", "Một vỏ ốc, hai viên đá nhẵn, và một cái chai mà đáng lẽ ai đó phải mang về."),
-            ("Mai mình đi cùng được không?", "Được chứ! Nhớ mang ủng nhé."),
-            ("Nước thế nào?", "Lạnh 🥶"),
-            (
-                "Mình đọc được là cua đi ngang vì khớp chân. Có đúng không?",
-                "Đúng đấy. Chân bọn mình gập ra ngoài nên đi ngang mới nhanh. Đi thẳng cũng được, nhưng trông buồn cười và mất cả ngày.",
-            ),
-            ("Chúc ngủ ngon", "Ngủ ngon nhé 🌙"),
-        ],
-        answers: &["Ha! Mình phải kể cho cả bọn nghe.", "Để mình nghĩ đã. Nghĩ ngang.", "Hay đấy 👍", "Hẹn gặp khi thủy triều rút."],
-    },
-    Friend {
-        name: "Rùa",
-        emoji: "🐢",
-        color: Color::GREEN,
-        talk: &[
-            ("Bạn nhận được tin của mình chưa?", "Rồi, từ hôm thứ Ba."),
-            ("Bạn đang đến à?", "Sắp tới rồi. Mình đi từ tuần trước."),
-            ("Cứ từ từ!", "Mình lúc nào cũng thế."),
-        ],
-        answers: &["Mình sẽ trả lời… sớm thôi.", "Từng việc một.", "Chậm mà chắc."],
-    },
-    Friend {
-        name: "Cú",
-        emoji: "🦉",
-        color: Color::INDIGO,
-        talk: &[
-            ("Bạn còn thức không?", "Đang là ban đêm. Tất nhiên rồi."),
-            ("Bạn đọc gì thế?", "Một cuốn sách về các vì sao. Không có hình, chỉ có chữ hay hơn hình."),
-        ],
-        answers: &["Ai nói thế?", "Tra thử đi, rồi kể cho mình.", "Hỏi lại sau khi mặt trời lặn nhé."],
     },
 ];

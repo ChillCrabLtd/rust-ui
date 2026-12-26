@@ -101,7 +101,6 @@ impl Element for HoverEffectEl {
                 cx.group(Effect::Shadow { color, blur: 8.0 * scale, offset: Vec2::new(0.0, 4.0 * scale) }, |cx| n.paint_children(cx));
             });
         }
-        // What fills its frame hides what is behind it.
         let [r, g, b, a] = self.color;
         let color = [r, g, b, a * near as f32];
         let (area, corner) = own.map_or((cx.bounds().inflate(AROUND, AROUND), CORNER), |c| (cx.bounds(), c));

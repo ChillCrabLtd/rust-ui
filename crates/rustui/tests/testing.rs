@@ -48,7 +48,6 @@ fn an_app_is_used_like_by_a_person() {
     app.tap("New note");
     app.type_text("Bread\n");
     assert!(app.shows("2 notes"));
-    // This row is not there until the list has scrolled.
     assert!(app.find("Row 60").is_none());
     app.tap("Row 60");
     assert!(app.shows("Page 60"));
@@ -119,7 +118,7 @@ fn an_app_is_described_for_people_and_programs() {
         #[state]
         secret: Secret,
     }
-    // Has no `Debug`.
+    /// Has no `Debug`.
     #[derive(Clone, Default)]
     struct Secret;
     impl View for Counter {

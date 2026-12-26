@@ -25,7 +25,7 @@ pub struct WritingScreen {
     message: String,
     #[state]
     sent: Vec<String>,
-    #[state("The quick brown fox jumps over the lazy dog.\nTiếng Việt, 日本語, 한국어, 👨‍👩‍👧‍👦 🇻🇳")]
+    #[state("The quick brown fox jumps over the lazy dog.\nEmoji: 👨‍👩‍👧‍👦 🦀 🏳️‍🌈")]
     notes: String,
     /// Which field of the form has the keyboard.
     #[focus_state]

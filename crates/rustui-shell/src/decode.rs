@@ -77,7 +77,6 @@ fn read(bytes: &[u8], limit: u32) -> Option<Result<Decoded, String>> {
     unsafe {
         let data = Owned(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize));
         let source = Owned(CGImageSourceCreateWithData(data.0, null()));
-        // What this does not know, the core may.
         if source.0.is_null() || CGImageSourceGetCount(source.0) == 0 {
             return None;
         }
@@ -108,7 +107,6 @@ unsafe fn decode(source: Ref, limit: u32) -> Option<Decoded> {
         let properties = Owned(CGImageSourceCopyPropertiesAtIndex(source, 0, null()));
         let side = |key: Ref| number(properties.0, key).map(|v| v as u32);
         let (width, height) = (side(kCGImagePropertyPixelWidth)?, side(kCGImagePropertyPixelHeight)?);
-        // From 5 on, the picture is on its side.
         let turned = side(kCGImagePropertyOrientation).is_some_and(|o| o > 4);
         let natural = if turned { (height, width) } else { (width, height) };
         let size = fitted(natural, limit);
@@ -128,7 +126,6 @@ unsafe fn decode(source: Ref, limit: u32) -> Option<Decoded> {
         let space = Owned(CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
         let moving = [kCGImagePropertyGIFDictionary, kCGImagePropertyPNGDictionary, kCGImagePropertyWebPDictionary];
         let own = moving.into_iter().any(|key| !properties.0.is_null() && !CFDictionaryGetValue(properties.0, key).is_null());
-        // Other files with several pictures have thumbnails or pages in them.
         let count = if own { CGImageSourceGetCount(source) } else { 1 };
         let most = (MOST_FRAME_BYTES / (u64::from(size.0) * u64::from(size.1) * 4).max(1)).max(1) as usize;
         let mut frames = Vec::new();
@@ -158,7 +155,7 @@ unsafe fn delay(source: Ref, index: usize, moving: &[Ref]) -> f64 {
     // SAFETY: as the caller says; null is checked for before it is used.
     unsafe {
         let properties = Owned(CGImageSourceCopyPropertiesAtIndex(source, index, null()));
-        // The same names in all three formats.
+        /// The same names in all three formats.
         const UTF8: u32 = 0x0800_0100;
         let names = [c"UnclampedDelayTime", c"DelayTime"].map(|n| Owned(CFStringCreateWithCString(null(), n.as_ptr(), UTF8)));
         let find = |key: &Ref| {

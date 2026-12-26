@@ -61,7 +61,6 @@ impl Store {
         }
         match m.kept.get(&natural) {
             Some(kept) => *kept,
-            // Something else has it.
             None if m.taken.contains(&natural) => natural.child("new"),
             None => natural,
         }

@@ -31,7 +31,7 @@ impl View for ResourcesScreen {
                     }
                 }
                 Section("Language") {
-                    Picker(selection: $language, options: [(None, "Automatic"), (Some("en"), "English"), (Some("vi"), "Tiếng Việt")]).pickerStyle(.segmented)
+                    Picker(selection: $language, options: [(None, "Automatic"), (Some("en"), "British"), (Some("en-US"), "American")]).pickerStyle(.segmented)
                 }
                 Section("Text and numbers") {
                     TextField("Your name", text: $name)
@@ -41,6 +41,7 @@ impl View for ResourcesScreen {
                     Stepper("{self.guests} guests", value: $guests, in: 0..=4)
                     Text(.seatsLeft(4 - self.guests.get()))
                     Text("{self.guests} birds and {self.guests.get() + 1} cats")
+                    Text("My favourite colour is grey")
                 }
                 Section("Built-in text") {
                     Button("Show an alert in Korean") { self.alert = true }
@@ -84,6 +85,6 @@ struct KoreanAlert {
 
 impl View for KoreanAlert {
     fn body(self) -> impl View {
-        ui! { Color.clear.alert("한국어", isPresented: $shown, message: "", buttons: []) }
+        ui! { Color.clear.alert("An alert", isPresented: $shown, message: "", buttons: []) }
     }
 }

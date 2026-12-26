@@ -164,7 +164,7 @@ fn part(text: &str, r: Range<usize>) -> &str {
 fn floor(text: &str, i: usize) -> usize {
     (0..=i.min(text.len())).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0)
 }
-// UIKit counts in UTF-16.
+/// UIKit counts in UTF-16.
 fn units(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
 }
@@ -281,8 +281,8 @@ define_class!(
             done
         }
 
-        // The edit menu and the shortcuts of hardware keyboards. The system
-        // lets an app paste without asking when these are what it calls.
+        /// The edit menu and the shortcuts of hardware keyboards. The system
+        /// lets an app paste without asking when these are what it calls.
         #[unsafe(method(canPerformAction:withSender:))]
         fn can_perform(&self, action: Sel, sender: Option<&AnyObject>) -> bool {
             match command(action) {
@@ -318,7 +318,6 @@ define_class!(
         }
     }
 
-    // As the field that is in use, for VoiceOver.
     impl InputView {
         #[unsafe(method(isAccessibilityElement))]
         fn is_element(&self) -> bool {
@@ -619,7 +618,7 @@ define_class!(
             self.retain().into_super()
         }
 
-        // The caret follows a finger that slides over the space bar.
+        /// The caret follows a finger that slides over the space bar.
         #[unsafe(method(beginFloatingCursorAtPoint:))]
         fn begin_floating_cursor(&self, _: CGPoint) {}
         #[unsafe(method(updateFloatingCursorAtPoint:))]
@@ -636,13 +635,11 @@ define_class!(
     unsafe impl UIEditMenuInteractionDelegate for InputView {
         #[unsafe(method(editMenuInteraction:targetRectForConfiguration:))]
         fn menu_target(&self, _: &UIEditMenuInteraction, _: &UIEditMenuConfiguration) -> CGRect {
-            // Clear of the handles.
             let at = self.ivars().shown.borrow().as_ref().map(|m| m.at);
             cg(at.unwrap_or_default().inflate(0.0, 14.0))
         }
         #[unsafe(method(editMenuInteraction:willDismissMenuForConfiguration:animator:))]
         fn menu_will_dismiss(&self, _: &UIEditMenuInteraction, configuration: &UIEditMenuConfiguration, _: &AnyObject) {
-            // Not when another menu has taken its place.
             let gone = self.ivars().shown.borrow_mut().take_if(|m| std::ptr::eq(&*m.configuration, configuration));
             if gone.is_some() {
                 self.with((), Editor::close_menu);
@@ -778,7 +775,6 @@ impl InputView {
             return;
         }
         let text = known.text != now.text;
-        // The keyboard reads the new state when told that it has changed.
         self.ivars().known.replace(now);
         if text {
             self.tell(sel!(textWillChange:));
@@ -818,7 +814,6 @@ impl InputView {
                 ivars.field.replace(Some(field.clone()));
             }
             self.report(&field);
-            // The keyboard stays, with other keys.
             if ivars.traits.replace(traits) != traits || !same {
                 self.reloadInputViews();
             }
@@ -830,7 +825,6 @@ impl InputView {
         let ivars = self.ivars();
         let Some(menu) = ivars.menu.get() else { return };
         let Some(at) = at else {
-            // Taken first: the menu says that it is going away.
             if ivars.shown.take().is_some() {
                 menu.dismissMenu();
             }

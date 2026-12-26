@@ -22,7 +22,7 @@ use std::cell::{Cell, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 
 thread_local! {
-    // One per UI thread, for its whole life: loading fonts is slow.
+    /// One per UI thread, for its whole life: loading fonts is slow.
     static TEXT: &'static RefCell<TextSystem> = Box::leak(Box::default());
     static LAST_TOUCH: Cell<Point> = const { Cell::new(Point::ZERO) };
 }
@@ -306,7 +306,6 @@ impl Host {
         });
         self.run_completions();
         let (mut animating, mut wake) = (false, None);
-        // Painting can find that rows came into view that have to be built.
         for _ in 0..3 {
             self.settle();
             self.fly(false);
@@ -319,7 +318,6 @@ impl Host {
         }
         self.store.drop_finished_ghosts();
         self.follow_pointer();
-        // Scrolling moves views without an update.
         self.store.noticed.take().into_iter().for_each(|f| f());
         let tick = self.store.ticks.borrow().iter().map(|t| t.0).reduce(f64::min);
         let completion = self.completions.iter().map(|c| c.0).reduce(f64::min);
@@ -345,7 +343,6 @@ impl Host {
             }
             self.store.release();
         }
-        // A change that nothing on screen depends on animates nothing later.
         state::take_transaction();
         self.completions.extend(state::take_completions().into_iter().map(|(_, f)| (now(), f)));
     }
@@ -419,7 +416,6 @@ impl Host {
         self.store.updates += 1;
         state::begin_build();
         let mut tree = self.tree.take().unwrap_or_else(|| Node::new(Id::ROOT, RootEl { screens: 1 }, vec![]));
-        // Layout builds some views, and learns the size of others by doing so.
         for _ in 0..4 {
             self.store.presented = tree.children.split_off(tree.children.len().min(1));
             self.build(&mut tree);
@@ -437,12 +433,10 @@ impl Host {
         state::end_build();
         self.store.diff(&tree, animation);
         self.tree = Some(tree);
-        // If nothing on screen changed, there is nothing to wait for.
         let animates = self.store.started != started;
         for (animation, f) in state::take_completions() {
             self.completions.push((now() + if animates { animation.seeming_duration() } else { 0.0 }, f));
         }
-        // A view that went away under a finger has nothing to do with it any more.
         if !self.contest.is_empty() {
             let mut out = Outcome::default();
             self.contest.forget(|id| self.store.shows(id), &mut out);
@@ -454,7 +448,6 @@ impl Host {
     }
 
     fn build(&mut self, tree: &mut Node) {
-        // The content decides the appearance, which decides how to build it.
         for _ in 0..2 {
             let (room, pad) = self.room.unwrap_or_else(|| {
                 let room = SizeClasses::of(self.window);
@@ -512,17 +505,13 @@ impl Host {
     fn place(tree: &mut Node, window: Size, cx: &mut LayoutCx) {
         tree.forget_layout();
         tree.place(Point::ZERO, Proposal::exact(window), cx);
-        // Views built during layout can present too.
         while !cx.store.presented.is_empty() {
             let mut o = cx.store.presented.remove(0);
-            // Popups follow what they point at, wherever it went.
             o.forget_layout();
             o.place(Point::ZERO, Proposal::exact(window), cx);
             tree.children.push(o);
         }
     }
-
-    // Input
 
     /// A finger lands. Fingers have numbers that stay the same until they lift.
     pub fn touch_down(&mut self, finger: u64, at: Point, time: f64) {
@@ -531,8 +520,6 @@ impl Host {
         if let Some(tree) = &self.tree {
             tree.hit(at, Affine::IDENTITY, Seeks::Touches, &mut hits);
         }
-        // Around a view of the system things can scroll, but what it is touched
-        // for is its own affair.
         if hits.first().is_some_and(|h| h.gesture.native.is_some()) {
             for h in &mut hits {
                 let g = std::mem::take(&mut h.gesture);
@@ -617,7 +604,6 @@ impl Host {
         let mut out = Outcome::default();
         f(&mut self.contest, &mut out);
         out.calls.into_iter().for_each(|call| call());
-        // As on iOS, using a control does not put the keyboard away.
         if out.unused_tap {
             self.resign_focus();
         }
@@ -642,7 +628,6 @@ impl Host {
         set_now(time);
         let Some(field) = self.focused_field() else { return };
         if let TextEvent::Tab { back } = event {
-            // In reading order.
             let place = |e: &Editor| e.frame.get() * Point::ZERO;
             let mut fields: Vec<&Rc<Editor>> = self.store.fields.values().filter(|f| f.traits().editable).collect();
             fields.sort_by(|a, b| (place(a).y, place(a).x).partial_cmp(&(place(b).y, place(b).x)).unwrap_or(std::cmp::Ordering::Equal));
@@ -715,7 +700,6 @@ impl Element for RootEl {
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         for (i, c) in n.children.iter().enumerate() {
-            // Controls turn grey behind a sheet or an alert.
             cx.behind = n.children[i + 1..].iter().map(|o| o.el.presence()).fold(0.0, f64::max);
             c.paint(cx);
         }

@@ -135,7 +135,6 @@ pub(crate) fn finish_row(look: &Rc<ListLook>, info: &RowInfo, outer: &[RowTrait]
             let nodes = std::mem::take(&mut cx.out);
             let traits: Vec<Vec<RowTrait>> = (0..nodes.len()).map(|i| info.of(i, &nodes)).collect();
             for (i, (n, mut traits)) in nodes.into_iter().zip(traits).enumerate() {
-                // Whole sections, as from a view that contains one, stay as they are.
                 if n.el.section().is_some() {
                     cx.out.push(n);
                     continue;
@@ -150,7 +149,6 @@ pub(crate) fn finish_row(look: &Rc<ListLook>, info: &RowInfo, outer: &[RowTrait]
 }
 
 fn card(look: &Rc<ListLook>, traits: Vec<RowTrait>, place: &RowPlace, first: bool, n: Node, cx: &mut BuildCx) -> Node {
-    // A row stays the same when the view in it turns into another one.
     let id = if first { cx.id } else { n.id }.child("row");
     let state = (*cx.local(|| Rc::new(RowState::default()))).clone();
     let (mut background, mut insets) = (None, None);
@@ -189,7 +187,6 @@ fn card(look: &Rc<ListLook>, traits: Vec<RowTrait>, place: &RowPlace, first: boo
         let action = move || delete(std::iter::once(within).collect());
         AnyView::new(Button(Label("Delete", "trash"), action).destructive())
     });
-    // In edit mode the red button asks for confirmation behind the row.
     match deleting {
         Some(d) if editing => actions = [vec![], vec![d]],
         Some(d) if actions[1].is_empty() => actions[1].push(d),
@@ -197,7 +194,6 @@ fn card(look: &Rc<ListLook>, traits: Vec<RowTrait>, place: &RowPlace, first: boo
         _ => {}
     }
 
-    // Marks grow with the text, up to a point.
     let grow = (cx.env.scaled(Font::BODY).size / Font::BODY.size).clamp(1.0, 1.5);
     let mut children = vec![n];
     let mut parts = Parts { full, ..Parts::default() };
@@ -435,7 +431,6 @@ impl ListState {
         all.extend(index.map(|i| (i, own)));
     }
     fn has_open(&self) -> bool {
-        // One whose action has run is as good as closed.
         self.opened.borrow().as_ref().is_some_and(|r| r.offset.get().to != 0.0 && r.close_at.get().is_none())
     }
     pub(super) fn close_open(&self) {
@@ -469,7 +464,6 @@ impl ListState {
         let (first, last) = (m.mover.first, m.mover.first + m.mover.count);
         let places = self.places.borrow();
         let mut rows = places.range(first..last).filter(|(i, _)| **i != m.mover.index).peekable();
-        // Rows that are not built are far above or below.
         let before = rows.peek().map_or(m.mover.index, |(i, _)| if **i > m.mover.index { **i - 1 } else { **i });
         m.to = (before + rows.filter(|(_, p)| p.y + p.height / 2.0 < middle).count()).clamp(first, last - 1);
     }
@@ -520,7 +514,6 @@ impl Mover {
             self.list.order.set(self.list.order.get() + 1);
             self.row.order.set(self.list.order.get());
             let to = m.to - self.first;
-            // Before the row that is there now, or after it on the way down.
             (self.reorder)(std::iter::once(self.within).collect(), if m.to > self.index { to + 1 } else { to });
         }
         request_repaint();
@@ -703,7 +696,6 @@ fn text_start(n: &Node) -> Option<f64> {
         return Some(0.0);
     }
     let children = n.children.iter().enumerate().filter(|(i, _)| n.el.child_visible(n, *i));
-    // What is in front of or behind a view does not count.
     let children = children.take(if n.el.is_modifier() { 1 } else { usize::MAX });
     children.filter_map(|(_, c)| text_start(c).map(|x| x + leading(n, c))).reduce(f64::min)
 }
@@ -726,10 +718,8 @@ impl Element for RowEl {
             && !only.is_adjustable()
             && only.field.is_none()
         {
-            // A row with one thing in it is that thing, and as easy to hit.
             only.frame = cx.element(n).frame;
         }
-        // What swiping uncovers, in the order it does so.
         let mut actions = Vec::new();
         for side in [0, 1] {
             let mut found = cx.collect(|cx| n.access_some(self.parts.actions(side), cx));
@@ -777,7 +767,6 @@ impl Element for RowEl {
             if range.is_empty() {
                 continue;
             }
-            // All are as wide as the widest.
             let width = n.children[range.clone()].iter().map(|c| c.measure(Proposal::new(None, height), cx).width).fold(46.0, f64::max);
             for (i, c) in n.children[range.clone()].iter_mut().enumerate() {
                 let near = PILL_GAP + i as f64 * (width + PILL_GAP);
@@ -813,10 +802,8 @@ impl Element for RowEl {
         let (first, last) = self.ends_now();
         let mix = |a: [f32; 4], b: [f32; 4], t: f64| std::array::from_fn::<f32, 4, _>(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0) as f32);
         let mut color = [cx.data[0] as f32, cx.data[1] as f32, cx.data[2] as f32, cx.data[3] as f32];
-        // A swiped row is a tile of its own.
         let apart = state.apart();
         if apart > 0.0 {
-            // Its number changes when others are deleted.
             look.state.swipes(self.index, state);
         }
         let raised = lift.clamp(0.0, 1.0);
@@ -829,17 +816,14 @@ impl Element for RowEl {
         }
         color = mix(color, look.swiped, apart);
         let corner = if look.inset() { CORNER * (1.0 - raised) } else { 0.0 };
-        // On a pane every selected row is a pill of its own.
         let (first, last) = if look.pane { (true, true) } else { (first, last) };
         let (t, b) = (if first { corner } else { 0.0 }, if last { corner } else { 0.0 });
-        // A row in the air is a little larger, and what is below shines through.
         let middle = cx.bounds().center().to_vec2();
         let air = Affine::translate((0.0, shift)) * Affine::translate(middle) * Affine::scale(1.0 + 0.028 * raised) * Affine::translate(-middle);
         cx.with_transform(air, |cx| {
             let bounds = cx.bounds();
             if raised > 0.0 {
                 cx.shadow(bounds + Vec2::new(0.0, 2.0), corner, 14.0, [0.0, 0.0, 0.0, 0.22 * raised as f32]);
-                // On the page itself a row has no colour of its own.
                 color = if color[3] == 0.0 { look.page } else { color };
                 color[3] *= 1.0 - 0.07 * raised as f32;
             }
@@ -850,7 +834,6 @@ impl Element for RowEl {
             let x = if n.rtl { -x } else { x };
             let round = apart * (bounds.height() / 2.0).min(ROW_HEIGHT / 2.0);
             let (left, right) = if x > 0.0 { (round, 0.0) } else { (0.0, round) };
-            // Without cards, rows reach the sides of the screen.
             let whole = if apart > 0.0 { bounds } else { self.reach(bounds, n.rtl) };
             let shape = smooth_rect(whole, [t.max(left), t.max(right), b.max(right), b.max(left)]);
             cx.with_transform(Affine::translate((x, 0.0)), |cx| {
@@ -952,7 +935,6 @@ impl Element for RowEl {
                 ended: Rc::new(ended),
             });
         }
-        // Rows can be moved without edit mode too, by holding them.
         if let Some(m) = self.mover.as_ref().filter(|_| !self.editing) {
             gesture.hold = Some((0.5, m.gesture()));
         }
@@ -1046,7 +1028,6 @@ impl Element for PillEl {
         let bounds = if size.height >= STACKED && has_icon(n) { button_above(size) } else { cx.bounds() };
         let shape = Rect { x0: bounds.x0 + by.min(0.0), x1: bounds.x1 + by.max(0.0), ..bounds };
         cx.fill(smooth_rect(shape, [shape.height().min(50.0) / 2.0; 4]), solid(self.color));
-        // The label ends up next to the row.
         let far = 0.5 + 0.5 * (by.abs() / bounds.width().max(1.0)).min(1.0);
         cx.with_transform(Affine::translate((by * far, 0.0)), |cx| n.paint_children(cx));
     }

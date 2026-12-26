@@ -65,7 +65,6 @@ impl Animation {
         Self::bezier(x1, y1, x2, y2, duration)
     }
     const fn spring_with(response: f64, damping: f64) -> Self {
-        // Long enough for the envelope exp(-damping * omega * t) to fall under 0.1%.
         let floor = if damping < 0.2 { 0.2 } else { damping };
         let settle = 9.2 * response / (std::f64::consts::TAU * floor);
         Self::new(Curve::Spring { response, damping }, settle)
@@ -440,7 +439,6 @@ mod tests {
             m.retarget(&[0.0], turn, a);
             m
         };
-        // It goes on for a moment before it turns.
         let m = twice(smooth, 0.193);
         for (t, value) in [(0.076, 49.49), (0.142, 43.38), (0.276, 25.04), (0.476, 8.2)] {
             assert!((m.value(0.193 + t).0[0] - value).abs() < 1.5, "at {t}: {:?}", m.value(0.193 + t));

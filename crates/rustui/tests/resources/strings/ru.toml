@@ -1,1 +1,1 @@
-"{count} files" = { one = "{count} файл", few = "{count} файла", many = "{count} файлов", other = "{count} файла" }
+"{count} files" = { one = "{count} file, one", few = "{count} files, few", many = "{count} files, many", other = "{count} files, other" }

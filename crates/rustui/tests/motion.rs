@@ -90,8 +90,6 @@ fn fills(ops: &[DrawOp], color: Color) -> Vec<Rect> {
 }
 const MIDDLE: (f64, f64) = (201.0, 451.0);
 
-// Gestures
-
 #[test]
 fn a_tap_waits_for_a_second_one_only_if_that_means_something() {
     let (said, say) = log();
@@ -232,7 +230,6 @@ fn two_fingers_magnify_and_turn_at_the_same_time() {
     assert_eq!(b.get(), (0.0, 0.0, 0.0), "nothing has moved yet");
     app.to(1, 351.0, 451.0);
     assert!((seen.get().0 - 2.0).abs() < 1e-9 && (seen.get().2 - 0.5).abs() < 0.01, "{:?}", seen.get());
-    // The second finger goes below the first one.
     app.to(1, 151.0, 651.0);
     assert!((seen.get().1 - 90.0).abs() < 1e-9 && (seen.get().0 - 2.0).abs() < 1e-9);
     app.up(1, 151.0, 651.0);
@@ -355,7 +352,6 @@ fn a_picture_zooms_moves_and_then_turns_the_page() {
     app.wait(1.5);
     assert!(place(&mut app).x0 < large.x0 - 80.0, "one finger moves it");
     assert_eq!(page.get(), 0);
-    // To its edge, and then on to the next page.
     app.drag((390.0, 451.0), (10.0, 451.0));
     app.wait(1.5);
     app.drag((390.0, 451.0), (60.0, 451.0));
@@ -381,7 +377,6 @@ fn a_value_is_dropped_only_where_its_type_is_wanted() {
         ))
         .spacing(0)
     });
-    // Moving at once is not a drag.
     app.drag((200.0, 351.0), (200.0, 551.0));
     assert_eq!(dropped.get(), "");
     for to in [451.0, 551.0] {
@@ -396,8 +391,6 @@ fn a_value_is_dropped_only_where_its_type_is_wanted() {
     assert_eq!((dropped.get(), over.get()), ("apple 50".to_string(), 11));
     assert!(app.is_idle());
 }
-
-// Animation
 
 #[test]
 fn completions_come_when_the_animation_seems_done_or_at_once_without_one() {
@@ -528,7 +521,6 @@ fn views_leave_another_way_than_they_came() {
     app.wait(0.5);
     let there = x(&mut app).unwrap();
     assert!((there - home - 50.0).abs() < 4.0, "out to the right: {there}");
-    // It turns around where it is.
     with_animation(Animation::linear(1.0), || shown.set(true));
     app.wait(0.02);
     assert_eq!(fills(&app.ops(), Color::RED).len(), 1, "there is only one of it");
@@ -683,8 +675,6 @@ fn a_timeline_builds_its_content_when_it_is_time() {
     assert!((next - 4.0).abs() < 0.01, "{next}");
 }
 
-// Graphics
-
 fn color_at(pixels: &(u32, u32, Vec<u8>), x: f64, y: f64) -> [i32; 3] {
     let at = ((y * 2.0) as usize * pixels.0 as usize + (x * 2.0) as usize) * 4;
     [0, 1, 2].map(|i| i32::from(pixels.2[at + i]))
@@ -732,7 +722,6 @@ fn a_mask_and_a_turn_change_what_is_seen_and_what_is_touched() {
         let taps = counted.clone();
         Color::RED.frame(Frame::new().width(200).height(120)).on_tap_gesture(move || taps.set(taps.get() + 1)).rotation_3d_effect(45, (0, 1, 0))
     });
-    // The far side is nearer to the middle than without the turn, and lower.
     app.tap(201.0 + 45.0, 451.0);
     assert_eq!(taps.get(), 1);
     app.tap(201.0 + 60.0, 451.0);
@@ -740,8 +729,6 @@ fn a_mask_and_a_turn_change_what_is_seen_and_what_is_touched() {
     app.wait(0.5);
     assert_eq!(taps.get(), 2, "the near side is higher than the view was");
 }
-
-// Icons
 
 /// How much the red icon is scaled, how it is turned, and how much of it shows.
 fn icon(app: &mut App) -> (f64, f64, f32) {
@@ -769,7 +756,6 @@ fn icons_move_once_for_each_change() {
     likes.set(1);
     app.wait(0.2);
     assert!((icon(&mut app).0 / rest - 1.25).abs() < 0.02);
-    // The second one waits for the first.
     likes.set(2);
     app.wait(0.22);
     assert!((icon(&mut app).0 / rest - 0.91).abs() < 0.02);
@@ -787,7 +773,6 @@ fn icons_come_to_rest_at_the_end_of_a_turn() {
     assert!(app.is_idle());
     on.set(true);
     app.wait(3.0);
-    // One slow turn of 2.5 seconds, and then 180 degrees in each.
     assert!((icon(&mut app).1 - 90.0).abs() < 4.0, "{:?}", icon(&mut app));
     on.set(false);
     app.wait(0.5);

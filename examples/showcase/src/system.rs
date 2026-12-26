@@ -45,8 +45,6 @@ fn start(work: impl Future<Output = ()> + 'static) {
     rustui::task::Task::new(work);
 }
 
-// Views of the system
-
 const PAGE: &str = "<meta name=viewport content='width=device-width'><title>Crabs</title>
 <style>:root { color-scheme: light dark } body { font: 17px -apple-system; margin: 24px } div { height: 90px; border-radius: 16px; margin: 12px 0 }</style>
 <h2>Crabs walk sideways</h2><p>This text is on a web page, which scrolls by itself.</p>
@@ -238,8 +236,6 @@ impl View for Mixed {
     }
 }
 
-// What you have
-
 #[view]
 struct Photos {
     #[state(None)]
@@ -349,8 +345,6 @@ impl View for Files {
     }
 }
 
-// What the app may do
-
 #[view]
 struct Notices {
     #[state(String::new())]
@@ -379,7 +373,6 @@ impl View for Notices {
                     Button("Notify me in five seconds") {
                         let (status, locale) = (self.status, self.locale);
                         start(async move {
-                            // The system shows these when the app may not run.
                             let words = |text: &str| LocalizedStringResource(text).resolve(&locale);
                             let center = UserNotificationCenter::current();
                             center.set_categories([NotificationCategory(

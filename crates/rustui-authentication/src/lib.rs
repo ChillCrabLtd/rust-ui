@@ -136,7 +136,6 @@ mod system {
     }
     pub fn biometry_type() -> BiometryType {
         let context = context();
-        // Known once it was checked.
         let _ = check(&context, LocalAuthentication::Biometrics);
         // SAFETY: a property of LAContext.
         let kind: isize = unsafe { msg_send![&*context, biometryType] };
@@ -151,7 +150,6 @@ mod system {
         check(&context(), how)
     }
     pub async fn authenticate(reason: &str, how: LocalAuthentication) -> Result<(), AuthenticationError> {
-        // It takes the question back when it is dropped, so it has to stay.
         let context = context();
         check(&context, how)?;
         let result = with_checked_continuation(|done| {
@@ -160,7 +158,6 @@ mod system {
                 let why = unsafe { e.as_ref().map(|e| error(e)) };
                 done.resume(if is_owner.as_bool() { Ok(()) } else { Err(why.unwrap_or(AuthenticationError::Failed)) });
             });
-            // iOS throws an exception for an empty reason.
             let reason = NSString::from_str(if reason.trim().is_empty() { "…" } else { reason });
             // SAFETY: a method of LAContext, which copies the block and calls it once.
             let _: () = unsafe { msg_send![&*context, evaluatePolicy: policy(how), localizedReason: &*reason, reply: &*answer] };

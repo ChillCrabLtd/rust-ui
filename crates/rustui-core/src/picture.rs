@@ -91,7 +91,6 @@ fn decode_frames(frames: image::Frames, limit: u32) -> image::ImageResult<Decode
             break;
         }
         let delay = f64::from(numerator) / f64::from(denominator.max(1)) / 1000.0;
-        // As browsers and iOS do with files that ask for no time at all.
         out.frames.push(Frame { image: shrunk(image, size), delay: if delay < 0.011 { 0.1 } else { delay } });
     }
     if out.frames.is_empty() {
@@ -191,7 +190,6 @@ impl Picture {
         if let Some(natural) = natural_size(bytes.as_ref()) {
             return Ok(Self::with(bytes, natural, Vec::new(), 0, false));
         }
-        // What only the system can read has to be decoded to know its size.
         let decoded = decode(bytes.as_ref(), u32::MAX)?;
         Ok(Self::with(bytes, decoded.natural, decoded.frames, u32::MAX, true))
     }
@@ -283,8 +281,6 @@ impl Picture {
         }
     }
 }
-
-// Drawings
 
 /// A drawing made of paths, which `resources!` makes from an SVG file.
 #[doc(hidden)]
@@ -393,7 +389,6 @@ mod tests {
         let size = |pixels| picture.image(pixels, 0.0, true).map(|i| (i.0.width, i.0.height));
         assert_eq!(size(90.0), Some((100, 25)));
         assert_eq!(picture.weight(), png(400, 100).len() + 100 * 25 * 4);
-        // Larger ones are made in the background, while the small one stays.
         assert_eq!(size(399.0), Some((100, 25)));
         while picture.wanted.get().is_some() {
             std::thread::yield_now();

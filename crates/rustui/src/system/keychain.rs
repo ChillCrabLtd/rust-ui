@@ -35,7 +35,6 @@ pub enum KeychainAccessibility {
 impl Keychain {
     /// The app's own.
     pub fn shared() -> Self {
-        // On a Mac all apps share one keychain; on a phone each has its own.
         let program = std::env::current_exe().ok().filter(|_| cfg!(target_os = "macos"));
         let name = program.as_deref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
         Keychain::new(name.unwrap_or("rustui".into()))
@@ -105,7 +104,6 @@ mod apple {
     use objc2_foundation::{NSData, NSMutableDictionary, NSNumber, NSString};
     use std::ptr::null_mut;
 
-    // CFString and CFDictionary are NSString and NSDictionary.
     #[link(name = "Security", kind = "framework")]
     unsafe extern "C" {
         static kSecClass: &'static NSString;

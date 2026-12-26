@@ -91,12 +91,8 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 0.2
 }
 
-// Text
-
 #[test]
 fn lines_and_letters_have_the_space_they_are_given() {
-    // The same sums as on iOS 27.3: each line, and the space between them. What the
-    // app asks for takes the place of the space that is there anyway.
     let one = size_of(|| Text("A")).height;
     assert!(near(one, 22.333) && near(size_of(|| Text("A\nB\nC")).height, 70.333));
     for (spacing, height) in [(1, 70.333), (2, 71.0), (5, 77.0), (10, 87.0)] {
@@ -107,7 +103,6 @@ fn lines_and_letters_have_the_space_they_are_given() {
     let plain = size_of(word);
     assert!(near(size_of(move || word().kerning(4)).width, plain.width + 28.0));
     assert!(near(size_of(move || ui! { VStack { word().tracking(4) }.kerning(9) }).width, plain.width + 28.0));
-    // Moving text up or down makes its line taller.
     for offset in [10, -10] {
         assert!(near(size_of(move || word().baseline_offset(offset)).height, plain.height + 10.0), "{offset}");
         assert!(near(size_of(move || word() + word().baseline_offset(offset)).height, plain.height + 10.0), "{offset}");
@@ -123,7 +118,6 @@ fn text_shrinks_before_it_is_cut() {
     let sized = move |factor: f64| size_of(move || ui! { Text(text).lineLimit(1).minimumScaleFactor(factor).frame(maxWidth: width, alignment: .leading) });
     let (full, small, least) = (sized(1.0), sized(0.5), size_of(move || Text(text)));
     assert!(small.height < full.height && small.height > full.height * width / least.width * 0.95, "{small:?} {full:?}");
-    // The dots only come when even the smallest letters are too large.
     let glyphs = |factor: f64| {
         let mut app = App::new(move || ui! { Text(text).lineLimit(1).minimumScaleFactor(factor).frame(width: 150) });
         app.ops().iter().map(|op| if let DrawOp::Glyphs { run, .. } = op { run.glyphs.len() } else { 0 }).sum::<usize>()
@@ -164,7 +158,7 @@ fn links_in_text_open() {
     let mut app = App::new(move || {
         let log = log.clone();
         let open = OpenUrlAction::new(move |url| log.borrow_mut().push(url.to_string()));
-        let name = "**Lan**".to_string();
+        let name = "**Ada**".to_string();
         ui! {
             VStack {
                 Text("Hello {name}, read [**this** page](https://a.b/{7}) or www.c.com.")
@@ -173,11 +167,10 @@ fn links_in_text_open() {
             .environment(open)
         }
     });
-    let label = "Hello **Lan**, read this page or www.c.com.";
+    let label = "Hello **Ada**, read this page or www.c.com.";
     let link = app.frame_of("this page");
     assert!(app.frame_of(label).contains(link.center()));
     app.press("this page");
-    // Beside the links there is nothing to open.
     let text = app.frame_of(label);
     app.tap(text.x0 + 5.0, text.center().y);
     let tree = app.host.accessibility();
@@ -211,9 +204,7 @@ fn pieces_of_text_keep_their_looks() {
     assert!([Color::RED, Color::GREEN, Color::BLACK].into_iter().all(|c| colors.contains(&is(c))));
     let rects = |c: Color| ops.iter().filter(|op| matches!(op, DrawOp::FillRect { color, .. } if *color == is(c))).count();
     assert_eq!(rects(Color::YELLOW), 1);
-    // Dashes of 10 with gaps of 5.
     assert!((3..6).contains(&rects(Color::BLUE)), "{}", rects(Color::BLUE));
-    // The star has the colour of the text around it.
     assert_eq!(ops.iter().filter(|op| matches!(op, DrawOp::Fill { .. })).count(), 1);
 }
 
@@ -239,13 +230,11 @@ fn fonts_are_found_by_family_or_full_name() {
     let own = run(Font::custom("Pacifico", 17));
     assert_ne!(own.0, inter);
     assert_eq!(run(Font::custom("Pacifico-Regular", 17)), own);
-    // The line is as high as the font says: 30 in SwiftUI.
     let size = size_of(|| ui! { Text("A\nB").font(.custom("Pacifico", fixedSize: 17)) });
     assert!((size.height - 60.0).abs() < 1.0, "{size:?}");
     if cfg!(target_os = "macos") {
         let designs = [FontDesign::Default, FontDesign::Serif, FontDesign::Rounded, FontDesign::Monospaced].map(|d| run(Font::BODY.design(d)).0);
         assert!((1..4).all(|i| !designs[..i].contains(&designs[i])), "{designs:?}");
-        // The italic letters have a file of their own.
         let mono = Font::BODY.design(FontDesign::Monospaced);
         assert!(run(mono.italic()).0 != run(mono).0 && run(mono.italic()).2 == 0.0);
         let widths = [FontWidth::CONDENSED, FontWidth::EXPANDED].map(|w| size_of(move || Text("Hamburg").font_width(w)).width);
@@ -263,14 +252,11 @@ fn selecting_text_copies_a_part_of_it() {
     let selected = field.selection();
     let word = "Select some of these words"[selected.clone()].to_string();
     assert!(["some", "of", "these"].contains(&word.as_str()), "{word:?}");
-    // It is not to be changed.
     app.host.text_event(rustui::editing::TextEvent::Insert("x".into()), app.time);
     assert!(app.has("Select some of these words") && field.can(rustui::editing::EditCommand::Copy) && !field.can(rustui::editing::EditCommand::Paste));
     app.tap(200.0, 700.0);
     assert!(app.host.focused_field().is_none());
 }
-
-// Pictures
 
 thread_local! {
     /// What was asked for, how to answer, and how often loading was stopped.
@@ -340,7 +326,6 @@ fn pictures_load_fail_and_are_kept() {
     assert!(app.has("Loading") && ASKED.with_borrow(|a| a[0].0 == UrlRequest("https://a.b/1")));
     answer(Ok(BANNER.to_vec()));
     app.wait_for("Loaded");
-    // 95 points at 2 pixels each: a quarter of the file is enough.
     let frame = app.frame_of("Loaded");
     assert!(near(frame.height(), 35.0), "{frame:?}");
     while app.images()[0].0 != 285 {
@@ -351,10 +336,8 @@ fn pictures_load_fail_and_are_kept() {
     assert!(app.has("Loading"));
     answer(Err("offline".into()));
     app.wait_for("Error: offline");
-    // The first one is still there, and nobody is asked again.
     app.press("Back");
     assert!(app.has("Loaded") && ASKED.with_borrow(Vec::len) == 2);
-    // Data that is no picture is an error too.
     app.press("Next");
     answer(Ok(b"<html>".to_vec()));
     let failed = std::time::Instant::now();
@@ -383,8 +366,6 @@ fn a_placeholder_gives_way_to_the_picture() {
     app.wait_for("Loaded");
     assert_eq!(app.frame_of("Loaded").width(), 1140.0);
 }
-
-// Values
 
 thread_local! {
     static RUNS: Cell<u32> = const { Cell::new(0) };
@@ -503,7 +484,6 @@ fn stored_values_are_shared_and_kept() {
     app.host.text_event(rustui::editing::TextEvent::Insert("!".into()), app.time);
     app.settle();
     assert!(app.has("Nobody! 2 Sand 4 Some(1.5)"));
-    // A new window reads what the last one wrote.
     drop(app);
     assert!(App::new(Settings).has("Nobody! 2 Sand 4 Some(1.5)"));
 }
@@ -531,7 +511,6 @@ fn the_phase_of_the_scene_is_told_at_once() {
     runs();
     app.host.set_scene_phase(ScenePhase::Inactive);
     app.host.set_scene_phase(ScenePhase::Background);
-    // Without another frame, and without running views that do not ask.
     assert!(app.has("[Inactive, Background]"));
     assert_eq!(runs(), 4);
 }
@@ -568,7 +547,6 @@ impl View for Amounts {
 #[test]
 fn fields_edit_numbers_and_dates() {
     use rustui::editing::{EditCommand, TextEvent};
-    // What happened on iOS 27.3 with the same keys.
     let mut app = App::new(Amounts);
     let value = |app: &mut App, name: &str| app.host.accessibility().element(name).unwrap().value.clone();
     fn write(app: &mut App, name: &str, all: bool, text: &str) {
@@ -587,7 +565,6 @@ fn fields_edit_numbers_and_dates() {
     write(&mut app, "Number", false, "x");
     assert_eq!(value(&mut app, "Number"), "1,234.57x");
     write(&mut app, "Whole", true, "42.7");
-    // The field that lost focus is in order again.
     assert_eq!(value(&mut app, "Number"), "1,234.57");
     assert!(app.has("1,234.57 9.5 42 None 12"));
     write(&mut app, "Price", true, "3.505");
@@ -600,8 +577,6 @@ fn fields_edit_numbers_and_dates() {
     write(&mut app, "Date", true, "3/1/2027");
     assert!(app.has("1,234.57 3.5 42 None 3"));
 }
-
-// Search, bars and groups
 
 #[view]
 struct Finder {
@@ -643,14 +618,12 @@ fn a_search_has_suggestions_and_scopes() {
     let mut app = App::new(Finder);
     assert!(!app.has("Apple pie") && app.has("Fruit"));
     app.press("Search");
-    // They take the place of the page, and the bar at the top goes.
     assert!(app.has("Apple pie") && app.has("More") && !app.has("Begin") && !app.has("Fruit") && !app.has("Red"));
     let type_in = |app: &mut App, text: &str| {
         app.host.text_event(TextEvent::Insert(text.into()), app.time);
         app.settle();
     };
     type_in(&mut app, "c");
-    // Scopes come with the first letter.
     assert!(app.has("Red") && app.has("Cherry"));
     app.press("Red");
     app.press("Cherry");
@@ -659,7 +632,6 @@ fn a_search_has_suggestions_and_scopes() {
     assert!(app.has("Apple pie") && !app.has("Clear text"));
     app.press("Close");
     assert!(app.has("Query  in 1, false") && app.has("Fruit"), "{:?}", app.host.accessibility());
-    // The app begins a search with the keyboard up.
     app.press("Begin");
     assert!(app.has("Apple pie") && app.host.wants_keyboard());
 }
@@ -713,7 +685,6 @@ fn pages_hide_bars() {
     assert!(app.has("Two") && app.has("Start"));
     app.press("Without tabs");
     assert!(!app.has("Two") && app.has("Page"));
-    // The page reaches down to the edge of the screen's safe area.
     assert!(near(app.frame_of("Leave").y1, 874.0 - 34.0), "{:?}", app.frame_of("Leave"));
     app.press("Leave");
     assert!(app.has("Two") && app.has("Start"));
@@ -722,7 +693,6 @@ fn pages_hide_bars() {
     app.press("Leave");
     app.activate("Hide");
     assert!(!app.has("Two"));
-    // A page that says nothing has the bar.
     app.press("Without a bar");
     assert!(app.has("Two"));
     app.press("Leave");
@@ -772,14 +742,12 @@ fn groups_open_into_rows() {
     assert!(!app.has("Inside") && !app.has("Folded") && app.has("Folding"));
     app.press("Details");
     let (inside, nested) = (app.frame_of("Inside"), app.frame_of("Nested"));
-    // Each is a row of 54, as on iOS.
     assert_eq!((inside.y0 - details.y0, nested.y0 - inside.y0, app.frame_of("After").y0 - after.y0), (54.0, 54.0, 108.0));
     assert!(app.has("Folded") && !app.has("Deep"));
     app.press("Nested");
     app.press("Documents");
     app.press("Work");
     assert!(["Deep", "Work", "Plan", "Budget", "Letter", "Readme"].into_iter().all(|n| app.has(n)));
-    // What was open inside is open again.
     app.press("Details");
     assert!(!app.has("Deep") && !app.has("Folded"));
     app.press("Details");
@@ -832,10 +800,8 @@ fn bars_stand_side_by_side_on_a_line() {
     let unit = bars[2].height() / 2.0;
     assert!(near(bars[0].height(), 3.0 * unit) && near(bars[1].height(), 5.0 * unit), "{bars:?}");
     assert!(bars.iter().all(|b| near(b.y1, bars[0].y1)));
-    // They take 70% of their share.
     let step = bars[1].x0 - bars[0].x0;
     assert!(near(bars[0].width(), step * 0.7) && near(bars[2].x0 - bars[1].x0, step), "{bars:?}");
-    // Every bar can be found by its name, over the full height.
     let tree = app.host.accessibility();
     let tuesday = tree.element("Tue").unwrap();
     assert_eq!(tuesday.value, "5");
@@ -906,7 +872,6 @@ fn slices_share_a_circle() {
             .frame(width: 200, height: 200)
         }
     });
-    // A quarter from the top, clockwise.
     let (a, b) = (filled(&mut app, Color::BLUE)[0], filled(&mut app, Color::GREEN)[0]);
     assert!(near(a.width(), b.width() / 2.0) && near(a.x1, b.x1) && near(a.y0, b.y0), "{a:?} {b:?}");
     app.host.pointer_down(a.center(), app.time);
@@ -930,7 +895,6 @@ fn values_choose_their_axes_and_move_to_new_places() {
         }
     });
     assert!(!app.ops().iter().any(|op| matches!(op, DrawOp::Glyphs { .. })));
-    // Without axes, the marks have all the room.
     assert!(near(filled(&mut app, Color::BLUE)[0].height(), 160.0));
     with_animation(Animation::linear(1.0), || most.set(4.0));
     app.frame();

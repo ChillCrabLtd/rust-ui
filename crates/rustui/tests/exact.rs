@@ -59,8 +59,6 @@ fn filled(app: &mut TestApp, color: Color) -> Vec<Rect> {
     ops(app).iter().filter_map(place).collect()
 }
 
-// Text, stacks and icons
-
 #[test]
 fn lines_are_as_high_as_those_of_ios() {
     let styles = [
@@ -85,7 +83,6 @@ fn lines_are_as_high_as_those_of_ios() {
 fn stacks_know_what_is_beside_a_gap() {
     let square = || Color::RED.frame(Frame::new().width(20).height(20));
     let (text, title) = (22.33, 37.67);
-    // Lines of text are close, a title below them closer, and text beside others further.
     near(size(|| VStack((Text("a"), Text("b")))).height, 2.0 * text + 2.0);
     near(size(|| VStack((Text("a"), Text("b").font(Font::TITLE)))).height, text + title + 0.67);
     near(size(move || VStack((square(), square()))).height, 48.0);
@@ -101,8 +98,6 @@ fn icons_come_in_three_scales() {
     let medium = star(ImageScale::Medium);
     assert!((star(ImageScale::Small) / medium - 0.79).abs() < 0.01 && (star(ImageScale::Large) / medium - 1.28).abs() < 0.01);
 }
-
-// Controls
 
 #[test]
 fn controls_are_as_high_as_those_of_ios() {
@@ -142,9 +137,7 @@ fn the_label_of_date_wheels_is_beside_them() {
     let (label, year) = (at(&mut app, "Start"), at(&mut app, "Year"));
     near(label.x0, 0.0);
     near(label.center().y, year.center().y);
-    // The wheels are 320 wide, at the other side.
     near(year.x1, 440.0 - 320.0 + 293.67);
-    // Rows of a list have it above.
     let mut app = TestApp::on(max(), move || ui! { Form { wheels() } });
     let (label, year) = (at(&mut app, "Start"), at(&mut app, "Year"));
     near(label.x0, 40.0);
@@ -181,8 +174,6 @@ fn nothing_can_be_submitted_in_an_empty_search() {
     assert_eq!((needs_text(&mut app, "Name"), needs_text(&mut app, "Find")), (false, true));
 }
 
-// Lists
-
 #[view]
 struct Rows {}
 impl View for Rows {
@@ -199,15 +190,12 @@ impl View for Rows {
 fn lists_leave_twenty_points_and_end_at_bars_beside_them() {
     let mut app = TestApp::on(max(), Rows);
     let red = filled(&mut app, Color::RED)[0];
-    // The margin of the page and that of the row.
     assert_eq!((red.x0, red.x1), (40.0, 400.0));
     let green = filled(&mut app, Color::GREEN)[0];
-    // A row of 54, one with a slider, which is 61 high, and what is between sections.
     near(green.y0 - red.y0, 54.0 + 61.0 + 35.0);
     let mut app = TestApp::on(duo(), Rows);
     let red = filled(&mut app, Color::RED)[0];
     assert_eq!((red.x0, red.x1), (40.0, 362.0));
-    // In a sheet, which stops before the edge of the screen.
     let mut app = TestApp::on(duo(), || ui! { Text("Page").sheet(isPresented: .constant(true)) { Rows() } });
     let red = filled(&mut app, Color::RED)[0];
     near(red.x0, 8.0 + 16.0 + 20.0);
@@ -223,7 +211,6 @@ fn a_plain_list_below_a_small_title_has_space_on_most_iphones() {
     };
     let header = |app: &mut TestApp| at(app, "Fruit").y0;
     let (mut max, mut duo) = (TestApp::on(max(), list), TestApp::on(duo(), list));
-    // The bars end at 116 and at 82.
     near(header(&mut max) - 116.0 - (header(&mut duo) - 82.0), 22.0);
 }
 
@@ -234,8 +221,6 @@ fn a_picker_that_shows_its_options_is_a_section() {
     });
     assert!(at(&mut app, "Size").y1 < at(&mut app, "Small").y0);
 }
-
-// Sheets, alerts and menus
 
 #[test]
 fn a_low_sheet_starts_where_it_does_on_ios() {
@@ -260,7 +245,6 @@ fn same<const N: usize>(found: [u8; N], expected: [u8; N]) {
 #[test]
 fn rows_on_a_glass_sheet_are_as_much_darker_on_every_page() {
     let sheet = |page: Color| move || ui! { page.ignoresSafeArea().sheet(isPresented: .constant(true)) { Form { Section("Head") { Text("Row"); Text("Row") } }.presentationDetents([.medium]) } };
-    // The sheet, a row, and the other row.
     let points = [(220, 850), (220, 530), (220, 580)];
     same(greys(&mut TestApp::on(max(), sheet(Color::WHITE)), points), [231, 216, 216]);
     same(greys(&mut TestApp::on(max(), sheet(Color::rgb(0.5, 0.5, 0.5))), points), [183, 168, 168]);
@@ -281,7 +265,6 @@ fn large_glass_is_more_opaque() {
             }
         }
     };
-    // Their middles, as they take 370 around 492, the middle of the safe area.
     let points = [(220, 324), (220, 409), (220, 572)];
     same(greys(&mut TestApp::on(max(), panes(0.4)), points), [184, 186, 190]);
     same(greys(&mut TestApp::on(max(), panes(0.8)), points), [231, 233, 237]);
@@ -334,11 +317,8 @@ fn menus_open_towards_the_middle_of_the_screen() {
     assert!(at(&mut app, "Two").y0 > upper.y0);
     app.tap_at(Point::new(20.0, 500.0));
     app.tap("Lower");
-    // The first item stays closest to the finger.
     assert!(at(&mut app, "Three").y1 < lower.y1 + 1.0 && at(&mut app, "Three").y0 > at(&mut app, "Four").y0, "{:?}", app.tree());
 }
-
-// Bars
 
 #[view]
 struct Page {
@@ -363,12 +343,10 @@ impl View for Page {
 fn a_title_can_have_a_second_line() {
     let mut app = TestApp::on(max(), || Page(false));
     let (title, subtitle) = (at(&mut app, "Title"), at(&mut app, "Subtitle"));
-    // Both are in the middle of the bar, and a little below that of its items.
     near(title.center().x, 220.0);
     near((title.y0 + subtitle.y1) / 2.0, 84.0 + 1.2);
     assert!(at(&mut app, "Cancel").x1 < title.x0 && at(&mut app, "Done").x0 > title.x1);
     let first = at(&mut app, "Row 0").y0;
-    // A large title takes 52 points, and a line below it another 21.33.
     let mut app = TestApp::on(max(), || Page(true));
     near(at(&mut app, "Row 0").y0 - first, 189.33 - 151.0);
     assert_eq!(at(&mut app, "Subtitle").x0, 20.0);
@@ -437,7 +415,6 @@ fn a_bar_can_be_dark_on_a_light_page() {
     });
     colors.iter_mut().for_each(|c| c.dedup());
     assert_eq!(colors, [[0.0], [1.0]]);
-    // What the app puts behind the bar is that of dark mode too.
     let mut app = TestApp::on(max(), || {
         ui! {
             NavigationStack {
@@ -465,10 +442,8 @@ fn buttons_beside_the_page_let_it_scroll_between_them() {
         }
     });
     let before = at(&mut app, "Line 9").y0;
-    // The first ten points decide that this is a drag.
     app.drag(Point::new(200.0, 560.0), Point::new(200.0, 460.0));
     near(before - at(&mut app, "Line 9").y0, 90.0);
-    // The indicator is at the edge of the screen, beside the bars.
     let bar = indicator(&mut app);
     assert_eq!((bar.x0, bar.x1), (460.0, 463.0));
 }
@@ -511,8 +486,6 @@ fn indicators_are_as_long_as_on_ios() {
         assert_eq!(bar.x1, 437.0);
     }
 }
-
-// Words in parentheses
 
 #[test]
 fn views_can_be_in_parentheses() {

@@ -124,8 +124,6 @@ define_class!(
     impl Observer {
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn changed(&self, _: Option<&NSString>, player: Option<&AnyObject>, _: Option<&AnyObject>, _: *mut c_void) {
-            // AVFoundation says that it calls this on the main thread. If it ever did
-            // not, the field, which belongs there, would be touched by two threads.
             // SAFETY: a method of all objects, with one of this class that takes an
             // object. Both are kept until it has run.
             unsafe {

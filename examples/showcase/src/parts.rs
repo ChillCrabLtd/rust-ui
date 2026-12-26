@@ -53,8 +53,6 @@ impl View for PartsTour {
     }
 }
 
-// Lists
-
 #[derive(Clone, PartialEq)]
 struct Mail {
     id: u32,
@@ -71,11 +69,11 @@ impl Identifiable for Mail {
 }
 fn mails() -> Vec<Mail> {
     let all = [
-        ("Lan", "Photos from the trip"),
+        ("Laura", "Photos from the trip"),
         ("Bank", "Your statement is ready"),
-        ("Minh", "Lunch on Friday?"),
+        ("Martin", "Lunch on Friday?"),
         ("Library", "Two books are due"),
-        ("Hoa", "The new design"),
+        ("Grace", "The new design"),
         ("Airline", "Check in now"),
     ];
     all.into_iter().zip(1..).map(|((from, subject), id)| Mail { id, from, subject, unread: id % 2 == 1, pinned: false }).collect()
@@ -120,7 +118,7 @@ impl View for Mailbox {
                 let id = self.next.get();
                 self.next.set(id + 1);
                 with_animation(Animation::DEFAULT, || {
-                    self.mails.update(|m| m.insert(0, Mail { id, from: "Lan", subject: "One more thing", unread: true, pinned: false }))
+                    self.mails.update(|m| m.insert(0, Mail { id, from: "Laura", subject: "One more thing", unread: true, pinned: false }))
                 });
             }
             .navigationTitle("Inbox")
@@ -196,11 +194,11 @@ struct Contacts {}
 impl View for Contacts {
     fn body(self) -> impl View {
         const NAMES: [(&str, &[&str]); 5] = [
-            ("A", &["An", "Anh", "Ân"]),
-            ("B", &["Bách", "Bảo", "Bích", "Bình"]),
-            ("H", &["Hà", "Hải", "Hoa", "Hùng", "Huy", "Hương"]),
-            ("M", &["Mai", "Minh", "My"]),
-            ("T", &["Tâm", "Thảo", "Trang", "Trung", "Tú", "Tuấn"]),
+            ("A", &["Adam", "Alice", "Anna"]),
+            ("B", &["Bella", "Ben", "Beth", "Brian"]),
+            ("H", &["Hannah", "Harry", "Hazel", "Helen", "Henry", "Hugo"]),
+            ("M", &["Mark", "Mary", "Max"]),
+            ("T", &["Tara", "Ted", "Tess", "Theo", "Tina", "Tom"]),
         ];
         ui! {
             List {
@@ -262,8 +260,6 @@ impl View for RowStyles {
         }
     }
 }
-
-// Going places
 
 #[view]
 struct Sheets {
@@ -570,8 +566,6 @@ impl View for BadgeTabs {
     }
 }
 
-// Controls
-
 #[view]
 struct Dates {
     #[state(Date(2026, 9, 2).at(9, 30))]
@@ -756,8 +750,6 @@ impl View for Styles {
     }
 }
 
-// Scrolling and layout
-
 #[view]
 struct ScrollTo {
     #[state(Some(0))]
@@ -839,7 +831,6 @@ impl View for Newest {
                                 }
                                 .padding(.horizontal, 20)
                                 .frame(height: 48)
-                                // The room between the two can be tapped as well.
                                 .contentShape(Rectangle())
                                 .onTapGesture { self.marked = Some(n) }
                                 .accessibilityAddTraits(.isButton)

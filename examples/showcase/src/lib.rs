@@ -71,8 +71,6 @@ impl View for NowPlaying {
     }
 }
 
-// Home: cards, navigation and counters
-
 #[derive(Clone, PartialEq)]
 struct Topic {
     title: &'static str,
@@ -346,8 +344,6 @@ impl View for Backdrop {
     }
 }
 
-// Controls
-
 #[view]
 struct ControlsScreen {
     #[state(true)]
@@ -437,8 +433,6 @@ impl View for SheetContent {
     }
 }
 
-// Motion
-
 #[view]
 struct AnimationScreen {
     #[state(false)]
@@ -497,8 +491,6 @@ impl View for AnimationScreen {
     }
 }
 
-// Settings
-
 #[view]
 struct SettingsScreen {
     #[binding]
@@ -522,7 +514,7 @@ impl View for SettingsScreen {
                                 .frame(width: 60, height: 60)
                                 .background(Circle().fill(.gray))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Nguyễn Văn A").font(.title3)
+                                Text("Alex Morgan").font(.title3)
                                 Text("Account, cloud and purchases").font(.footnote).foregroundStyle(.secondary)
                             }
                         }

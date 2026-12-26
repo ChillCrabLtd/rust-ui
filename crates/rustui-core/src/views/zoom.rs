@@ -174,7 +174,6 @@ impl Zooming {
         if std::mem::take(&mut self.active) {
             let ((scale, at), (low, high)) = (self.zoom.now(), self.zoom.range.get());
             let to = scale.clamp(low, high);
-            // What is in the middle stays there.
             self.zoom.head_for(to, at * (to / scale) + self.velocity * GLIDE, self.velocity);
         }
     }
@@ -197,7 +196,6 @@ impl Recognizer<()> for Zooming {
             if self.active {
                 let ((scale, at), (low, high)) = (self.start, zoom.range.get());
                 let wanted = scale * m.scale;
-                // It gives a little past the ends.
                 let give = |past: f64| 1.0 + rubber_band((past - 1.0) * 300.0, 300.0) / 300.0;
                 let to = if wanted > high {
                     high * give(wanted / high)
@@ -206,7 +204,6 @@ impl Recognizer<()> for Zooming {
                 } else {
                     wanted
                 };
-                // The same point of the content stays between the fingers.
                 let (from, middle) = (zoom.off_middle(pair.middle), zoom.off_middle(m.middle));
                 zoom.put(to, middle - (from - at) * (to / scale));
                 self.velocity = Vec2::ZERO;
@@ -217,7 +214,6 @@ impl Recognizer<()> for Zooming {
                 Some((id, p)) if id == t.id => p,
                 _ => {
                     self.start = zoom.now();
-                    // One that has just landed counts from there.
                     let p = if self.active { t.at } else { t.start };
                     self.finger = Some((t.id, p));
                     p
@@ -226,7 +222,6 @@ impl Recognizer<()> for Zooming {
             let (by, room, at) = (t.at - since, zoom.room(self.start.0), self.start.1);
             if !self.active && by.hypot() >= 10.0 {
                 let (moves, place, limit) = if by.x.abs() > by.y.abs() { (by.x, at.x, room.x) } else { (by.y, at.y, room.y) };
-                // At the end, the views around it take over.
                 if limit < 1.0 || moves.signum() * place >= limit - 0.5 {
                     return Phase::Failed;
                 }
@@ -239,7 +234,6 @@ impl Recognizer<()> for Zooming {
                 };
                 let (to, view) = (at + by, zoom.view.get());
                 zoom.put(self.start.0, Vec2::new(along(to.x, room.x, view.width), along(to.y, room.y, view.height)));
-                // A finger that is left over from two throws nothing.
                 self.velocity = if by.hypot() > 1.0 { t.velocity.0 } else { Vec2::ZERO };
             }
         } else {

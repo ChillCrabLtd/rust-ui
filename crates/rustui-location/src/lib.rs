@@ -179,7 +179,6 @@ mod system {
         let waiting: std::rc::Rc<RefCell<Option<Continuation<PermissionStatus>>>> = Default::default();
         let asked = waiting.clone();
         let manager = Manager::new(move |news| {
-            // It also says what the status is now, right after it was made.
             if let News::Allowed(status) = news
                 && status != PermissionStatus::NotDetermined
                 && let Some(done) = asked.borrow().as_ref()
@@ -247,7 +246,6 @@ mod system {
 
         unsafe impl NSObjectProtocol for Delegate {}
 
-        // CLLocationManagerDelegate
         impl Delegate {
             #[unsafe(method(locationManager:didUpdateLocations:))]
             fn found(&self, _: &AnyObject, places: &NSArray<AnyObject>) {
@@ -259,7 +257,6 @@ mod system {
             fn failed(&self, _: &AnyObject, error: &AnyObject) {
                 // SAFETY: called with an NSError, and all of those have these.
                 let (code, words): (isize, Retained<NSString>) = unsafe { (msg_send![error, code], msg_send![error, localizedDescription]) };
-                // kCLErrorLocationUnknown: it goes on looking.
                 if code != 0 {
                     self.ivars()(News::Failed(words.to_string()));
                 }

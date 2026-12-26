@@ -55,8 +55,6 @@ impl TestApp {
         app
     }
 
-    // Looking
-
     /// The element with this identifier or label.
     pub fn find(&mut self, name: &str) -> Option<AccessibilityNode> {
         self.tree().element(name).cloned()
@@ -117,8 +115,6 @@ impl TestApp {
         Err(format!("the app {problem}.\n  approved: {}\n  now:      {}\nIf it is right now: RUSTUI_UPDATE=1 cargo test", path.display(), new.display()))
     }
 
-    // Touching
-
     /// Taps an element, after scrolling to it if it is out of sight.
     #[track_caller]
     pub fn tap(&mut self, name: &str) {
@@ -154,7 +150,6 @@ impl TestApp {
             self.host.pointer_move(from.lerp(to, f64::from(i) / f64::from(STEPS)), self.time);
             self.frame();
         }
-        // At rest, so that nothing is thrown.
         self.wait(0.2);
         self.host.pointer_up(to, self.time);
         self.settle();
@@ -206,13 +201,11 @@ impl TestApp {
             if window.contains(at) && n.visible_frame().contains(at) {
                 return Ok(at);
             }
-            // As near as it gets.
             if last == Some(at) {
                 return Ok(n.point.unwrap_or(n.visible_frame().center()));
             }
             last = Some(at);
             self.host.perform(n.id, AccessibilityAction::ScrollToVisible, self.time);
-            // Then looks again, as something may have moved it meanwhile.
             self.settle();
         }
         Err(format!("there is no {name:?}{} on screen:\n{before:?}", self.similar(&before, name)))
@@ -225,8 +218,6 @@ impl TestApp {
         };
         tree.elements().iter().find(close).map(|n| format!(", only {:?},", n.label)).unwrap_or_default()
     }
-
-    // Typing
 
     /// Types into the field that has the focus, one letter after the other.
     #[track_caller]
@@ -253,8 +244,6 @@ impl TestApp {
         self.settle();
     }
 
-    // Keys and pointers
-
     /// Presses the keys of a shortcut, as on an attached keyboard: `"s"` with the
     /// command key, or `KeyboardShortcut::CANCEL_ACTION`.
     #[track_caller]
@@ -272,8 +261,6 @@ impl TestApp {
         self.host.hover(at, self.time);
         self.settle();
     }
-
-    // Waiting
 
     fn frame(&mut self) -> NextFrame {
         self.time += FRAME;
@@ -314,8 +301,6 @@ impl TestApp {
         self.settle();
         Ok(())
     }
-
-    // Scripts
 
     /// Takes one step of a script:
     ///

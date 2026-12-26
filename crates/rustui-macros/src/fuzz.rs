@@ -175,7 +175,6 @@ impl Random {
     }
 }
 fn parse(text: &str) -> TokenStream {
-    // A quote alone would start a letter.
     text.parse().unwrap_or_default()
 }
 

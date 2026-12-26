@@ -69,7 +69,6 @@ impl<'a> Output<'a> {
                     let source = self.source_language();
                     self.read_strings(&path, &source);
                 }
-                // For the package, not for code.
                 "icon.png" | "icon.dark.png" => {}
                 _ => self.error(
                     &path,
@@ -134,7 +133,7 @@ impl<'a> Output<'a> {
                 #[allow(unused_imports)]
                 pub use self::generated::{AppColors as _, AppImages as _, AppStrings as _};
 
-                // Public because rustc suggests importing the traits from here.
+                /// Public because rustc suggests importing the traits from here.
                 #[doc(hidden)]
                 #[allow(dead_code, clippy::excessive_precision)]
                 pub mod generated {

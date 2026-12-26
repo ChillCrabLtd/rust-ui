@@ -101,7 +101,6 @@ impl Contest {
                 f();
             }
         }
-        // What one finger drags already is not for another one.
         let dragged: Vec<Id> = self.pointers.iter().filter_map(|p| Some(p.hits[p.drag?].id)).collect();
         let taken = self.contenders.iter().any(|c| c.won && c.is_open() && hits.iter().any(|h| h.id == c.node));
         for h in &mut hits {
@@ -132,7 +131,6 @@ impl Contest {
                     continue;
                 }
                 let others = || self.pointers.iter().filter(|p| p.hits.iter().any(|o| o.id == h.id));
-                // It is too late when something else has one of its fingers.
                 if others().any(|p| p.taken || p.drag.is_some()) {
                     continue;
                 }
@@ -142,7 +140,6 @@ impl Contest {
                     depth: p.hits.len() - i,
                     priority: *priority,
                     machine: make(),
-                    // From the leading edge, like the offsets that follow it.
                     to_local: if h.rtl { Affine::new([-1.0, 0.0, 0.0, 1.0, h.size.width, 0.0]) * h.to_local } else { h.to_local },
                     size: h.size,
                     fingers: others().map(|p| p.finger).collect(),
@@ -177,7 +174,6 @@ impl Contest {
             p.drag = Some(winner);
             p.tap_cancelled = true;
             p.set_pressed(false);
-            // Scrolling takes the finger away from what is being scrolled.
             if p.hits[winner].gesture.wheel.is_some() {
                 p.hits.iter_mut().for_each(|h| {
                     h.track(None);
@@ -254,8 +250,6 @@ impl Contest {
         }
     }
 
-    // Recognizers
-
     /// Tells the recognizers what happened, and lets those that recognize
     /// something win or lose. `rival` is how deep a built-in gesture is that
     /// happens now as well.
@@ -283,7 +277,6 @@ impl Contest {
     }
 
     fn settle(&mut self, rival: Option<usize>, out: &mut Outcome) {
-        // Those that go first: outermost of high priority, then innermost.
         let mut order: Vec<usize> = (0..self.contenders.len()).collect();
         order.sort_by_key(|i| {
             let c = &self.contenders[*i];
@@ -303,7 +296,6 @@ impl Contest {
                     c.machine.cancel(&mut out.calls);
                     continue;
                 }
-                // A tap waits for the second one that a view inside may get.
                 let waits =
                     |o: &Contender| o.phase == Phase::Possible && o.machine.pending() && o.depth > c.depth && o.chain.contains(&c.node) && !o.coexists(c);
                 if c.phase == Phase::Ended && c.priority != Priority::High && self.contenders.iter().any(waits) {
@@ -320,7 +312,6 @@ impl Contest {
         self.contenders[winner].won = true;
         let mut c = self.contenders.swap_remove(winner);
         for o in &mut self.contenders {
-            // Also one that waited for a finger that is gone.
             if o.phase != Phase::Failed && !o.won && (o.shares_finger(&c) || o.chain.contains(&c.node)) && !o.coexists(&c) {
                 o.phase = Phase::Failed;
                 o.calls.clear();
@@ -333,7 +324,6 @@ impl Contest {
             p.taken |= c.priority != Priority::Simultaneous;
         }
         out.calls.append(&mut c.calls);
-        // Back where it was.
         self.contenders.push(c);
         let last = self.contenders.len() - 1;
         self.contenders.swap(winner, last);
@@ -368,8 +358,6 @@ impl Contest {
         }
     }
 
-    // Time
-
     /// When something happens although no finger moves.
     pub fn wake(&self) -> Option<f64> {
         let open = self.contenders.iter().filter(|c| c.is_open()).filter_map(|c| c.machine.wake());
@@ -390,7 +378,6 @@ impl Contest {
             p.tap_cancelled = true;
             p.set_pressed(false);
             let Some(at) = p.hits.iter().position(|h| h.long_press_delay().is_some()) else { continue };
-            // Menus open and rows come loose with a bump.
             feedback(SensoryFeedback::IMPACT);
             let (finger, depth) = (p.finger, p.hits.len() - at);
             let gesture = &mut p.hits[at].gesture;
@@ -479,7 +466,6 @@ impl Pointer {
     fn velocity(&self, time: f64) -> Vec2 {
         let (Some(first), Some(last)) = (self.samples.front(), self.samples.back()) else { return Vec2::ZERO };
         let dt = last.0 - first.0;
-        // A finger that rested before lifting has no velocity.
         if dt > 0.001 && time - last.0 <= 0.05 { (last.1 - first.1) / dt } else { Vec2::ZERO }
     }
     fn drag_value(&self) -> Option<(Drag, DragValue)> {

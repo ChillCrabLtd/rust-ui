@@ -109,10 +109,8 @@ fn views_know_how_much_room_there_is() {
         app.resize(size);
         assert!(app.has(expected), "{size:?}: {:?}", app.host.accessibility());
     }
-    // An app can decide for a part of itself.
     let mut app = App::new(PORTRAIT, || ui! { Room().environment(HorizontalSizeClass, .compact) });
     assert!(app.has("narrow high"));
-    // Content of a sheet has the room of a phone.
     let mut app = App::new(LANDSCAPE, || ui! { Text("Page").sheet(isPresented: Binding::constant(true)) { Room() } });
     assert!(app.has("narrow high"));
 }
@@ -162,15 +160,12 @@ impl View for Mail {
 #[test]
 fn two_columns_are_side_by_side_where_there_is_room() {
     let mut app = App::new(LANDSCAPE, Mail);
-    // As measured: 320 points, rows 16 from the edge.
     let row = app.frame_of("Row 0");
     assert_eq!((row.x0, row.x1, row.height()), (16.0, 304.0, 54.0));
     assert!(app.has("wide high") || app.has("Choose a folder"));
     app.press("Row 2");
     assert!(app.has("Folder 2") && app.has("Row 0"));
-    // The columns say how much room there is in them.
     assert!(app.has("wide high"));
-    // The detail is in the middle of what is left.
     assert!((app.frame_of("Folder 2").center().x - (320.0 + 1376.0) / 2.0).abs() < 1.0);
     app.press("ToggleSidebar");
     assert!(!app.has("Row 0"));
@@ -187,7 +182,6 @@ fn a_high_window_starts_with_the_detail_alone() {
     assert!(app.has("Choose a folder") && !app.has("Row 0"));
     app.press("ToggleSidebar");
     assert!(app.has("Row 0") && app.has("Choose a folder"));
-    // Turning it shows both, whatever the app started with.
     let mut app = App::new(PORTRAIT, Mail);
     app.resize(LANDSCAPE);
     assert!(app.has("Row 0"));
@@ -200,7 +194,6 @@ fn columns_become_pages_and_keep_their_state() {
     app.press("Like");
     app.press("Like");
     assert!(app.has("2 likes"));
-    // The selection decides that the detail is in front.
     app.resize(PHONE);
     assert!(app.has("2 likes") && app.has("narrow high") && !app.has("Row 0"));
     app.resize(PORTRAIT);
@@ -213,7 +206,6 @@ fn columns_become_pages_and_keep_their_state() {
     app.resize(PHONE);
     app.press("BackButton");
     assert!(app.has("2 likes"));
-    // Back to the list, where nothing is selected any more.
     app.press("BackButton");
     assert!(app.has("Row 3") && !app.has("2 likes"));
     assert!(!app.is_selected("Row 3"));
@@ -247,7 +239,6 @@ impl View for Three {
 #[test]
 fn three_columns_come_one_after_the_other() {
     let mut app = App::new(LANDSCAPE, Three);
-    // Two of them, as measured: 340 points and a line.
     assert!(!app.has("Row 0") && app.has("Hello") && app.has("-1 nothing"));
     assert!((app.frame_of("-1 nothing").center().x - (341.0 + 1376.0) / 2.0).abs() < 1.0);
     app.press("ToggleSidebar");
@@ -255,12 +246,10 @@ fn three_columns_come_one_after_the_other() {
     app.press("Row 1");
     app.press("Goodbye");
     assert!(app.has("1 Goodbye"));
-    // In a high window the first one covers the others until they are touched.
     app.resize(PORTRAIT);
     assert!(app.has("Row 1") && !app.has("Hello"));
     app.tap(900.0, 700.0);
     assert!(!app.has("Row 1") && app.has("Hello") && app.has("1 Goodbye"));
-    // Where there is room for one, the last selection leads.
     app.resize(PHONE);
     assert!(app.has("1 Goodbye") && !app.has("Hello"));
     app.press("BackButton");
@@ -336,17 +325,14 @@ fn tabs(style: TabViewStyle) -> impl View {
 #[test]
 fn tabs_are_at_the_top_of_an_ipad() {
     let mut app = App::new(PORTRAIT, || tabs(TabViewStyle::AUTOMATIC));
-    // As measured: 46 high, from one point above the safe area.
     let music = app.frame_of("Music");
     assert_eq!((music.y0, music.y1), (35.0, 73.0));
     app.press("Music");
     app.press("Add");
     assert!(app.has("Music 1"));
-    // A section is one tab there.
     assert!(!app.has("Artists"));
     app.press("Library");
     assert!(app.has("Albums 0"));
-    // At the bottom of a phone every tab has its place.
     app.resize(PHONE);
     assert!(app.frame_of("Artists").y0 > 700.0 && app.has("Albums 0"));
     app.press("Music");
@@ -361,17 +347,14 @@ fn the_sidebar_of_tabs_turns_into_a_bar_and_back() {
     app.press("Add");
     assert!(app.has("Artists 1") && app.is_selected("Artists"));
     assert!((app.frame_of("Artists 1").center().x - (280.0 + 1376.0) / 2.0).abs() < 1.0);
-    // The title of a section opens and closes it.
     app.press("Library");
     assert!(!app.has("Albums"));
     app.press("ToggleSidebar");
     assert!(app.is_selected("Library") && app.has("Artists 1") && app.frame_of("Library").y0 == 35.0);
-    // It stays the tab it was, also for a tap on the section.
     app.press("Library");
     assert!(app.has("Artists 1"));
     app.press("ToggleSidebar");
     assert!(app.frame_of("Home").x0 == 20.0);
-    // In a high window it starts as a bar.
     let mut app = App::new(PORTRAIT, || tabs(TabViewStyle::SIDEBAR_ADAPTABLE));
     assert!(app.has("ToggleSidebar") && app.frame_of("Home").y0 == 35.0);
 }
@@ -411,7 +394,6 @@ fn a_finger_can_slide_to_a_row_of_a_menu() {
         let button = app.frame_of("Open").center();
         app.host.pointer_down(button, app.time);
         app.wait(0.8);
-        // It opens upwards, so the first row is next to the finger.
         let (first, second) = (app.frame_of("First").center(), app.frame_of("Second").center());
         assert!(first.y > second.y, "{size:?}: {first:?} {second:?}");
         app.host.pointer_move(first, app.time);
@@ -421,7 +403,6 @@ fn a_finger_can_slide_to_a_row_of_a_menu() {
         app.host.pointer_up(second, app.time);
         app.settle();
         assert!(app.has("second") && !app.has("First"), "{size:?}");
-        // A tap leaves it open, and another finger can slide in it.
         app.press("Open");
         let third = app.frame_of("Third").center();
         app.host.pointer_down(first, app.time);
@@ -431,7 +412,6 @@ fn a_finger_can_slide_to_a_row_of_a_menu() {
         app.host.pointer_up(third, app.time);
         app.settle();
         assert!(app.has("third"));
-        // Lifted beside it, nothing is chosen and the menu goes away on a tap.
         app.press("Open");
         app.tap(20.0, 100.0);
         assert!(app.has("third") && !app.has("First"));
@@ -480,7 +460,6 @@ fn sheets_and_dialogs_are_as_large_as_on_an_ipad() {
     assert_eq!(app.frame_of("Sheet"), Rect::new(398.0, 186.0, 978.0, 846.0));
     app.resize(PORTRAIT);
     assert_eq!(app.frame_of("Sheet"), Rect::new(226.0, 358.0, 806.0, 1018.0));
-    // The keyboard pushes it up.
     app.host.set_keyboard_height(500.0);
     app.settle();
     assert!(app.frame_of("Sheet").y1 <= 876.0);
@@ -529,12 +508,10 @@ fn pages_are_open_again_after_a_restart() {
     app.press("Open mail");
     app.press("Mail 7");
     assert!(app.has("The settings"));
-    // The system ended the app, and starts it again.
     let mut app = App::new(PHONE, Kept);
     assert!(app.has("The settings"));
     app.press("BackButton");
     assert!(app.has("Mail 7"));
-    // Something that cannot be read any more is not half a path.
     rustui::storage::AppStorage::new(rustui::storage::Place::Scene, "path", Vec::<String>::new()).set(vec!["settings".to_string(), "gone".to_string()]);
     assert!(App::new(PHONE, Kept).has("Open mail"));
 }
@@ -544,7 +521,6 @@ fn links_open_pages() {
     app.host.open_url("mail://12");
     app.settle();
     assert!(app.has("Mail 12"));
-    // One that comes before there are views waits for them.
     let mut host = Snapshot::default().host(Kept);
     host.open_url("mail://3");
     host.frame(0.0);
@@ -591,9 +567,7 @@ fn a_held_button_repeats() {
         app.host.accessibility().elements().iter().find_map(|e| e.label.contains(" and ").then(|| e.label.clone())).unwrap()
     };
     assert_eq!(hold("More", 0.2), "1 and 0");
-    // After half a second, and once more; lifting the finger adds nothing.
     assert_eq!(hold("More", 1.2), "3 and 0");
-    // Five slow ones take 2.5 seconds, then there are ten in each.
     assert_eq!(hold("More", 3.12), "13 and 0");
     assert_eq!(hold("Once", 2.0), "14 and 0");
     assert_eq!(hold("Increment", 1.2), "14 and 2");
@@ -606,7 +580,6 @@ fn numbers_grow_with_the_text() {
         host.frame(0.0);
         host.accessibility().elements().iter().find_map(|e| e.label.contains('.').then(|| e.label.clone())).unwrap()
     };
-    // As measured in SwiftUI.
     assert_eq!(at(DynamicTypeSize::Large), "16.00 16.00 16.00");
     assert_eq!(at(DynamicTypeSize::XSmall), "13.67 14.67 13.00");
     assert_eq!(at(DynamicTypeSize::XxxLarge), "21.00 18.67 23.00");
@@ -651,13 +624,11 @@ fn code_and_fingers_scroll() {
     app.press("Middle");
     let row = app.frame_of("Row 50").center().y;
     assert!((250.0..480.0).contains(&row) && app.has("None Some(50) false"), "{row}");
-    // The same again, after a finger has scrolled away.
     app.drag((200.0, 400.0), (0.0, -200.0));
     assert!(app.has("None None true"));
     app.press("Middle");
     assert!((app.frame_of("Row 50").center().y - row).abs() < 1.0);
     app.press("Y");
-    // Rows of 90, 50 and 50: 15 whole groups and 50 points more.
     assert!((app.frame_of("Row 15").center().y - (62.0 + 950.0 + 45.0 - 1000.0)).abs() < 1.0, "{:?}", app.frame_of("Row 15"));
 }
 
@@ -677,7 +648,6 @@ fn a_board_scrolls_both_ways_at_once() {
     app.drag((300.0, 600.0), (-120.0, -160.0));
     let c = app.frame_of("5,5").center();
     assert!((c.x - (x - 120.0)).abs() < 12.0 && (c.y - (y - 160.0)).abs() < 12.0, "{c:?}");
-    // Small things stay in the corner.
     let mut app = App::new(PHONE, || ui! { ScrollView([.horizontal, .vertical]) { Text("Small").frame(width: 100, height: 100) } });
     let c = app.frame_of("Small").center();
     assert!((c.x - 50.0).abs() < 1.0 && (c.y - 112.0).abs() < 1.0, "{c:?}");
@@ -711,15 +681,12 @@ impl View for Pinned {
 fn headers_and_footers_stay_in_sight() {
     let mut app = App::new(PHONE, Pinned);
     let (top, bottom) = (62.0, 840.0);
-    // A section is 22 + 10 + 12 × 50 + 22 + 10 high, so the first footer waits below.
     assert_eq!(app.frame_of("Header 0 0").y0.round(), top);
     assert_eq!(app.frame_of("Footer 0").y1.round(), 716.0);
-    // The first ten points of a drag do not scroll.
     app.drag((200.0, 600.0), (0.0, -310.0));
     assert_eq!((app.frame_of("Header 0 0").y0.round(), app.frame_of("Footer 1").y1.round()), (top, bottom));
     app.press("Header 0 0");
     assert!(app.has("Header 0 1"), "it can be touched where it is");
-    // Its footer pushes it out, one spacing ahead.
     app.drag((200.0, 600.0), (0.0, -322.0));
     let (header, footer) = (app.frame_of("Header 0 1"), app.frame_of("Footer 0"));
     assert!(header.y0 < top && (footer.y0 - header.y1 - 10.0).abs() < 0.4, "{header:?} {footer:?}");
@@ -762,7 +729,6 @@ fn a_bar_sits_on_the_keyboard() {
     assert!(app.has("Below") && !app.has("Done"));
     app.press("Name");
     app.host.set_keyboard_height(336.0);
-    // It comes up with the keyboard, and does not grow or move sideways.
     app.wait(0.1);
     let rising = lowest_glass(&mut app);
     app.settle();
@@ -771,7 +737,6 @@ fn a_bar_sits_on_the_keyboard() {
     assert_eq!((rising.x0, rising.size()), (there.x0, there.size()));
     assert!(rising.y0 > there.y0 && rising.y0 < 874.0, "{rising:?}");
     let (done, bottom) = (app.frame_of("Done"), app.frame_of("Bottom"));
-    // As measured: 48 points high, right on the keyboard, and the page ends above it.
     assert_eq!((done.x0, done.y0, done.y1), (20.0, 874.0 - 336.0 - 48.0, 874.0 - 336.0));
     assert!(bottom.y1 <= done.y0);
     app.press("Done");
@@ -796,10 +761,8 @@ fn guides_reach_through_stacks() {
     });
     let value = app.frame_of("Value").x0;
     assert!((app.frame_of("V").x0 - value).abs() < 0.01, "{value} {:?}", app.frame_of("V"));
-    // In the middle of what the views of a stack say.
     let mean = (app.frame_of("Title").x0 + app.frame_of("wide wide wide").x0) / 2.0;
     assert!((mean - value).abs() < 0.01 && (app.frame_of("x").center().x - value).abs() < 0.01);
-    // The usual alignments go by the stack itself.
     let mut app = App::new(PHONE, || {
         ui! {
             VStack(alignment: .leading) {
@@ -833,7 +796,6 @@ fn a_folding_iphone_has_its_bars_beside_the_page() {
     });
     app.host.resize(Size::new(951.0, 669.0), Insets::new(0.0, 0.0, 84.0, 34.0));
     app.settle();
-    // As measured, unfolded: the button below the clock, the tabs in the corner.
     let add = app.frame_of("Add");
     assert_eq!((add.x0, add.y0, add.x1, add.y1), (879.0, 124.0, 927.0, 172.0));
     let (first, last) = (app.host.accessibility().elements().iter().find(|e| e.label == "Home" && e.frame.x0 > 850.0).unwrap().frame, app.frame_of("Files"));
@@ -845,10 +807,8 @@ fn a_folding_iphone_has_its_bars_beside_the_page() {
     assert!(app.has("Papers"));
     let home = first.center();
     app.tap(home.x, home.y);
-    // A page behind another has a way back, and its title beside that.
     app.press("Row 1");
     assert!(app.frame_of("BackButton").x0 < 30.0 && app.has("Deep"));
-    // Folded, and turned to a window like that of any iPhone.
     app.host.resize(Size::new(466.0, 678.0), Insets::new(0.0, 0.0, 84.0, 34.0));
     app.settle();
     let bar = app.frame_of("Files");
@@ -857,12 +817,10 @@ fn a_folding_iphone_has_its_bars_beside_the_page() {
     assert_eq!(app.frame_of("Files"), bar, "the keyboard covers it");
     app.host.set_keyboard_height(0.0);
     app.settle();
-    // Folded it is where buttons are.
     let back = app.frame_of("BackButton");
     assert_eq!((back.x0, back.y0, back.width()), (394.0, 174.0, 48.0));
     app.press("BackButton");
     assert_eq!((app.frame_of("Add").x0, app.frame_of("Add").y0, app.frame_of("Files").y1), (394.0, 174.0, 648.0));
-    // UIKit says that this is no iPad, though it is as large.
     app.host.set_size_classes(rustui::SizeClasses::of(Size::new(669.0, 951.0)), false);
     app.host.resize(Size::new(669.0, 951.0), Insets::new(0.0, 82.0, 0.0, 34.0));
     app.settle();

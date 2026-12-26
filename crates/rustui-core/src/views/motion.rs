@@ -15,8 +15,6 @@ use std::hash::Hash;
 use std::rc::Rc;
 use std::time::Duration;
 
-// Phases
-
 type Counter = Rc<Cell<u64>>;
 /// Counts how often a trigger has changed, so that its type does not matter.
 #[derive(Clone)]
@@ -84,7 +82,6 @@ component!([P: Clone + 'static] PhaseAnimator<P>, |this, cx| {
     let animation = changed.then(|| (this.animation)(phase.clone()));
     let content = (this.content)(phase).element(TransactionEl::new(animation));
     let (phases, animate) = (this.phases, this.animation);
-    // The first round of a trigger is its first value, which moves nothing.
     let rounds = if round.is_some() { u64::from(round != Some(0)) } else { u64::MAX };
     let content = content.task_id(round, move || {
         let (phases, animate) = (phases.clone(), animate.clone());
@@ -112,8 +109,6 @@ impl BuildCx<'_> {
         self.store.animation = outer;
     }
 }
-
-// Keyframes
 
 /// A value to reach, and how, for a [`struct@KeyframeTrack`].
 #[derive(Clone, Copy, Debug)]
@@ -196,7 +191,6 @@ fn along(start: Vec<f64>, frames: &[(Vec<f64>, f64, Way)], time: f64) -> Vec<f64
     let mut begins = 0.0;
     for (i, (to, duration, way)) in frames.iter().enumerate() {
         let t = (time - begins).min(*duration);
-        // How fast it goes through the frame before a curve and at its end.
         let through = |k: Option<usize>, before: &[f64]| -> Vec<f64> {
             let ends = k.and_then(|k| Some((frames.get(k)?, frames.get(k + 1)?)));
             match ends {
@@ -315,8 +309,6 @@ component!([V: Clone + 'static] KeyframeAnimator<V>, |this, cx| {
     (this.content)(value).build(cx);
 });
 
-// Time
-
 /// When a [`struct@TimelineView`] builds its content again.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TimelineSchedule {
@@ -380,8 +372,6 @@ component!([] TimelineView, |this, cx| {
     (this.content)(TimelineContext { time, date: crate::date::Date::now() }).build(cx);
 });
 
-// Views made with `#[animatable]`
-
 impl BindCx<'_, '_> {
     /// What an animatable view looks like now, on its way to what it is given.
     pub fn animated<T: Animatable>(&mut self, view: &T) -> T {
@@ -400,8 +390,6 @@ impl BindCx<'_, '_> {
         view.with_animatable_data(&numbers)
     }
 }
-
-// The same view in two places
 
 /// Tells apart the ids of different groups of matched views. A `#[namespace]`
 /// field of a view has one of its own.
@@ -446,8 +434,6 @@ impl Element for MatchedEl {
     }
 }
 
-// Scrolling
-
 /// Where a view is on its way through a scroll view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollTransitionPhase {
@@ -486,7 +472,6 @@ impl Element for ScrollTransitionEl {
         let out = cx.scrollers.iter().rev().find_map(|s| s.beyond(cx.transform.transform_rect_bbox(cx.bounds()), self.axis)).unwrap_or(0.0);
         let phase = if out < 0.0 { ScrollTransitionPhase::TopLeading } else { ScrollTransitionPhase::BottomTrailing };
         let still = (self.effect)(VisualEffect::NONE, ScrollTransitionPhase::Identity);
-        // It follows the part that can be seen, slowly at both ends.
         let seen = Animation::ease_in_out(1.0).at(1.0 - out.abs()).0;
         let e = if out == 0.0 { still } else { still.mix((self.effect)(VisualEffect::NONE, phase), 1.0 - seen) };
         self.now.set(e);
@@ -496,8 +481,6 @@ impl Element for ScrollTransitionEl {
         true
     }
 }
-
-// Changing text
 
 /// What happens to text when it changes with an animation.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

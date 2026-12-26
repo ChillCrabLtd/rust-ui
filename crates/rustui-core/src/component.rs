@@ -97,14 +97,12 @@ impl BuildCx<'_> {
     pub(crate) fn component<V: Clone + 'static>(&mut self, view: V, same: fn(&V, &V) -> bool, build: fn(V, &mut BuildCx)) {
         let mut natural = self.id.child(TypeId::of::<V>());
         let mut id = self.identity::<V>(natural);
-        // Views that share an identity, as with repeated keys, go by their order.
         while self.store.components.get(&id).is_some_and(|c| c.seen == self.run) {
             natural = natural.child("again");
             id = self.identity::<V>(natural);
         }
         self.children.push(id);
         let clean = !self.store.everything && self.store.scope(id).needs() != Some(Mark::Build);
-        // Old and new versions of a view are equal, but do not do the same.
         #[cfg(debug_assertions)]
         let clean = clean && !self.store.moved.code_is_new;
         if let Some(c) = self.store.components.get_mut(&id).filter(|_| clean)
@@ -150,7 +148,6 @@ impl BuildCx<'_> {
     }
     fn tell_container(&mut self, same: fn(&Env, &Env) -> bool, key: Option<u64>, message: impl Fn(&mut Store) + 'static) {
         let mut container = self.owner;
-        // The outermost component that sees the container is inside it.
         while let Some(c) = self.store.components.get(&container)
             && c.parent != container
             && same(&c.env, &self.env)
@@ -197,7 +194,6 @@ impl LayoutCx<'_> {
         store.entries.extend(asleep.into_iter().map(|(id, states)| (id, Entry { states, ..Entry::default() })));
         let mut new = store.run(late.id, late.parent, seen, Rc::new(Kept { view, build }), late.env);
         for id in woken {
-            // Nothing asked for it, as the row looks different now.
             if store.entries.get(&id).is_some_and(|e| e.run == 0) {
                 store.released.extend(store.entries.remove(&id).into_iter().flat_map(|e| e.states));
             }
@@ -320,7 +316,6 @@ impl Store {
             let asleep = std::mem::take(&mut c.asleep);
             self.components.entry(id).and_modify(|new| new.asleep = asleep);
         }
-        // What it presents takes the place of what it presented before.
         let at = self.presented.iter().position(|o| o.owners.last() == Some(&id)).unwrap_or(self.presented.len());
         let stale = self.presented.extract_if(.., |o| o.owners.last() == Some(&id));
         self.stale.extend(stale);
@@ -412,26 +407,19 @@ impl Store {
         std::mem::take(&mut self.released).into_iter().for_each(state::release);
     }
 
-    // Updating
-
     /// Builds the marked components in the tree again, except what is only
     /// built during layout.
     pub fn refresh(&mut self, root: &mut Node) {
-        // Building one component can mark others: those inside it are reached
-        // later in the same pass, the rest in the next one.
         for _ in 0..16 {
             self.refresh_node(root, Some(Affine::IDENTITY));
             let mut i = 0;
             while i < self.presented.len() {
-                // What presents it goes first, as it may build it anew.
                 let owner = self.presented[i].owners.last().copied();
                 let presenter = owner.filter(|id| self.components.get(id).is_some_and(|c| c.output.is_empty()));
                 if let Some(id) = presenter.filter(|id| self.scope(*id).needs() == Some(Mark::Build)) {
                     self.refresh_invisible(id);
                     continue;
                 }
-                // Something stays in its place meanwhile, because updating it
-                // can present and dismiss others.
                 let mut slot = Node::new(self.presented[i].id, Gone, vec![]);
                 slot.owners.clone_from(&self.presented[i].owners);
                 let mut overlay = std::mem::replace(&mut self.presented[i], slot);
@@ -441,7 +429,6 @@ impl Store {
                     i = at + 1;
                 }
             }
-            // What draws nothing, such as a closed sheet, is not in the tree.
             for (id, mark) in state::marked(self.host) {
                 if mark == Mark::Build && self.components.get(&id).is_none_or(|c| c.output.is_empty()) {
                     self.refresh_invisible(id);
@@ -451,7 +438,6 @@ impl Store {
                 break;
             }
         }
-        // Those only had to be found by the search for what needs layout.
         state::marked(self.host).iter().filter(|(_, mark)| *mark == Mark::Layout).for_each(|(id, _)| self.scope(*id).clear());
     }
 
@@ -472,20 +458,17 @@ impl Store {
     /// Updates what is below `n`, whose parent's space is placed at `outer` if it
     /// has been laid out. Returns whether anything changed, so that it needs layout.
     fn refresh_node(&mut self, n: &mut Node, outer: Option<Affine>) -> bool {
-        // Nodes that were just built have no frame yet.
         let space = outer.filter(|_| n.frame != Rect::ZERO);
         let space = space.map(|o| o * Affine::translate(n.frame.origin().to_vec2()) * n.el.child_transform(n, n.frame.size(), &[]));
         let mut changed = n.el.wants_layout();
         let mut i = 0;
         while i < n.children.len() {
-            // The outermost one goes first, as it may replace the others.
             let marked = |id: &&Id| self.scope(**id).needs() == Some(Mark::Build);
             if let Some(id) = n.children[i].owners.iter().rev().find(marked).copied() {
                 changed = true;
                 let has = |c: &&Node| c.owners.contains(&id);
                 i -= n.children[..i].iter().rev().take_while(has).count();
                 if !self.rebuild_children(n, i, id, space) {
-                    // Its parent has to run too, and picks up the new nodes.
                     i += n.children[i..].iter().take_while(has).count();
                 }
                 continue;
@@ -510,14 +493,12 @@ impl Store {
         };
         let (parent, seen, view, env) = (c.parent, c.seen, c.view.clone(), c.env.clone());
         let len = n.children[at..].iter().take_while(|c| c.owners.contains(&id)).count();
-        // The components whose outermost view this one is share its nodes.
         let outer: Vec<Id> = n.children[at].owners.iter().skip_while(|o| **o != id).skip(1).copied().collect();
         let mut new = self.run(id, parent, seen, view, env);
         let like = |a: &Node, b: &Node| a.el.section() == b.el.section() && a.el.bar_slot() == b.el.bar_slot();
         let fits = new.len() == len && new.iter().zip(&n.children[at..]).all(|(a, b)| like(a, b));
         if !fits && !n.el.takes_any_number() {
             let mut rest = self.settle(&mut new, n.children.splice(at..at + len, []).collect());
-            // Stay for now, so that they can fade out.
             rest.iter_mut().for_each(|r| r.owners = [&[id][..], &outer].concat());
             n.children.splice(at..at, rest);
             self.loose.insert(id, new);
@@ -559,8 +540,6 @@ impl Store {
         }
         self.above_marked.contains(&id)
     }
-
-    // Reusing nodes
 
     /// Fills the placeholders in `new`, and in what was presented meanwhile,
     /// with nodes from `old`. Returns what is left of `old`.
@@ -627,7 +606,6 @@ impl Found {
         if let Some((id, i)) = n.placeholder {
             let real = self.components.get_mut(&id).and_then(|c| c.get_mut(i)).and_then(Option::take);
             let mut real = real.expect("the nodes of a skipped view are still in the tree");
-            // Other components may have it as their outermost node now.
             real.owners.truncate(real.owners.iter().position(|o| *o == id).map_or(0, |at| at + 1));
             real.owners.extend(&n.owners[1..]);
             *n = real;

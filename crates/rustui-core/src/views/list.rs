@@ -116,8 +116,6 @@ component!([] EditButton, |_this, cx| {
     }
 });
 
-// Selection
-
 /// What `List(selection: ..)` accepts: a set of the values that rows stand for,
 /// or an optional one. A row stands for what `.tag(..)` says, or else for the id
 /// that `ForEach` gives it.
@@ -205,8 +203,6 @@ where
     }
 }
 
-// The list
-
 /// Rows in groups, scrolling when needed.
 /// Headers grow with their text.
 fn header_height(text: f64) -> f64 {
@@ -237,7 +233,6 @@ impl<C> List<C> {
     }
 }
 primitive!([C: View] List<C>, |this, cx| {
-    // In the columns of a split view it looks like the column.
     let place = cx.env.split.clone();
     let style = match (cx.env.list_style, &place) {
         (ListStyle::Automatic, Some(p)) if p.is_pane() => ListStyle::Sidebar,
@@ -256,7 +251,6 @@ primitive!([C: View] List<C>, |this, cx| {
     }
     let list = ScrollView(ListContent(this.content, this.selection));
     if cx.env.scroll_background_hidden {
-        // The page behind it is what bars let through.
         return cx.with_env(|e| e.list_style = style, |cx| list.build(cx));
     }
     let list = list.background(Backdrop { color, sheet: cx.env.sheet.clone() });
@@ -305,12 +299,10 @@ pub(super) fn solidity(sheet: &Option<Rc<SheetState>>) -> f64 {
 #[derive(Clone)]
 struct ListContent<C>(C, Option<ListSelection>);
 component!([C: View] ListContent<C>, |this, cx| {
-    // A large title is margin enough above the first group.
     let large = cx.env.nav.as_ref().is_some_and(|n| !n.info.inline.get() && !n.info.title.borrow().is_empty());
     let state = (*cx.local(|| Rc::new(ListState::default()))).clone();
     let near = large || (cx.env.nav.is_some() && cx.env.side_bars.is_some());
     let look = ListLook::new(cx, if near { 0.0 } else { 35.0 }, this.1, state.clone());
-    // The rows depend on it, so it stays the same one unless something changed.
     let last = cx.local(|| RefCell::new(None::<Rc<ListLook>>));
     let same = last.borrow().clone().filter(|l| **l == look);
     let look = same.unwrap_or_else(|| Rc::new(look));
@@ -330,7 +322,6 @@ impl Element for TouchesEl {
     }
     fn gesture(&self, _: &Node) -> Option<Gesture> {
         let state = self.0.clone();
-        // Rows are told first, as they are inside.
         let touch = move || {
             if !state.touched.take() {
                 state.close_open();
@@ -387,10 +378,8 @@ impl ListLook {
         let plain = style == ListStyle::Plain;
         let place = cx.env.split.clone();
         let pane = style == ListStyle::Sidebar && place.as_ref().is_some_and(|p| p.is_pane());
-        // Without a background the rows of a plain list still have one.
         let bare = plain && cx.env.scroll_background_hidden;
         let gray = |light, dark| Color::light_dark(Color::hex(light), Color::hex(dark)).resolve(scheme);
-        // The bars are at the end of the last column only.
         let at_the_end = place.as_ref().is_none_or(|p| p.column == NavigationSplitViewColumn::Detail);
         ListLook {
             style,
@@ -461,13 +450,15 @@ impl ListLook {
         {
             return points;
         }
-        // Next to a header or a footer there is half of it, and between the two none.
         let shared = |all, half| [all, half, 0.0][usize::from(after_footer) + usize::from(has_header)];
         match (after_another, has_header) {
             (_, false) if self.pins_headers() => 0.0,
             (_, true) if self.pins_headers() => {
-                // With bars beside it the first one is right below the title.
-                if after_another || (self.top > 0.0 && self.beside.is_none()) { 22.0 } else { 0.0 }
+                if after_another || (self.top > 0.0 && self.beside.is_none()) {
+                    22.0
+                } else {
+                    0.0
+                }
             }
             (false, true) => 0.0,
             (false, false) => self.top,
@@ -489,7 +480,6 @@ impl ListLook {
             _ if self.row_spacing == 0.0 => ends,
             ListStyle::Plain => ends,
             ListStyle::Grouped => (true, ends.1),
-            // Each is a card of its own.
             _ => (true, true),
         }
     }
@@ -553,7 +543,6 @@ impl ListLook {
             }
         }
         if let Some((i, bottom)) = pinned {
-            // Rows blur under it as they do under the navigation bar.
             let rect = Rect::new(area.x0, area.y0, area.x1, bottom);
             super::navigation::scroll_edge(cx, rect, self.page, self.edge);
             if let Some(nav) = &self.nav {
@@ -575,7 +564,6 @@ impl ListLook {
         headers().for_each(|(_, h)| h.shift.set(0.0));
         let (i, header) = headers().filter(|(_, h)| h.at.get().0 < top - 0.01).max_by(|a, b| a.1.at.get().0.total_cmp(&b.1.at.get().0))?;
         let (y, height) = header.at.get();
-        // The next one pushes it out.
         let next = headers().map(|(_, h)| h.at.get().0).filter(|y| *y >= top - 0.01).fold(f64::INFINITY, f64::min);
         let y_now = top.min(next - height);
         header.shift.set(y_now - y);
@@ -604,8 +592,6 @@ impl Element for HeaderEl {
         n.paint_children(cx);
     }
 }
-
-// Sections
 
 /// A group of rows with an optional header and footer.
 #[derive(Clone)]
@@ -662,12 +648,10 @@ impl<C: View> View for Section<C> {
             return self.build_in_menu(cx);
         }
         let Some(look) = cx.env.list.clone() else {
-            // Outside a list it only groups.
             cx.scope("header", |cx| self.header.build(cx));
             cx.scope("rows", |cx| self.content.build(cx));
             return cx.scope("footer", |cx| self.footer.build(cx));
         };
-        // It is part of a view that is one row, so all of it is built.
         let parts = |cx: &mut BuildCx, key: &str, view: Option<Heading>| cx.with_env(|e| e.in_list = false, |cx| cx.collect(key, |cx| view.build(cx)));
         let mut children = parts(cx, "header", self.header.map(|h| Heading(h, false)));
         let headers = children.len();
@@ -727,10 +711,8 @@ primitive!([] Heading, |this, cx| {
     let font = if this.1 { Font::FOOTNOTE } else { Font::HEADLINE };
     let start = cx.out.len();
     cx.with_env(|e| (e.font, e.foreground, e.foreground_given) = (font, Some(Color::SECONDARY.into()), false), |cx| {
-        // Buttons in it are not as heavy as the title.
         if this.1 { this.0.build(cx) } else { HeaderButtons(this.0).element(HeadingEl).build(cx) }
     });
-    // Several views share one line of the list.
     if cx.out.len() > start + 1 {
         let kids = cx.out.split_off(start);
         cx.scope("heading", |cx| cx.push(super::stacks::column(), kids));

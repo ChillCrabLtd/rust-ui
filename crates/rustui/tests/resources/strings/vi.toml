@@ -1,7 +1,7 @@
-greeting = "Xin chào"
-guest_count = { other = "{guests} khách" }
+greeting = "Hello there"
+guest_count = { other = "guests: {guests}" }
 
-"{birds} birds and {cats} cats" = "{birds} chim và {cats} mèo"
-"{percent}% of {name}" = "{percent}% của {name}"
-"Hi {name}, you are {age}" = "Bạn {age} tuổi, chào {name}"
-"Settings" = "Cài đặt"
+"{birds} birds and {cats} cats" = "birds: {birds}, cats: {cats}"
+"{percent}% of {name}" = "{name}: {percent}%"
+"Hi {name}, you are {age}" = "At {age}, hi {name}"
+"Settings" = "Preferences"

@@ -16,8 +16,6 @@ fn logged() -> Vec<String> {
     LOG.take()
 }
 
-// Views of the system
-
 #[derive(Clone)]
 struct Fake(&'static str, i32);
 struct FakeHandle(&'static str);
@@ -125,7 +123,6 @@ fn only_what_nothing_is_in_front_of_is_touched() {
     host.frame(0.0);
     assert!(host.native_at(Point::new(100.0, 150.0)).is_some());
     assert!(host.native_at(Point::new(100.0, 25.0)).is_none());
-    // One that is switched off is not touched at all.
     let mut host = small().host(|| ui! { Native(Fake("map", 0)).disabled(true) });
     host.frame(0.0);
     assert!(host.native_at(Point::new(100.0, 150.0)).is_none());
@@ -148,8 +145,6 @@ fn a_finger_on_a_native_view_scrolls_what_it_is_in() {
     assert!(natives(&host.frame(0.2).0.ops)[0].y0 < top - 20.0);
     host.touch_cancel(7);
 }
-
-// Pickers
 
 use rustui::TestApp;
 use rustui::system::{SystemPicker, set_picker};
@@ -200,7 +195,6 @@ fn what_is_picked_ends_up_in_state() {
             log(format!("{types:?} {multiple}"));
             done(Ok(vec![PathBuf::from("/a.pdf")]));
         }
-        // The user changed their mind.
         SystemPicker::Export { name, done, .. } => {
             log(name);
             done(Ok(Vec::new()));
@@ -218,12 +212,9 @@ fn what_is_picked_ends_up_in_state() {
     assert_eq!(logged(), [r#"[UTType { identifier: "com.adobe.pdf" }, UTType { identifier: "public.plain-text" }] false"#]);
     app.tap("Save");
     assert!(app.shows("/a.pdf"), "nothing was saved");
-    // It can be shown again.
     app.tap("Save");
     assert_eq!(logged(), ["Notes", "Notes"]);
 }
-
-// Notifications
 
 #[test]
 fn a_tap_on_a_notification_reaches_the_app() {
@@ -250,7 +241,6 @@ fn a_tap_on_a_notification_reaches_the_app() {
         url: Some("app://tea".into()),
         user_info: vec![],
     };
-    // One that starts the app comes before there is a view.
     rustui::system::deliver_notification_response(response(None));
     let mut app = TestApp::new(App);
     assert!(app.shows("heard tea None") && app.shows("opened app://tea"));
@@ -273,14 +263,12 @@ fn secrets_are_kept_and_forgotten() {
     let chain = Keychain::new(format!("rustui test {}", std::process::id()));
     assert_eq!(chain.get("token"), Ok(None));
     chain.set("token", "one").unwrap();
-    chain.set("token", "twó").unwrap();
-    assert_eq!(chain.get("token"), Ok(Some("twó".into())));
+    chain.set("token", "tw\u{f3}").unwrap();
+    assert_eq!(chain.get("token"), Ok(Some("tw\u{f3}".into())));
     chain.remove("token").unwrap();
     chain.remove("token").unwrap();
     assert_eq!(chain.get("token"), Ok(None));
 }
-
-// Requests
 
 #[test]
 fn a_request_goes_out_as_it_was_written_and_any_answer_counts() {
@@ -301,7 +289,6 @@ fn a_request_goes_out_as_it_was_written_and_any_answer_counts() {
             }
         }
     }
-    // Before there is a way to load anything.
     let kind = std::rc::Rc::new(RefCell::new(None));
     let found = kind.clone();
     rustui::task::Task::new(async move {
@@ -320,8 +307,6 @@ fn a_request_goes_out_as_it_was_written_and_any_answer_counts() {
     app.wait_for(r#"404 Some("2") 3"#);
     assert_eq!(logged(), [r#"POST https://a.b/notes [("Content-Type", "application/json")] Some([123, 125])"#]);
 }
-
-// Waiting for the system
 
 #[test]
 fn a_task_goes_on_with_the_first_result() {
@@ -342,7 +327,6 @@ fn a_task_goes_on_with_the_first_result() {
         app.wait(0.01);
     }
     assert_eq!(kept.take(), Some(1));
-    // Nobody waits any more.
     let mut given = None;
     drop(with_checked_continuation::<i32>(|c| given = Some(c)));
     assert!(!given.unwrap().is_awaited());

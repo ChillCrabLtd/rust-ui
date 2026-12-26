@@ -83,8 +83,6 @@ impl View for Landscape {
     }
 }
 
-// Fingers
-
 #[view]
 struct Pinching {
     #[state(1.0)]
@@ -296,8 +294,6 @@ impl View for FruitBox {
         }
     }
 }
-
-// Animation
 
 /// What the jumping ball does.
 #[derive(Clone)]
@@ -511,8 +507,6 @@ impl View for Scrolling {
     }
 }
 
-// The same thing elsewhere
-
 const PARTS_OF_DAY: [&str; 3] = ["Morning", "Noon", "Evening"];
 
 #[view]
@@ -530,7 +524,6 @@ impl View for Growing {
         let hue = |i: usize| i as f64 * 60.0;
         ui! {
             VStack(spacing: 24) {
-                // A line that follows the chosen title.
                 HStack(spacing: 24) {
                     for (i, name) in PARTS_OF_DAY.into_iter().enumerate() {
                         Button { withAnimation(.snappy) { self.chosen = i } } label: {
@@ -666,8 +659,6 @@ impl View for GlassShapes {
         }
     }
 }
-
-// Graphics
 
 #[view]
 struct Effects {
@@ -870,7 +861,6 @@ impl View for Drawn {
                 .accessibilityElement()
                 .accessibilityLabel("Dots that go round in circles")
                 TimelineView(.periodic(by: 1.0)) { |timeline|
-                    // Tests want the same time in every run.
                     let date = if crate::data::STEADY.load(std::sync::atomic::Ordering::Relaxed) { Date(2026, 7, 14) } else { timeline.date };
                     Text(date, format: .dateTime(date: .omitted, time: .standard)).font(.system(size: 40, weight: .light))
                 }

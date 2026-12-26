@@ -111,13 +111,11 @@ impl FormatStyle {
         }
     }
     fn number(&self, value: f64, locale: &Locale) -> String {
-        // The shortest decimal that is this number.
         let Ok(mut n) = format!("{value}").parse::<Decimal>() else { return value.to_string() };
         if self.kind == Kind::Percent {
             n.multiply_pow10(2);
             n.absolute.trim_start();
         }
-        // Each currency has its own, which ICU knows.
         let (least, most) = self.fraction.unwrap_or((0, 6));
         n.round_with_mode(-i16::from(most), SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfEven));
         n.absolute.trim_end();
@@ -130,13 +128,11 @@ impl FormatStyle {
                 let money = code.parse().ok().and_then(|c| CurrencyFormatter::try_new_symbol((&icu).into(), c, Default::default()).ok());
                 let text = money.map(|f| {
                     if self.fraction.is_none() {
-                        // ICU would round halves up, and Foundation to even digits.
                         let places = f.format_fixed_decimal(&1.into()).to_string().chars().filter(|c| c.is_numeric()).count() as i16 - 1;
                         n.round_with_mode(-places, SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfEven));
                     }
                     f.format_fixed_decimal(&n).to_string()
                 });
-                // Its digits, unless others are asked for.
                 let own = |t: String| {
                     let is_digit = |c: char| c.is_numeric();
                     let (Some(from), Some(to)) = (t.find(is_digit), t.rfind(is_digit)) else { return t };
@@ -152,8 +148,6 @@ impl FormatStyle {
         formatted.unwrap_or_else(|| n.to_string())
     }
 }
-
-// Reading
 
 impl FormatStyle {
     /// Reads a value that is written in this style, or nearly so: like Foundation,
@@ -179,7 +173,6 @@ fn read_number(text: &str, any_start: bool, locale: &Locale) -> Option<f64> {
     let digit = |c: char| c.to_digit(10).or_else(|| digits.iter().position(|d| *d == c).map(|d| d as u32));
     let mut out = String::new();
     let mut chars = text.trim().chars().peekable();
-    // Languages use several kinds of space, and people type the common one.
     let is_group = |c: char| c == group || (group.is_whitespace() && c.is_whitespace()) || (group == '’' && c == '\'');
     while let Some(&c) = chars.peek() {
         match c {
@@ -193,7 +186,6 @@ fn read_number(text: &str, any_start: bool, locale: &Locale) -> Option<f64> {
                     return None;
                 }
             }
-            // Only between three digits and the next ones.
             c if is_group(c) && !out.contains('.') && chars.clone().skip(1).take(2).filter(|c| digit(*c).is_some()).count() == 2 => {}
             _ => break,
         }
@@ -205,7 +197,6 @@ fn read_moment(text: &str, date: DateStyle, time: TimeStyle, locale: &Locale) ->
     use crate::date::{Conventions, Part};
     let conventions = Conventions::of(locale);
     let text = text.to_lowercase();
-    // Numbers, and the words between them.
     let mut numbers: Vec<(usize, i32)> = Vec::new();
     let mut words: Vec<(usize, &str)> = Vec::new();
     for (at, piece) in text.split(|c: char| !c.is_alphanumeric()).map(|p| (p.as_ptr() as usize - text.as_ptr() as usize, p)) {
@@ -220,7 +211,6 @@ fn read_moment(text: &str, date: DateStyle, time: TimeStyle, locale: &Locale) ->
             rest = (rest.0 + end, &rest.1[end..]);
         }
     }
-    // The time is what has a colon in it, or else the last numbers.
     let clock = if time == TimeStyle::Omitted {
         Vec::new()
     } else {
@@ -235,7 +225,6 @@ fn read_moment(text: &str, date: DateStyle, time: TimeStyle, locale: &Locale) ->
     };
     let mut at = Date::now().at(0, 0);
     if date != DateStyle::Omitted {
-        // A month can be a word.
         let long = |m: u8| crate::date::Date(2033, m, 1).month_name(locale).to_lowercase();
         let short = |m: u8| FormatStyle::date_time(DateStyle::Abbreviated, TimeStyle::Omitted).format(crate::date::Date(2033, m, 1), locale).to_lowercase();
         let is_month = |m: u8, w: &str| {
@@ -252,7 +241,6 @@ fn read_moment(text: &str, date: DateStyle, time: TimeStyle, locale: &Locale) ->
             };
         }
         let [Some(day), Some(month), Some(year)] = found else { return None };
-        // A year is known by its size, wherever it is.
         let (day, year) = if day > 31 { (year, day) } else { (day, year) };
         let year = if year < 100 { year + 2000 } else { year };
         if !(1..=12).contains(&month) || !(1..=i32::from(crate::date::days_in(year, month as u8))).contains(&day) {
@@ -415,7 +403,6 @@ pub(crate) fn percent(fraction: f64, locale: &Locale) -> String {
 /// A number that was written with Rust's formatting, as the language has it.
 pub(crate) fn rewrite(text: &str, locale: &Locale) -> String {
     let digits = text.trim_start_matches(['-', '+']);
-    // Leading zeros and the like are there for a reason.
     let plain = digits.chars().all(|c| c.is_ascii_digit() || c == '.') && !(digits.starts_with('0') && digits.len() > 1 && !digits.starts_with("0."));
     let number = text.parse::<Decimal>().ok().filter(|_| plain);
     let written = number.and_then(|n| Some(decimal(&icu(locale), true)?.format(&n).to_string()));
@@ -475,7 +462,6 @@ mod tests {
 
     #[test]
     fn a_region_has_its_own_numbers() {
-        // As measured on iOS, with English in Vietnam and in Germany.
         for (language, number) in [("en-VN", "12.345,6"), ("en-GB", "12,345.6"), ("en-DE", "12.345,6"), ("vi-VN", "12.345,6"), ("en-US", "12,345.6")] {
             assert_eq!(write(FormatStyle::NUMBER, 12_345.6, language), number, "{language}");
         }
@@ -485,7 +471,6 @@ mod tests {
 
     #[test]
     fn numbers_follow_the_language() {
-        // As Foundation writes them on macOS, like the money below.
         for (language, number, percent) in
             [("en", "1,234,567.891", "25.6%"), ("vi", "1.234.567,891", "25,6%"), ("de", "1.234.567,891", "25,6 %"), ("hi", "12,34,567.891", "25.6%")]
         {
@@ -519,7 +504,6 @@ mod tests {
 
     #[test]
     fn dates_follow_the_language() {
-        // 25 December 2026, 17:05:09.
         let at = |date, time, language: &str| plain(&moment(Date::from_seconds(1_798_218_309), date, time, &Locale(language)).unwrap());
         use DateStyle::*;
         use TimeStyle::{Omitted as NoTime, Shortened, Standard};
@@ -547,7 +531,6 @@ mod tests {
             (FormatStyle::NUMBER, "1.234,57", "vi", Some(1234.57)),
             (FormatStyle::NUMBER, "1 234,5", "fr", Some(1234.5)),
             (FormatStyle::NUMBER, "-1234", "en", Some(-1234.0)),
-            // As on iOS, what follows the number does not matter.
             (FormatStyle::NUMBER, "1234.57x", "en", Some(1234.57)),
             (FormatStyle::NUMBER, "42.7", "vi", Some(42.0)),
             (FormatStyle::NUMBER, "x12", "en", None),

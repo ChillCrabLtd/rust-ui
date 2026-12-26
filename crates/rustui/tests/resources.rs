@@ -32,12 +32,11 @@ fn shows<V: View>(language: &str, view: impl Fn() -> V + 'static, expected: &'st
 #[test]
 fn strings_are_found_by_name_and_by_literal() {
     assert_eq!(text(LocalizedStringResource::GREETING, "en"), "Hello");
-    assert_eq!(text(LocalizedStringResource::GREETING, "vi-VN"), "Xin chào");
-    assert_eq!(text("Settings", "vi"), "Cài đặt");
+    assert_eq!(text(LocalizedStringResource::GREETING, "vi-VN"), "Hello there");
+    assert_eq!(text("Settings", "vi"), "Preferences");
     assert_eq!(text("Settings", "en"), "Settings");
     assert_eq!(text("Only English", "vi"), "Only English");
     assert_eq!(text("Not in the catalog", "vi"), "Not in the catalog");
-    // Data is not translated, even if it looks like a key.
     assert_eq!(text("Settings".to_string(), "vi"), "Settings");
 }
 
@@ -45,33 +44,31 @@ fn strings_are_found_by_name_and_by_literal() {
 fn values_are_filled_in_and_counted() {
     let guests = |n: i32, language| text(LocalizedStringResource::guest_count(n), language);
     assert_eq!([0, 1, 2].map(|n| guests(n, "en")), ["Nobody", "1 guest", "2 guests"]);
-    assert_eq!([0, 1, 2].map(|n| guests(n, "vi")), ["0 khách", "1 khách", "2 khách"]);
+    assert_eq!([0, 1, 2].map(|n| guests(n, "vi")), ["guests: 0", "guests: 1", "guests: 2"]);
 
     let n = State::new(21);
-    let name = "Lan";
-    for (language, expected) in [("en", "Hi Lan, you are 21"), ("vi", "Bạn 21 tuổi, chào Lan")] {
+    let name = "Ada";
+    for (language, expected) in [("en", "Hi Ada, you are 21"), ("vi", "At 21, hi Ada")] {
         shows(language, move || ui! { Text("Hi {name}, you are {n}") }, expected);
     }
-    for (n, expected) in [(1, "1 файл"), (3, "3 файла"), (5, "5 файлов")] {
+    for (n, expected) in [(1, "1 file, one"), (3, "3 files, few"), (5, "5 files, many")] {
         shows("ru", move || ui! { Text("{n} files") }, expected);
     }
-    shows("vi", move || ui! { Text("{12.4:.0}% of {name}") }, "12% của Lan");
+    shows("vi", move || ui! { Text("{12.4:.0}% of {name}") }, "Ada: 12%");
     shows("en", || ui! { Text("{1} birds and {2} cats") }, "1 bird and 2 cats");
-    shows("vi", || ui! { Text("{1} birds and {2} cats") }, "1 chim và 2 mèo");
+    shows("vi", || ui! { Text("{1} birds and {2} cats") }, "birds: 1, cats: 2");
     shows("vi", || ui! { Text("{1} of 100%") }, "1 of 100%");
 }
 
 #[test]
 fn every_place_for_text_is_translated() {
-    let translated = "Cài đặt";
-    shows("vi", || ui! { Text(.greeting) }, "Xin chào");
-    shows("vi", || ui! { Text(.guestCount(4)) }, "4 khách");
+    let translated = "Preferences";
+    shows("vi", || ui! { Text(.greeting) }, "Hello there");
+    shows("vi", || ui! { Text(.guestCount(4)) }, "guests: 4");
     shows("vi", || ui! { Button("Settings") {} }, translated);
-    shows("vi", || ui! { Button(.greeting) {} }, "Xin chào");
+    shows("vi", || ui! { Button(.greeting) {} }, "Hello there");
     shows("vi", || ui! { TextField("Settings", text: Binding::constant(String::new())) }, translated);
-    shows("vi", || ui! { Text(if true { .greeting } else { "Settings".into() }) }, "Xin chào");
-    // Each title is drawn more than once: as a large and a small one, or in
-    // both states of a tab.
+    shows("vi", || ui! { Text(if true { .greeting } else { "Settings".into() }) }, "Hello there");
     for screen in [
         || AnyView::new(ui! { NavigationStack { Text("Settings").navigationTitle("Settings") } }),
         || AnyView::new(ui! { TabView { Text("Settings").tabItem("Settings", systemImage: "star") } }),
@@ -84,12 +81,12 @@ fn every_place_for_text_is_translated() {
         },
     ] {
         let mut english = glyphs(&mut in_language("en").host(screen));
-        let mut vietnamese = glyphs(&mut in_language("vi").host(screen));
-        assert!(english.len() > 1 && english.len() == vietnamese.len());
+        let mut translated_text = glyphs(&mut in_language("vi").host(screen));
+        assert!(english.len() > 1 && english.len() == translated_text.len());
         english.dedup();
-        vietnamese.dedup();
-        assert_eq!((english.len(), vietnamese.len()), (1, 1));
-        assert_ne!(english, vietnamese);
+        translated_text.dedup();
+        assert_eq!((english.len(), translated_text.len()), (1, 1));
+        assert_ne!(english, translated_text);
     }
 }
 
@@ -131,10 +128,9 @@ impl View for Card {
 fn the_language_comes_from_the_system_and_can_be_replaced() {
     let lines = |lines: [&'static str; 3]| glyphs(&mut Snapshot::default().host(move || VStack(lines.map(|l| Text(l.to_string())).to_vec())));
     let mut host = in_language("vi-VN").host(|| ui! { Card("Settings") });
-    assert_eq!(glyphs(&mut host), lines(["Cài đặt", "Settings", "vi-VN"]));
-    // While the app is running, to the best language it has.
+    assert_eq!(glyphs(&mut host), lines(["Preferences", "Settings", "vi-VN"]));
     host.set_languages(&[Locale("fr"), Locale("vi"), Locale("en")]);
-    assert_eq!(glyphs(&mut host), lines(["Cài đặt", "Settings", "vi"]));
+    assert_eq!(glyphs(&mut host), lines(["Preferences", "Settings", "vi"]));
     host.set_languages(&[Locale("fr")]);
     assert_eq!(glyphs(&mut host), lines(["Settings", "Settings", "en"]));
 
@@ -142,7 +138,7 @@ fn the_language_comes_from_the_system_and_can_be_replaced() {
     let mut host = in_language("ru").host(move || ui! { Card(LocalizedStringResource.greeting).environment(Locale(language.get())) });
     assert_eq!(glyphs(&mut host), lines(["Hello", "Settings", "en"]));
     language.set("vi");
-    assert_eq!(glyphs(&mut host), lines(["Xin chào", "Settings", "vi"]));
+    assert_eq!(glyphs(&mut host), lines(["Hello there", "Settings", "vi"]));
 }
 
 #[test]
@@ -172,7 +168,6 @@ fn images_follow_the_appearance_and_the_screen() {
         found.expect("the image is drawn")
     };
     let mut host = Snapshot::default().host(|| ui! { Image(.logo) });
-    // The first red value tells the files apart; the size stays the same.
     for (scheme, scale, expected) in [
         (ColorScheme::Light, 1.0, 1),
         (ColorScheme::Light, 2.0, 2),
@@ -186,7 +181,6 @@ fn images_follow_the_appearance_and_the_screen() {
         let (data, size) = image(&mut host);
         assert_eq!((data.data.data()[0], size), (expected, Size::new(20.0, 10.0)), "{scheme:?} at {scale}");
     }
-    // Rebuilding neither decodes nor uploads the picture again.
     let before = image(&mut host).0.data.id();
     rustui::state::invalidate();
     assert_eq!(image(&mut host).0.data.id(), before);

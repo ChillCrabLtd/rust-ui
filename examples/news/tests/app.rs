@@ -25,7 +25,6 @@ fn fetch(request: &UrlRequest, answer: Answer) -> Box<dyn FnOnce()> {
     ASKED.with_borrow_mut(|a| a.push(request.url.clone()));
     let url = request.url.clone();
     let file = match &url {
-        u if u.starts_with("https://vi.wikipedia.org/") => "vi.json".to_string(),
         u if u.starts_with("https://en.wikipedia.org/") => "en.json".to_string(),
         u => u.rsplit('/').next().unwrap_or_default().to_string(),
     };
@@ -92,12 +91,6 @@ fn without_a_connection_there_is_the_last_news() {
     open(Snapshot::default(), Server::Works, &folder);
     let mut app = open(Snapshot::default(), Server::Unreachable, &folder);
     assert!(app.shows("This is what was loaded last") && app.shows("Coastal hills"));
-}
-
-#[test]
-fn it_reads_vietnamese_news_in_vietnamese() {
-    let mut app = open(Snapshot { locale: Locale("vi"), ..Snapshot::default() }, Server::Works, &folder());
-    assert!(app.shows("Hôm nay") && app.shows("Đồi ven biển"));
 }
 
 #[test]

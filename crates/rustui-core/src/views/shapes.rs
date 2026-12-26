@@ -106,7 +106,6 @@ impl Paint {
             Fill::Color(c) => Paint { numbers: flat(*c).to_vec(), colors: 1, kind: PaintKind::Solid },
             Fill::Linear(g) => gradient(&g.colors, &[on_screen(g.start).0, g.start.1, on_screen(g.end).0, g.end.1], PaintKind::Linear),
             Fill::Radial(g) => gradient(&g.colors, &[on_screen(g.center).0, g.center.1, g.start_radius, g.end_radius], PaintKind::Radial),
-            // Turned around, colours follow each other the other way.
             Fill::Angular(g) if scheme.direction.is_rtl() => {
                 let stops = g.colors.stops.iter().rev().map(|s| GradientStop { location: 1.0 - s.location, ..*s }).collect();
                 gradient(&Gradient { stops }, &[1.0 - g.center.0, g.center.1, 180.0 - g.end_angle, 180.0 - g.start_angle], PaintKind::Angular)
@@ -141,7 +140,6 @@ impl Paint {
             _ => peniko::Gradient::new_linear(at(g[0], g[1]), at(g[2], g[3])),
         };
         let stops: Vec<peniko::ColorStop> = (0..self.colors).map(|i| (locations[i] as f32, AlphaColor::<Srgb>::new(color(i))).into()).collect();
-        // As SwiftUI does, so that what is between two colours is no darker than they are.
         Brush::Gradient(gradient.with_interpolation_cs(ColorSpaceTag::Oklab).with_stops(&stops[..]))
     }
     /// Fills a path, laid out in `bounds`.
@@ -240,7 +238,6 @@ impl StrokeStyle {
             LineJoin::Bevel => kurbo::Join::Bevel,
         };
         let stroke = kurbo::Stroke::new(width).with_caps(cap).with_join(join).with_miter_limit(self.miter_limit);
-        // A pattern without any length would never end.
         let total: f64 = self.dash.iter().sum();
         if total > 0.01 { stroke.with_dashes(dash_phase.rem_euclid(2.0 * total), &self.dash[..]) } else { stroke }
     }
@@ -510,7 +507,6 @@ pub(crate) fn smooth_rect(r: Rect, radii: [f64; 4]) -> BezPath {
     ];
     for (i, (corner, incoming, outgoing)) in corners.into_iter().enumerate() {
         let radius = radii[i].clamp(0.0, across.min(down));
-        // On short sides the curve starts later, down to that of a capsule.
         let along = |side: Vec2, v: f64| side * (v * radius).min(if side.x == 0.0 { down } else { across });
         let near = |a: f64, b: f64| corner + incoming * (a * radius) + outgoing * (b * radius);
         let start = corner + along(incoming, 1.528_665);
@@ -532,7 +528,6 @@ pub(crate) fn smooth_rect(r: Rect, radii: [f64; 4]) -> BezPath {
 /// A rectangle with round ends, which start to curve early too.
 pub(crate) fn capsule(r: Rect) -> BezPath {
     let (long, short) = (r.width().max(r.height()), r.width().min(r.height()));
-    // A square one is a circle.
     if long < short * 1.05 { r.to_rounded_rect(short / 2.0).to_path(0.05) } else { smooth_rect(r, [short / 2.0; 4]) }
 }
 
@@ -552,7 +547,6 @@ impl Shape for Circle {
     /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath {
         let radius = rect.width().min(rect.height()) / 2.0;
-        // Starts at three o'clock, like SwiftUI, which matters for `trim`.
         kurbo::Circle::new(rect.center(), radius).to_path(0.05)
     }
     fn size_that_fits(&self, p: Proposal) -> Size {
@@ -777,10 +771,8 @@ impl Color {
     /// From a little lighter at the top to the colour itself: `.blue.gradient` in
     /// `ui!`, for `.fill(..)`, `.foregroundStyle(..)` and `.background(..)`.
     pub fn gradient(self) -> LinearGradient {
-        // Measured with the system's colours: bright parts change less.
         let lighter = |v: f32| if v >= 0.98 { 1.0 } else { v + (1.0 - v) * (0.196 + 0.14 * v + 0.137 * v * v) };
         let ends = |c: [f32; 4]| {
-            // White has nowhere to go, and ends darker instead.
             let white = c[..3].iter().all(|v| *v >= 0.98);
             let end = if white { [0.9, 0.9, 0.9, c[3]] } else { c };
             (Color::rgba(lighter(c[0]), lighter(c[1]), lighter(c[2]), c[3]), Color::rgba(end[0], end[1], end[2], end[3]))
@@ -790,7 +782,6 @@ impl Color {
     }
 }
 
-// Colours are views that fill the space they are offered.
 primitive!([] Color, |this, cx| {
     let paint = Paint::new(&Fill::Color(this), cx.env.look());
     cx.push(FillEl { paint, spills: cx.env.fills_edges }, vec![]);

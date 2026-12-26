@@ -35,7 +35,6 @@ impl Screen {
         if self.device.is_none() {
             let gpu = Gpu::open(instance, Some(&surface))?;
             let formats = surface.get_capabilities(&gpu.adapter).formats;
-            // Colours are blended as they are stored, as the system does.
             let plain = formats.iter().find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm));
             let format = *plain.or(formats.first()).ok_or("the window has no usable colour format")?;
             self.device = Some(Device { renderer: Renderer::new(&gpu, format), gpu, format });
@@ -76,7 +75,6 @@ impl Screen {
         use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
         let mut frame = surface.get_current_texture();
         if matches!(frame, Lost) {
-            // Only another surface helps then.
             let Ok(new) = device.gpu.instance.create_surface(window.clone()) else { return };
             *surface = new;
         }
@@ -84,7 +82,6 @@ impl Screen {
             configure(device, surface, size, self.see_through);
             frame = surface.get_current_texture();
         }
-        // A frame that cannot be shown is skipped; the next one tries again.
         let (Success(frame) | Suboptimal(frame)) = frame else { return };
         device.renderer.render(scene, scale, &frame.texture);
         window.pre_present_notify();
@@ -95,7 +92,6 @@ impl Screen {
 fn configure(device: &Device, surface: &wgpu::Surface, (width, height): (u32, u32), see_through: bool) {
     let caps = surface.get_capabilities(&device.gpu.adapter);
     let config = wgpu::SurfaceConfiguration {
-        // Lets glass read the frame without copying it first, where possible.
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | (caps.usages & wgpu::TextureUsages::TEXTURE_BINDING),
         format: device.format,
         color_space: Default::default(),
@@ -103,7 +99,6 @@ fn configure(device: &Device, surface: &wgpu::Surface, (width, height): (u32, u3
         height,
         present_mode: wgpu::PresentMode::AutoVsync,
         desired_maximum_frame_latency: 2,
-        // What Metal calls this expects colours that are multiplied already.
         alpha_mode: if see_through { wgpu::CompositeAlphaMode::PostMultiplied } else { wgpu::CompositeAlphaMode::Auto },
         view_formats: vec![],
     };

@@ -55,8 +55,6 @@ fn tap(h: &mut Host, x: f64, y: f64, t: f64) {
     h.frame(t + 0.05);
 }
 
-// Layout
-
 #[test]
 fn views_are_centered_in_the_safe_area() {
     let h = host_with(Insets::new(0.0, 60.0, 0.0, 40.0), || fixed(100.0, 50.0));
@@ -99,7 +97,6 @@ fn text_beside_a_spacer_uses_the_whole_row_before_wrapping() {
 #[test]
 fn smooth_corners_match_the_requested_radius() {
     let path = RoundedRectangle(20).path(Rect::new(0.0, 0.0, 200.0, 100.0));
-    // On the diagonal a circle of radius 20 is 5.86 points from each side.
     assert!(!path.contains(Point::new(5.4, 5.4)) && path.contains(Point::new(6.4, 6.4)));
 }
 
@@ -123,7 +120,6 @@ fn layout_priority_chooses_first() {
 
 #[test]
 fn modifier_order_matters() {
-    // Padding inside the background grows it; padding outside does not.
     let inner = layout(|| fixed(50.0, 50.0).padding(10).background(Rectangle()));
     let outer = layout(|| fixed(50.0, 50.0).background(Rectangle()).padding(10));
     assert_eq!((inner[1].width(), outer[1].width()), (70.0, 50.0));
@@ -185,7 +181,7 @@ fn text_wraps_truncates_and_keeps_its_line_height() {
 
 #[test]
 fn text_reproposed_its_own_size_does_not_rewrap() {
-    for s in ["Xin chào", "Tiếng Việt có dấu", "iiiiWWWW", "a b c d e f g"] {
+    for s in ["Hello", "Caf\u{e9} with an accent", "iiiiWWWW", "a b c d e f g"] {
         let l = layout(move || HStack((Text(s), fixed(1.0, 1.0))));
         assert_eq!(pixels(l[0].height()), 67.0, "{s}");
     }
@@ -210,8 +206,6 @@ fn geometry_reader_sees_its_own_size() {
     let l = layout(|| GeometryReader(|g| Rectangle().frame(Frame::new().width(g.size.width / 3.0).height(g.size.height / 2.0))));
     expect(l[0], 0.0, 0.0, 100.0, 300.0);
 }
-
-// Identity and state
 
 #[derive(Clone)]
 struct Counter {
@@ -388,8 +382,6 @@ fn on_change_reports_old_and_new() {
     assert_eq!(*log.borrow(), [(1, 2)]);
 }
 
-// Input
-
 #[test]
 fn buttons_fire_on_release_inside_and_not_after_dragging_off() {
     let hits = State::new(0);
@@ -472,7 +464,6 @@ fn toggles_and_sliders_edit_their_bindings() {
     let mut h = host(move || VStack((Toggle("Wi-Fi", on), Slider(value, 0.0..=10.0))).spacing(0));
     tap(&mut h, 275.0, 285.0, 1.0);
     assert!(on.get());
-    // Half of the 300 points the 37 point thumb does not take up.
     let (y, half) = (315.0, 131.5);
     h.pointer_down(Point::new(18.0, y), 2.0);
     h.pointer_move(Point::new(18.0 + half, y), 2.1);
@@ -492,7 +483,6 @@ fn a_toggle_follows_the_finger_and_decides_when_it_lifts() {
         h.frame(t + 0.6);
     };
     drag(&mut h, 15.0, 1.0);
-    // The lens is centred between the ends: 239 + 2 + 15 + half of 37.
     let lens = lenses(&mut h, 1.6)[0].rect.center().x;
     assert!((lens - 35.5).abs() < 0.5, "{lens}");
     assert!(!on.get());
@@ -530,7 +520,7 @@ fn scrolling_lets_go_of_the_glass_under_the_finger() {
 
 #[test]
 fn text_fields_edit_at_the_caret() {
-    let text = State::new("Hà Nội".to_string());
+    let text = State::new("H\u{e0} N\u{f6}i".to_string());
     let mut h = host(move || TextField("Name", text));
     assert!(!h.wants_keyboard());
     tap(&mut h, 280.0, 300.0, 1.0);
@@ -540,12 +530,12 @@ fn text_fields_edit_at_the_caret() {
         h.frame(2.0);
     };
     send(TextEvent::Delete(Motion::Left));
-    send(TextEvent::Insert("ộị".into()));
+    send(TextEvent::Insert("\u{f6}\u{ef}".into()));
     send(TextEvent::Move(Motion::Left));
     send(TextEvent::Delete(Motion::Left));
     send(TextEvent::Move(Motion::LineStart));
-    send(TextEvent::Insert("Ở ".into()));
-    assert_eq!(text.get(), "Ở Hà Nộị");
+    send(TextEvent::Insert("\u{d6} ".into()));
+    assert_eq!(text.get(), "\u{d6} H\u{e0} N\u{f6}\u{ef}");
     send(TextEvent::Submit);
     assert!(!h.wants_keyboard());
 }
@@ -563,7 +553,6 @@ fn plain(f: TextField) -> TextField {
 
 #[test]
 fn carets_and_deletion_go_by_what_readers_see_as_characters() {
-    // A family joined from four people, a flag, and a decomposed letter.
     let text = State::new("a👨‍👩‍👧‍👦🇻🇳e\u{301}".to_string());
     let (_, e) = typing(text, plain);
     e.move_caret(Motion::Left, false);
@@ -573,7 +562,6 @@ fn carets_and_deletion_go_by_what_readers_see_as_characters() {
     assert_eq!(e.selection(), 1..1);
     e.delete(Motion::Right);
     assert_eq!(text.get(), "ae\u{301}");
-    // A position inside a character is moved to its start.
     e.select(3..3);
     e.insert("b");
     assert_eq!(text.get(), "abe\u{301}");
@@ -581,22 +569,21 @@ fn carets_and_deletion_go_by_what_readers_see_as_characters() {
 
 #[test]
 fn composed_text_replaces_itself_until_it_is_accepted() {
-    let text = State::new("Xin ".to_string());
+    let text = State::new("Buy ".to_string());
     let (_, e) = typing(text, plain);
-    for s in ["n", "ni", "に"] {
+    for s in ["n", "ni", "€"] {
         e.compose(s, s.len()..s.len());
-        assert_eq!((text.get(), e.marked()), (format!("Xin {s}"), Some(4..4 + s.len())));
+        assert_eq!((text.get(), e.marked()), (format!("Buy {s}"), Some(4..4 + s.len())));
     }
-    e.insert("日");
-    assert_eq!((text.get(), e.marked(), e.selection()), ("Xin 日".into(), None, 7..7));
-    e.compose("本", 0..3);
+    e.insert("€");
+    assert_eq!((text.get(), e.marked(), e.selection()), ("Buy €".into(), None, 7..7));
+    e.compose("™", 0..3);
     assert_eq!(e.selection(), 7..10);
     e.finish_composing();
-    assert_eq!((text.get(), e.marked()), ("Xin 日本".into(), None));
-    // Composing is one step to undo, however many keys it took.
+    assert_eq!((text.get(), e.marked()), ("Buy €™".into(), None));
     e.perform(EditCommand::Undo);
     e.perform(EditCommand::Undo);
-    assert_eq!(text.get(), "Xin ");
+    assert_eq!(text.get(), "Buy ");
 }
 
 #[test]
@@ -615,7 +602,6 @@ fn undo_takes_back_runs_of_typing() {
     assert_eq!(seen, ["Hello big", "Hello ", ""]);
     e.perform(EditCommand::Redo);
     assert_eq!(text.get(), "Hello ");
-    // What the app writes cannot be undone by the user.
     text.set("New");
     assert!(!e.can(EditCommand::Undo) && !e.can(EditCommand::Redo));
 }
@@ -632,7 +618,6 @@ fn cut_copy_and_paste_use_the_selection() {
     e.select(0..0);
     e.perform(EditCommand::Paste);
     assert_eq!(text.get(), "one  threeone  three");
-    // One line stays one line.
     e.perform(EditCommand::SelectAll);
     e.insert("a\r\nb\u{7}");
     assert_eq!(text.get(), "a b");
@@ -646,7 +631,6 @@ fn secure_fields_do_not_give_their_text_away() {
     let e = h.focused_field().unwrap();
     e.perform(EditCommand::SelectAll);
     assert!(!e.can(EditCommand::Copy) && !e.can(EditCommand::Cut));
-    // Bullets stand for characters, not bytes.
     let end = e.caret(5).x0 - e.caret(0).x0;
     assert!((e.caret(3).x0 - e.caret(0).x0 - end / 2.0).abs() < 0.01);
 }
@@ -662,11 +646,9 @@ fn motions_go_by_word_and_line() {
     assert_eq!(go(Motion::Start, false), 0..0);
     assert_eq!(go(Motion::WordRight, false), 3..3);
     assert_eq!(go(Motion::WordRight, true), 3..7);
-    // Leaves the selection at its end.
     assert_eq!(go(Motion::Right, false), 7..7);
     assert_eq!(go(Motion::LineEnd, false), 14..14);
     assert_eq!(go(Motion::Down, false), 19..19);
-    // Goes back to the column it came from.
     assert_eq!(go(Motion::Up, false), 14..14);
     assert_eq!(go(Motion::LineStart, true), 0..14);
 }
@@ -683,7 +665,6 @@ fn taps_select_words_and_paragraphs() {
     assert_eq!(select(2.0), (5..5, false));
     assert_eq!(select(2.2), (4..7, true));
     assert_eq!(select(2.4), (0..7, true));
-    // A tap on the selection hides the menu, and brings it back.
     assert_eq!(select(4.0), (0..7, false));
     assert_eq!(select(5.0), (0..7, true));
 }
@@ -694,13 +675,11 @@ fn handles_move_one_end_of_the_selection() {
     let (mut h, e) = typing(text, plain);
     e.select(4..7);
     h.frame(2.0);
-    // Handles hang below the end and above the start.
     let (from, to) = (e.caret(7).center() + Vec2::new(0.0, 18.0), e.caret(13).center());
     h.pointer_down(from, 3.0);
     h.pointer_move(from + Vec2::new(5.0, 0.0), 3.1);
     h.pointer_move(Point::new(to.x, from.y), 3.2);
     assert_eq!(e.selection(), 4..13);
-    // Dragging past the other end keeps one character.
     h.pointer_move(Point::new(0.0, from.y), 3.3);
     assert_eq!(e.selection(), 4..5);
     h.pointer_up(Point::new(0.0, from.y), 3.4);
@@ -732,7 +711,6 @@ fn the_edit_menu_works_where_the_system_has_none() {
     e.perform(EditCommand::SelectAll);
     h.frame(2.0);
     h.frame(3.0);
-    // Cut is the first item, above the text.
     let area = e.menu().unwrap();
     let cut = leaves(&h).into_iter().filter(|r| r.y1 < area.y0 && r.y0 > area.y0 - 70.0).min_by(|a, b| a.x0.total_cmp(&b.x0)).unwrap();
     tap(&mut h, cut.center().x, cut.center().y, 3.1);
@@ -753,14 +731,12 @@ fn focus_state_follows_and_moves_the_focus() {
     field.set(Some(1));
     h.frame(1.0);
     assert_eq!(focused(&h), Some(true));
-    // Return submits, and the action gives focus to the other field.
     h.text_event(TextEvent::Submit, 1.1);
     h.frame(1.2);
     assert_eq!((focused(&h), field.get(), log.get()), (Some(false), Some(2), 1));
     h.text_event(TextEvent::Tab { back: false }, 1.3);
     h.frame(1.4);
     assert_eq!((focused(&h), field.get()), (Some(true), Some(1)));
-    // The state hears about focus lost in other ways.
     h.resign_focus();
     h.frame(1.5);
     assert_eq!(field.get(), None);
@@ -791,10 +767,8 @@ fn vertical_fields_grow_up_to_their_limit() {
         h.frame(1.0);
         leaves(&h).iter().map(|r| r.height()).fold(0.0, f64::max)
     };
-    // Every line is as high as from one line to the next.
     assert_eq!(height(""), 48.0);
     assert_eq!(height("1\n2\n3"), 72.0);
-    // The space above the first line is not part of the text.
     assert_eq!(pixels(leaves(&h)[0].height()), 211.0);
 }
 
@@ -828,8 +802,6 @@ fn scrolling_dismisses_the_keyboard_when_asked_to() {
     assert!(drag(ScrollDismissesKeyboardMode::Interactively, 350.0));
     assert!(!drag(ScrollDismissesKeyboardMode::Interactively, 450.0));
 }
-
-// Containers
 
 #[test]
 fn navigation_pushes_pops_and_keeps_the_root_alive() {
@@ -945,7 +917,6 @@ fn the_keyboard_covers_the_tab_bar() {
         h.tree().walk(Vec2::ZERO, &mut |_, r| out.push(r));
         out
     };
-    // A capsule of 62 points, 21 above the bottom of the screen.
     let bar = Rect::new(99.0, H - 83.0, 201.0, H - 21.0);
     assert!(frames(&h).contains(&bar));
     assert_eq!(leaves(&h)[0].y1, bar.y0);
@@ -953,7 +924,6 @@ fn the_keyboard_covers_the_tab_bar() {
     h.frame(1.0);
     assert!(frames(&h).contains(&bar), "the bar stays where it was");
     assert_eq!(leaves(&h)[0].y1, H - 250.0, "the screen ends at the keyboard");
-    // A strip of keys shorter than the bar moves nothing.
     h.set_keyboard_height(50.0);
     h.frame(2.0);
     assert_eq!(leaves(&h)[0].y1, bar.y0);
@@ -1031,8 +1001,6 @@ fn lazy_stacks_only_build_visible_rows() {
     (0..5).for_each(|i| _ = h.frame(1.0 + 0.1 * i as f64));
     assert!(leaves(&h).iter().any(|r| r.y0 >= 0.0 && r.y1 <= H), "rows appear after a jump");
 }
-
-// Glass
 
 fn glass(h: &mut Host, t: f64) -> Vec<Rc<GlassLayer>> {
     let layers = h.frame(t).0.ops.iter().filter_map(|op| match op {
@@ -1115,8 +1083,6 @@ fn toolbar_items_share_glass_except_prominent_ones() {
     assert_eq!(sizes, [44.0, 44.0]);
     assert!(layers[0].shapes[0].rect.width() > 88.0 && layers[1].shapes[0].tint[3] == 1.0);
 }
-
-// Animation
 
 #[test]
 fn with_animation_moves_views_over_time() {
@@ -1249,7 +1215,6 @@ fn a_search_replaces_the_bar_until_it_ends() {
     h.frame(0.5);
     let field = glass(&mut h, 0.5)[0].shapes[0].clone();
     let at = field.transform * field.rect.center();
-    // Near the edge of the glass, not on the text.
     tap(&mut h, at.x, at.y + 18.0, 1.0);
     h.set_keyboard_height(200.0);
     h.frame(1.1);
@@ -1286,7 +1251,6 @@ fn a_tab_bar_folds_on_the_way_down_and_opens_at_the_top() {
     h.wheel(Point::new(150.0, 200.0), Vec2::new(0.0, -200.0), 2.0);
     settle(&mut h, 2.0);
     assert!(folded(&mut h, 3.5));
-    // Neither other pages nor scrolling back a little open it.
     push.set(true);
     settle(&mut h, 4.0);
     assert!(folded(&mut h, 5.5));
@@ -1317,7 +1281,6 @@ fn glass_that_appears_flows_out_of_its_neighbour() {
         x[1] - x[0]
     };
     assert!(apart(&mut h, 1.05) < 15.0);
-    // Half of what is left: the neighbour is itself still on its way.
     assert!((apart(&mut h, 1.5) - 30.0).abs() < 6.0);
     assert!((apart(&mut h, 2.5) - 80.0).abs() < 0.1);
 }

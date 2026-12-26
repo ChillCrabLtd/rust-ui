@@ -434,7 +434,6 @@ where
             let key = (self.key)(item);
             let id = cx.id.child(&key);
             if cx.env.scroll_ids {
-                // Can be scrolled to by the item.
                 let target: crate::views::Target = (crate::views::hash_of(&key), Rc::new(key));
                 let nodes = cx.collect(IdKey(id), |cx| view.build(cx));
                 let mark = |(i, n): (usize, Node)| Node::new(id.child(i), crate::views::IdentifiedEl(target.clone()), vec![n]);

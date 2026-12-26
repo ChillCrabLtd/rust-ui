@@ -52,7 +52,7 @@ iOS ends an app that asks for something without a reason, so `cargo rustui ios` 
 NSCameraUsageDescription = "To take a picture of your plant"
 ```
 
-If `resources/strings/vi.toml` translates this text, iOS shows the translation. What Apple has to allow, such as notifications from a server, goes under `[package.metadata.rustui.entitlements]` in the app. So far it reaches apps in the simulator, as signing for devices is not included yet.
+If `resources/strings/de.toml` translates this text, iOS shows the translation. What Apple has to allow, such as notifications from a server, goes under `[package.metadata.rustui.entitlements]` in the app. So far it reaches apps in the simulator, as signing for devices is not included yet.
 
 ## Views
 

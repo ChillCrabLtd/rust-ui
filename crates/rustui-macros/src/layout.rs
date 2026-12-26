@@ -7,7 +7,6 @@ use syn::{Fields, Result, spanned::Spanned};
 /// arrange.
 pub fn expand(item: TokenStream) -> Result<TokenStream> {
     let mut item = check::a_struct("layout", &item)?;
-    // A function cannot have the name of a unit struct.
     let named = match std::mem::replace(&mut item.fields, Fields::Unit) {
         Fields::Named(n) => n,
         Fields::Unit => syn::parse_quote!({}),
@@ -18,7 +17,6 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
     let (mut params, mut names) = (Vec::new(), Vec::new());
     for f in &item.fields {
         let (name, ty) = (f.ident.clone().expect("fields are named"), &f.ty);
-        // `Flow(spacing: 8)` is as good as `8.0`.
         params.push(if crate::view::is_number(ty) { quote!(#name: impl ::core::convert::Into<#ty>) } else { quote!(#name: #ty) });
         names.push(if crate::view::is_number(ty) { quote!(#name: #name.into()) } else { quote!(#name) });
     }

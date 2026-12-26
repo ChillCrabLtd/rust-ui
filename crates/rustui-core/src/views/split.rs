@@ -352,7 +352,6 @@ component!([S: View] NavigationSplitView<S>, |this, cx| {
     let was_compact = state.compact.replace(compact);
     let wanted = this.preferred.as_ref().map(Binding::get);
     *state.preferred.borrow_mut() = this.preferred;
-    // Reading it has this run again when it changes.
     let visible = state.visible();
     let mut kids = Vec::new();
     let places: Rc<[Rc<SplitPlace>; 3]> =
@@ -360,7 +359,6 @@ component!([S: View] NavigationSplitView<S>, |this, cx| {
     let shown = state.shown.borrow().clone();
     let window = cx.env.window;
     let mut column = |cx: &mut BuildCx, column: Column, view: Option<AnyView>| {
-        // A link in the column before may show something else here.
         let from = if column == Column::Detail && state.three.get() { 1 } else { 0 };
         let shown = shown[from].clone().filter(|_| column != Column::Sidebar);
         let is_pane = column == Column::Sidebar && !compact;
@@ -380,7 +378,6 @@ component!([S: View] NavigationSplitView<S>, |this, cx| {
     column(cx, Column::Sidebar, Some(AnyView::new(this.sidebar)));
     column(cx, Column::Content, this.content);
     column(cx, Column::Detail, this.detail);
-    // Lists have said by now what is selected in them.
     let led_to = state.follow();
     if compact && (!was_compact || state.front.get().is_none()) {
         state.leaving.set(false);
@@ -459,7 +456,6 @@ impl SplitEl {
         };
         self.state.covers.set(covers);
         let beside = if sidebar && !covers { side } else { 0.0 };
-        // Room for the shadow, too.
         let away = -side - 80.0;
         Places {
             sidebar: (if sidebar { 0.0 } else { away }, side),
@@ -487,7 +483,6 @@ impl Element for SplitEl {
         let o = cx.overflow(size, Edge::ALL);
         self.bleed.set(if cx.rtl { Insets { x0: o.x1, x1: o.x0, ..o } } else { o });
         let window = cx.full.size();
-        // Not on an open iPhone Duo, which is 951 points wide.
         let wide = window.width > window.height && window.width >= 1000.0;
         if self.state.wide.replace(wide) != wide {
             self.state.owner.refresh();
@@ -500,7 +495,6 @@ impl Element for SplitEl {
         self.places.set(p);
         let [sidebar, content, detail] = &mut n.children[..] else { return };
         self.place_column(sidebar, p.sidebar, size, (o.x0, 0.0), cx);
-        // What is beside the sidebar goes on below it.
         let under = if self.shows(0) { p.sidebar.1 } else { 0.0 } + o.x0;
         self.place_column(content, p.content, size, (under, 0.0), cx);
         let under = if self.shows(1) { 0.0 } else { under };
@@ -564,7 +558,6 @@ impl Element for SplitEl {
             let covered = places.shade > 0.0;
             let tap = state.clone();
             let shown = self.shows(0) || self.shows(1);
-            // Dragging the first column away hides it, and the edge brings it back.
             let ended = move |v: DragValue| {
                 let by = (v.translation.x + v.velocity.x * 0.15) * side;
                 match () {

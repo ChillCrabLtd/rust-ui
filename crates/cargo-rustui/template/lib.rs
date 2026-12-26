@@ -1,7 +1,6 @@
 use rustui::prelude::*;
 
 rustui::app!(App());
-// Gives names to what is in the resources folder.
 rustui::resources!();
 
 #[view]
@@ -31,7 +30,7 @@ impl View for App {
     }
 }
 
-// Shown by `cargo rustui preview`, in light and dark.
+/// Shown by `cargo rustui preview`, in light and dark.
 #[preview]
 fn app() -> impl View {
     App()

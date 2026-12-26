@@ -40,7 +40,6 @@ fn group(group: &Group, opacity: f32, size: (f64, f64), out: &mut Vec<Part>) -> 
     if group.mask().is_some() || !group.filters().is_empty() {
         return Err("masks and filters are not supported; use a PNG for this image".into());
     }
-    // Design tools like to put everything into a clip as large as the picture.
     let covers = |clip: &usvg::ClipPath| {
         let b = clip.root().abs_bounding_box();
         let is_box = matches!(clip.root().children(), [Node::Path(p)] if p.data().len() <= 5);
@@ -242,7 +241,6 @@ mod tests {
         let (code, errors) = generate("icons", &[("icons/ring-one.svg", ring), ("icons/LICENSE.txt", "Mine"), ("icons/bad.svg", "<svg"), ("icons/x.png", "")]);
         assert_eq!(errors.len(), 2, "{errors:#?}");
         assert!(code.contains("const RING_ONE ") && code.contains("width : 2f64 , cap : 1u8"), "{code}");
-        // The hole goes the other way round.
         let start = code.find("data : \"").unwrap() + 8;
         let path = BezPath::from_svg(&code[start..start + code[start..].find('"').unwrap()]).unwrap();
         assert_eq!((path.winding(Point::new(3.0, 1.0)).abs(), path.winding(Point::new(12.0, 10.0))), (1, 0));

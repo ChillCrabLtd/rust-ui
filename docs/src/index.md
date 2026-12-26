@@ -34,7 +34,7 @@ RustUI is at version 0.1 and not ready for production: it has not been tried on 
 
 ## Guides
 
-Begin with [Start](guide/start.md), also in [Vietnamese](guide/start.vi.md). The others stand on their own.
+Begin with [Start](guide/start.md). The others stand on their own.
 
 | Guide | About |
 | --- | --- |

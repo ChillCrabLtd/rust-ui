@@ -23,7 +23,6 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
             match path.segments.last().map(|s| s.ident.to_string()).as_deref() {
                 Some("Default") => defaults = true,
                 Some("Debug") => debugs = true,
-                // Models are shared, so these mean the same for all of them.
                 Some("Clone" | "PartialEq" | "Eq") => {}
                 _ => return Err(Error::new(path.span(), "an observable model is shared, and can only derive `Default` and `Debug`")),
             }
@@ -52,7 +51,6 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
     let labels = check::labels(name, &item.generics, &names.iter().collect::<Vec<_>>());
     let default = defaults.then(|| {
         let empty = names.iter().map(|_| quote!(::core::default::Default::default()));
-        // Text parameters are generic, which `default()` cannot decide.
         let empty = empty.zip(&fields).map(|(e, f)| if is_text(f) { quote!(::std::string::String::new()) } else { e });
         quote!(impl ::core::default::Default for #name { fn default() -> Self { #name(#(#empty),*) } })
     });

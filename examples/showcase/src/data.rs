@@ -69,8 +69,6 @@ impl<C: View> View for Card<C> {
     }
 }
 
-// What runs again
-
 #[view]
 struct UpdatesScreen {
     #[state(0)]
@@ -179,8 +177,6 @@ impl View for OwnState {
     }
 }
 
-// A shared model
-
 #[observable]
 #[derive(Default)]
 pub struct Cart {
@@ -282,8 +278,6 @@ impl View for CartTotal {
     }
 }
 
-// Environment keys and preferences
-
 /// How much room controls take. Every view has one, whether it is set or not.
 struct Density;
 impl EnvironmentKey for Density {
@@ -371,8 +365,6 @@ impl View for Measured {
     }
 }
 
-// Tasks
-
 #[view]
 struct TaskScreen {
     #[state(0)]
@@ -456,8 +448,6 @@ impl View for Matches {
     }
 }
 
-// Effects
-
 #[view]
 struct EffectScreen {
     #[state(Vec2::ZERO)]
@@ -502,8 +492,6 @@ impl View for EffectScreen {
         }
     }
 }
-
-// Long content
 
 #[derive(Clone, PartialEq)]
 struct Post {

@@ -215,7 +215,6 @@ impl Rows {
 #[derive(Clone)]
 pub(crate) struct RowView(Segment);
 crate::view::primitive!([] RowView, |this, cx| {
-    // Looks like where it is, not like where it was written.
     this.0.source.build(0, cx);
 });
 #[derive(Hash)]
@@ -310,7 +309,6 @@ impl Lazy {
         let estimate = self.estimate();
         let (mut line, mut start) = (0, 0.0);
         for (i, k) in &*self.known.borrow() {
-            // Every line from `line` up to this one has the estimated length.
             if start + (i - line) as f64 * estimate > at {
                 break;
             }
@@ -546,7 +544,6 @@ impl LazyEl {
             let near = |mut others: Box<dyn Iterator<Item = &Segment> + '_>| others.find(|o| o.role != Role::Row).map(|o| (o.first, o.count));
             let all = &self.rows.segments;
             let limit = if s.role == Role::Header {
-                // Until its own footer or the next section.
                 let end = near(Box::new(all[at + 1..].iter())).map_or(self.rows.count, |o| o.0);
                 self.lazy.start(end) - spacing
             } else {
@@ -597,7 +594,6 @@ const MOST: usize = 1000;
 impl Element for LazyEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         let (_, across) = self.split(Size::new(p.width.unwrap_or(f64::NAN), p.height.unwrap_or(f64::NAN)));
-        // Without an offer it is as large across as the rows seen so far.
         let across = if across.is_nan() { self.lazy.across.get() } else { across };
         let cells = self.cells(if across.is_finite() { across } else { self.lazy.across.get() }).len().max(1);
         self.size(self.total(self.rows.count.div_ceil(cells)), across)
@@ -616,14 +612,12 @@ impl Element for LazyEl {
         }
         let fresh = self.fresh.replace(false);
         let previous = lazy.content.replace(Some(self.rows.clone()));
-        // Looking at every row takes a while when there are many.
         let existed = LazyCell::new(|| previous.filter(|_| fresh).map(|p| p.ids()));
         if fresh {
             lazy.follow(lines, line_id);
         }
 
         let (mut from, mut to) = lazy.visible.get().unwrap_or((0.0, self.split(cx.full.size()).0));
-        // What is at the top of the visible part has to stay there.
         let top = lazy.line_at(from, lines);
         let top_was = lazy.start(top);
         let offered = if self.axis == Axis::Vertical { p.width } else { p.height }.is_some();
@@ -632,7 +626,6 @@ impl Element for LazyEl {
             let moved = lazy.start(top) - top_was;
             (from, to) = (from + moved, to + moved);
         }
-        // Keeps what is built for as long as it is enough.
         let (margin, reserve) = ((to - from) * MARGIN, (to - from) * RESERVE);
         let (mut first, last) = lazy.lines.get();
         let above = lazy.start(first);
@@ -654,7 +647,6 @@ impl Element for LazyEl {
             for index in line * columns..((line + 1) * columns).min(self.rows.count) {
                 let mut id = self.rows.id(index);
                 if !seen.insert(id) {
-                    // Repeated keys go by their order.
                     id = id.child(index);
                 }
                 rows.push(id);
@@ -668,7 +660,6 @@ impl Element for LazyEl {
                     let row = Row { segment: segment.clone(), index: i, list, place: Some(index) };
                     let late = Late { id, parent: self.owner.id, env: segment.env.clone(), old: nodes, from: n.id };
                     let mut new = cx.build(late, row, build_row);
-                    // Coming into view by scrolling is not an insertion.
                     let existing = !had.contains(&id) && existed.as_ref().is_none_or(|e| e.contains(&id));
                     new.iter_mut().for_each(|n| n.scrolled_in = existing);
                     n.children.append(&mut new);
@@ -695,7 +686,6 @@ impl Element for LazyEl {
                     let mut x = (across - taken).max(0.0) * alignment;
                     for (range, width) in ranges.iter().zip(&cells) {
                         for c in &mut n.children[range.clone()] {
-                            // Those that can be as long as the longest of the line are.
                             let q = if self.axis == Axis::Vertical { Proposal::new(*width, length) } else { Proposal::new(length, *width) };
                             let (long, wide) = self.split(c.measure(q, cx));
                             c.place(self.point(at + (length - long) / 2.0, x + (width - wide) / 2.0), q, cx);
@@ -723,7 +713,6 @@ impl Element for LazyEl {
             line += 1;
         }
         if lazy.estimate.get().is_none() && !lengths.is_empty() {
-            // The first one of a list has space above it that others do not have.
             let usual = if first == 0 && lengths.len() > 1 { &lengths[1..] } else { &lengths[..] };
             lazy.estimate.set(Some((usual.iter().sum::<f64>() / usual.len() as f64).max(1.0)));
         }
@@ -735,7 +724,6 @@ impl Element for LazyEl {
             lazy.across.set(lazy.across.get().max(widest));
         }
 
-        // The header of the rows at the top stays in sight.
         if let Arrangement::List(look) = &self.arrangement
             && look.pins_headers()
             && first < lines
@@ -755,7 +743,6 @@ impl Element for LazyEl {
                 new.iter_mut().for_each(|n| n.scrolled_in = true);
                 n.children.append(&mut new);
             }
-            // Where it is by itself does not matter, only that it is above.
             for c in &mut n.children[start..] {
                 look.place(c, Role::Header, (true, true), None, lazy.start(index), across, cx);
             }
@@ -773,11 +760,9 @@ impl Element for LazyEl {
             }
         }
 
-        // Rows that are out of sight, or gone from the content.
         cx.leave(self.owner.id, n.id, old, &rows, || fresh.then(|| self.rows.ids()));
         *lazy.rows.borrow_mut() = rows;
 
-        // The first estimate can change where the first line starts.
         let shift = lazy.start(first) - begin;
         if shift != 0.0 {
             n.children.iter_mut().for_each(|c| c.frame = c.frame + self.point(shift, 0.0).to_vec2());
@@ -829,7 +814,6 @@ impl Element for LazyEl {
         }
     }
     fn child_takes_hits(&self, _: &Node, index: usize) -> bool {
-        // Those are where they are painted.
         self.lazy.pins.borrow().iter().all(|p| p.child != index)
     }
     fn moved_children(&self, _: &Node) -> Vec<(usize, Affine)> {
@@ -852,7 +836,6 @@ impl Element for LazyEl {
         }
     }
     fn locate(&self, n: &Node, id: u64) -> Option<Rect> {
-        // Views in rows that are built may have an id of their own.
         let columns = self.cells(self.lazy.across.get()).len().max(1);
         let index = (0..self.rows.count).find(|i| {
             let (s, at) = self.rows.segment(*i);
@@ -919,7 +902,6 @@ pub(crate) fn build_lazy(cx: &mut BuildCx, axis: Axis, arrangement: Arrangement,
     let mut rows = Rows::new(cx, in_list);
     rows.in_sections |= matches!(arrangement, Arrangement::Stack { pinned, .. } if pinned != PinnedScrollableViews::default());
     rows.with_env(|e| (e.stack, e.in_list) = (if in_list { None } else { Some(axis) }, in_list), |rows| content.rows(rows));
-    // Rows are built during layout.
     lazy.rows.borrow().iter().for_each(|id| cx.keep(*id));
     let scroll = cx.env.scroll.clone().filter(|(a, _)| *a == axis).map(|(_, s)| s);
     let owner = cx.store.scope(cx.owner);

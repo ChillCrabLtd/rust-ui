@@ -100,7 +100,6 @@ impl MenuPane {
             request_repaint();
             return act.into_iter().for_each(|f| f(Point::ZERO));
         };
-        // Fingers scroll a menu that is taller than the screen.
         if landed && self.scrolls.get() {
             return;
         }
@@ -108,7 +107,6 @@ impl MenuPane {
         if landed && !self.sliding.get() && self.landed.get().is_none() {
             return self.landed.set(now.or(Some(usize::MAX)));
         }
-        // Where it landed the button itself reacts.
         if !self.sliding.get() && (now.is_none() || (landed && now == self.landed.get())) {
             return;
         }
@@ -143,7 +141,6 @@ struct SourceEl {
 impl Element for SourceEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         if self.kind == Kind::Submenu {
-            // Its row moves back with the menu while it is open.
             if !self.source.state.is_open() {
                 self.source.frame.set(cx.transform.transform_rect_bbox(cx.bounds()));
             }
@@ -152,7 +149,6 @@ impl Element for SourceEl {
         self.source.frame.set(cx.transform.transform_rect_bbox(cx.bounds()));
         let start = cx.scene.ops.len();
         n.paint_children(cx);
-        // An open menu takes the place of its button.
         if matches!(self.kind, Kind::Menu | Kind::Context) && self.source.state.is_open() {
             *self.source.drawing.borrow_mut() = cx.scene.ops.split_off(start);
         }
@@ -177,7 +173,6 @@ fn build_popup(cx: &mut BuildCx, source: &Rc<Source>, open: Binding<bool>, kind:
     };
     if !matches!(kind, Kind::Popover | Kind::Pane) {
         let (own, outer) = (close.clone(), parent.clone());
-        // Choosing something closes the menus behind it as well.
         source.menu.close.replace(Some(Rc::new(move || {
             own();
             outer.iter().for_each(|p| p.close());
@@ -194,14 +189,12 @@ fn build_popup(cx: &mut BuildCx, source: &Rc<Source>, open: Binding<bool>, kind:
     let look = Look::new(Glass::REGULAR, cx.env.look());
     let look = if matches!(kind, Kind::Menu | Kind::Submenu) { look } else { Look { clarity: 0.0, ..look } };
     let outer = std::mem::replace(&mut cx.env, Rc::new(env));
-    // Larger text needs more room, as far as there is some.
     let large = cx.env.settings.dynamic_type_size.is_accessibility_size();
     let mut kids = cx.collect("popup", |cx| match kind {
         Kind::Popover | Kind::Pane => VStack(content).spacing(0.0).build(cx),
         _ => {
             let column = MenuColumn(content).padding((Edge::VERTICAL, if pad { 8.0 } else { 10.0 }));
             let width = if large { Frame::new().max_width(MENU + 100.0) } else { Frame::new().width(if pad { PAD_MENU } else { MENU }) };
-            // One that is taller than the screen scrolls.
             ScrollView(column.element(MenuScroll(source.menu.clone()))).frame(width).build(cx)
         }
     });
@@ -283,12 +276,10 @@ impl Element for PopupEl {
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
         let mut from = self.lifted();
         self.placed_at.set(from);
-        // Bars beside the page keep one side for themselves.
         let edge = if self.beside_bars { cx.safe.x1.min(size.width) } else { size.width };
         let (top, bottom) = (cx.safe.y0.max(if self.beside_bars { 24.0 } else { MARGIN }), cx.safe.y1.min(size.height - MARGIN));
         let (panes, previews) = n.children.split_at_mut(1);
         for c in previews {
-            // In the place of the view, as large as it wants to be.
             let p = Proposal::new(size.width - 2.0 * MARGIN, (bottom - top) * 0.6);
             let s = c.measure(p, cx);
             let at = from.center() - s.to_vec2() / 2.0;
@@ -300,17 +291,14 @@ impl Element for PopupEl {
         let Some(c) = panes.first_mut() else { return };
         let p = Proposal::new(size.width - 2.0 * MARGIN, None);
         let s = c.measure(p, cx);
-        // What is taller than the screen scrolls.
         let p = if s.height > bottom - top { Proposal::new(p.width, bottom - top) } else { p };
         let s = c.measure(p, cx);
-        // Next to an edge of the screen it lines up with its view.
         let (left, right) = match self.kind {
             Kind::Pane if self.beside_bars => (from.x0.clamp(MARGIN, 3.0 * MARGIN), edge - 2.0 * MARGIN),
             Kind::Menu if self.beside_bars => (MARGIN, edge),
             Kind::Menu => (MARGIN, edge - MARGIN),
             _ => (from.x0.clamp(MARGIN, 3.0 * MARGIN), from.x1.clamp(edge - 3.0 * MARGIN, edge - MARGIN)),
         };
-        // A menu lines up with its button on the side of the screen where that is.
         let off = from.center().x - size.width / 2.0;
         let x = match self.kind {
             Kind::Menu if off < -20.0 => from.x0,
@@ -324,23 +312,19 @@ impl Element for PopupEl {
             _ => ARROW,
         };
         let (above, below) = (from.y0 - away - s.height, from.y1 + away);
-        // From the lower half of the screen menus open upwards.
         let up = from.center().y > size.height / 2.0;
         if self.source.menu.upwards.replace(up && self.turns) != (up && self.turns) {
             c.forget_layout_below();
         }
         let fits_above = if self.kind == Kind::Pane { below + s.height > bottom && above >= top } else { above >= top };
         let y = match self.kind {
-            // The rows of a menu start 10 points below its edge.
             Kind::Submenu => from.center().y - ROW / 2.0 - 10.0,
             Kind::Menu if !up => from.y0,
             Kind::Menu => from.y1 - s.height,
-            // Prefers the side that hides less.
             _ if fits_above => above,
             _ => below,
         };
         self.points_down.set(fits_above);
-        // Beside the view when there is no room above or below.
         self.beside.set(None);
         let (x, y) = if self.kind == Kind::Popover && above < top && below + s.height > bottom {
             let right = from.x1 + away + s.width <= size.width - MARGIN;
@@ -365,7 +349,6 @@ impl Element for PopupEl {
         let p = if self.look.still { 1.0 } else { p };
         let (from, pane) = (self.source.frame.get(), self.pane.get());
         if self.placed_at.get() != self.lifted() {
-            // The view has only been painted since, or has moved.
             self.source.state.lay_out();
         }
         if self.kind == Kind::Context {
@@ -383,7 +366,6 @@ impl Element for PopupEl {
                 cx.scene.ops.extend(drawing.iter().map(|op| op.transformed(lift)));
             }
         }
-        // Glass flows out of the view it belongs to, and back into it.
         let tip = Point::new(from.center().x.clamp(pane.x0 + CORNER, (pane.x1 - CORNER).max(pane.x0 + CORNER)), 0.0);
         let start = match self.kind {
             Kind::Menu | Kind::Submenu => from,
@@ -394,7 +376,6 @@ impl Element for PopupEl {
         let mix = |a: f64, b: f64| a + (b - a) * p;
         let r = Rect::new(mix(start.x0, pane.x0), mix(start.y0, pane.y0), mix(start.x1, pane.x1), mix(start.y1, pane.y1)).abs();
         let half = r.width().min(r.height()) / 2.0;
-        // Small popovers have tighter corners.
         let corner = match self.kind {
             Kind::Popover => CORNER.min(pane.height() * 0.37),
             _ if self.pad => PAD_CORNER,
@@ -408,13 +389,11 @@ impl Element for PopupEl {
         } else {
             (shown * 3.0).min(1.0)
         };
-        // A menu steps back behind its submenu.
         let covered = self.source.menu.covered();
         let top = Vec2::new(r.center().x, r.y0);
         let outer = cx.transform;
         cx.transform *= Affine::translate(top) * Affine::scale(1.0 - 0.03 * covered) * Affine::translate(-top);
         cx.push_opacity(fade);
-        // Not under the glass, which would show it.
         let mut around = r.inflate(200.0, 200.0).to_path(0.1);
         around.extend(smooth_rect(r, [radius; 4]).reverse_subpaths());
         cx.push_clip(around);
@@ -431,7 +410,6 @@ impl Element for PopupEl {
         };
         let mut shapes = vec![shape(r, radius, Affine::IDENTITY)];
         if self.kind == Kind::Popover {
-            // A square standing on its corner, half of it inside the pane.
             let y = if self.points_down.get() { r.y1 } else { r.y0 };
             let side = ARROW * std::f64::consts::SQRT_2 * shown;
             let at = match self.beside.get() {
@@ -444,7 +422,6 @@ impl Element for PopupEl {
             shapes.push(shape(Rect::from_center_size(Point::ZERO, (side, side)), 1.5, turned));
         }
         cx.push_glass(self.look, shapes, 5.0);
-        // The content appears once there is room for it.
         let visible = if self.look.still { 1.0 } else { ((shown - 0.35) / 0.5).clamp(0.0, 1.0) };
         let visible = visible * (1.0 - 0.5 * covered);
         cx.push_clip(smooth_rect(r, [radius; 4]));
@@ -467,7 +444,6 @@ impl Element for PopupEl {
         cx.screen(("popup", n.id));
         cx.container(n, ContainerKind::Modal, |cx| {
             n.access_children(cx);
-            // All of the screen but the pane, of which it is the larger half.
             let (pane, window) = (self.pane.get(), Rect::from_origin_size(Point::ZERO, cx.size));
             let above = pane.y0 > window.y1 - pane.y1;
             let area = if above { Rect { y1: pane.y0, ..window } } else { Rect { y0: pane.y1, ..window } };
@@ -481,7 +457,6 @@ impl Element for PopupEl {
         self.source.state.is_shown()
     }
     fn presence(&self) -> f64 {
-        // Controls stay as they are behind a menu.
         if self.kind == Kind::Popover { self.source.state.progress() } else { 0.0 }
     }
     fn gesture(&self, _: &Node) -> Option<Gesture> {
@@ -489,7 +464,6 @@ impl Element for PopupEl {
         let tap = move |p: Point| {
             if !pane.contains(p) {
                 close();
-                // Beside the menu behind it, that one closes too.
                 parent.iter().filter(|m| !m.frame.get().contains(p)).for_each(|m| m.close());
             }
         };
@@ -555,7 +529,6 @@ component!([V: View, C: View] Anchored<V, C>, |this, cx| {
     let track = track_from(&source);
     let marked = this.content.element(SourceEl { source, kind });
     if kind == Kind::Context {
-        // In a list the whole row opens it.
         let press = Gesture { long_press: Some((0.5, Rc::new(move || own.set(true)))), track: Some(track), fills_row: true, ..Gesture::default() };
         let name = spoken("Show context menu", &cx.env.locale, &[]);
         marked.element(super::modifiers::GestureEl(press)).accessibility_action_named(name, move || own.set(true)).build(cx);
@@ -704,7 +677,6 @@ impl Element for ColumnEl {
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
         let (q, mut y) = (Proposal::new(size.width, None), 0.0);
-        // Titles stay above their rows.
         let turned = self.0.upwards.get() && n.children.iter().all(|c| c.el.is_menu_gap() || tap_of(c).is_some());
         let shown = Self::shown(n);
         let order: Vec<usize> = if turned { (0..shown.len()).rev().collect() } else { (0..shown.len()).collect() };
@@ -716,7 +688,6 @@ impl Element for ColumnEl {
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         n.paint_children(cx);
-        // For fingers that slide over them.
         let shown = n.children.iter().zip(Self::shown(n)).filter(|(_, on)| *on);
         let rows = shown.filter_map(|(c, _)| Some((cx.transform.transform_rect_bbox(c.frame), tap_of(c)?)));
         self.0.rows.replace(rows.collect());
@@ -810,7 +781,6 @@ pub(crate) fn row(label: AnyView, rows: &Rows, pressed: bool, color: Color, mark
             let label = label.font(Font::BODY).foreground_style(color).line_limit(lines);
             let (line, row, side) = if env.pad && !large { (env.scaled(Font::SUBHEADLINE).lines.height, PAD_ROW, 10.0) } else { (line, ROW, 18.0) };
             let label = if env.pad && !large { AnyView::new(label.font(Font::SUBHEADLINE)) } else { AnyView::new(label) };
-            // Rows grow a little faster than their text.
             let label = label.padding((Edge::VERTICAL, line * 0.44));
             let label = MenuInset(label.frame(Frame::new().max_width(f64::INFINITY).min_height(row).alignment(Alignment::LEADING)));
             if let (Rows::Menu(menu), Some(_)) = (rows, mark) {

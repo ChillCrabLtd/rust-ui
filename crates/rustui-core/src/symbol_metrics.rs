@@ -13,7 +13,6 @@ pub(crate) struct SymbolSize {
 }
 /// The size of an icon by its name.
 pub(crate) fn symbol_size(name: &str) -> Option<SymbolSize> {
-    // The same from the right.
     let name = if name == "list.bullet.rtl" { "list.bullet" } else { name };
     let (_, w, h, x, y, width, height, base) = SIZES[SIZES.binary_search_by(|s| s.0.cmp(name)).ok()?];
     let [x, y, width, height] = [x, y, width, height].map(f64::from);

@@ -11,7 +11,6 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
     }
     let name = &f.sig.ident;
     let title = if attribute.is_empty() {
-        // `empty_list` as "Empty list".
         let words = name.to_string().trim_start_matches("r#").replace('_', " ");
         words[..1].to_uppercase() + &words[1..]
     } else {

@@ -174,8 +174,6 @@ primitive!([] ContentUnavailableView, |this, cx| {
     all.frame(Frame::new().max_width(f64::INFINITY).max_height(f64::INFINITY)).build(cx);
 });
 
-// Gauges
-
 /// The parts of a gauge a custom style arranges.
 pub struct GaugeStyleConfiguration {
     /// From 0 to 1.
@@ -250,7 +248,6 @@ impl Gauge {
         self
     }
 }
-// VoiceOver says the label and the value, and not what is at the ends.
 primitive!([] Gauge, |this, cx| {
     let value = crate::format::percent(this.value, &cx.env.locale);
     GaugeParts(this).accessibility_element(AccessibilityChildBehavior::COMBINE).accessibility_value(value).build(cx);
@@ -274,22 +271,18 @@ primitive!([] GaugeParts, |this, cx| {
             VStack((label, bar, current)).build(cx);
         }
         GaugeStyle::AccessoryLinearCapacity => {
-            // Looks like progress.
             let bar = HStack((ends.0, ProgressView(value).accessibility_hidden(true), ends.1)).spacing(8.0);
             let current = current.map(|c| c.font(Font::CAPTION).colored(Color::SECONDARY));
             VStack((label, bar, current)).alignment(HorizontalAlignment::LEADING).spacing(4.0).build(cx);
         }
         GaugeStyle::AccessoryLinear => {
-            // The value is where the start would be, if that says nothing.
             let (shown, spoken) = if ends.0.is_some() { (ends.0, current) } else { (quiet(current.clone()), current) };
             let line = HStack((semibold(shown), mark(Mark::Line, accent), semibold(ends.1))).spacing(8.0);
-            // Only the line counts for its height.
             line.overlay(ZStack((label, spoken)).element(Unseen)).frame(Frame::new().height(8)).build(cx);
         }
         style => {
             let open = style == GaugeStyle::AccessoryCircular;
             let number = current.map(|c| c.font(Font::system(24).weight(FontWeight::MEDIUM)).line_limit(1).offset(0, if open { -1 } else { 0 }));
-            // The opening at the bottom has room for the label, or for both ends.
             let sweep = if ends.0.is_some() || ends.1.is_some() { 240.0 } else { 270.0 };
             let below = if ends.0.is_some() || ends.1.is_some() {
                 AnyView::new(HStack((ends.0, Spacer().min_length(4), ends.1)).spacing(0.0).frame(Frame::new().width(36)))
@@ -354,7 +347,6 @@ impl Element for GaugeEl {
                 }
             }
             Mark::Line => {
-                // The line leaves a gap around the dot.
                 let (h, gap) = (8.0, 8.0);
                 let x = h / 2.0 + (size.width - h) * if n.rtl { 1.0 - value } else { value };
                 let mut hole = cx.bounds().inflate(0.0, 4.0).to_path(0.1);
@@ -390,8 +382,6 @@ impl Element for GaugeEl {
         }
     }
 }
-
-// Links
 
 /// Opens an address. Read it with `#[environment] open_url: OpenUrlAction` and
 /// call `open_url.call("https://..")`, or handle addresses yourself with
@@ -450,8 +440,6 @@ pub fn ShareLink(label: impl IntoLabel, items: impl platform::IntoShareItems) ->
 pub fn ShareLabel() -> impl View {
     Label("Share…", "square.and.arrow.up")
 }
-
-// Colours
 
 /// Picks a colour, from a grid or by its components.
 #[derive(Clone)]

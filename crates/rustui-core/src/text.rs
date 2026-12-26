@@ -66,7 +66,6 @@ impl GlyphRun {
         for g in &self.glyphs {
             let Some(outline) = outlines.get(skrifa::GlyphId::new(g.id)) else { continue };
             let from = top - f64::from(g.y);
-            // Outlines count from the bottom.
             let mut band = Band { rows: (-from - thickness, -from), found: None, start: (0.0, 0.0), at: (0.0, 0.0) };
             let settings = skrifa::outline::DrawSettings::unhinted(skrifa::instance::Size::new(self.size), coords);
             if outline.draw(settings, &mut band).is_ok()
@@ -278,8 +277,6 @@ impl Default for TextSystem {
         let mut fonts = FontContext::new();
         fonts.collection.register_fonts(Blob::new(Arc::new(INTER)), None);
         if cfg!(target_os = "ios") {
-            // The system's font for Chinese has outlines only the system can
-            // draw. These have many of its characters, though not all.
             let names = ["Hiragino Sans", "Hiragino Maru Gothic ProN", "Hiragino Maru Gothic Pro", "Hiragino Mincho ProN"];
             let families: Vec<_> = names.iter().filter_map(|n| fonts.collection.family_id(n)).collect();
             fonts.collection.set_fallbacks(parley::fontique::Script::from_bytes(*b"Hani"), families.into_iter());
@@ -315,7 +312,6 @@ impl TextSystem {
 
     pub(crate) fn layout(&mut self, spans: &[ShapedSpan], width: Option<f64>, paragraph: &Paragraph) -> Rc<TextLayout> {
         let width = width.filter(|w| w.is_finite());
-        // Asked for every text on screen and every frame, so nothing is copied.
         let id = fingerprint(spans, width, paragraph);
         if let Some((key, hit)) = self.cache.get(&id)
             && key.spans == spans
@@ -409,11 +405,9 @@ impl TextSystem {
         let text: String = spans.iter().map(|s| s.1.text.as_str()).collect();
         let families: Vec<_> = spans.iter().map(|s| self.families(&s.1.font)).collect();
         let line = |f: &Font| match f.lines {
-            // What the app adds is not added to what is there anyway.
             l if l.height > 0.0 => LineHeight::Absolute(l.pitch.max(l.height + p.line_spacing) as f32),
             _ => LineHeight::FontSizeRelative(0.0),
         };
-        // Without lines of their own, custom fonts have to be asked first.
         let lines: Vec<LineHeight> = spans
             .iter()
             .map(|(_, s)| match line(&s.font) {
@@ -425,7 +419,6 @@ impl TextSystem {
         let mut b = self.cx.ranged_builder(&mut self.fonts, &text, 1.0, false);
         b.push_default(StyleProperty::FontFamily(FontFamily::Single(FontFamilyName::named("Inter"))));
         b.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::Anywhere));
-        // The defaults are the least that a line takes.
         if let Some(least) = spans.iter().zip(&lines).min_by(|a, b| a.0.1.font.size.total_cmp(&b.0.1.font.size)) {
             b.push_default(StyleProperty::FontSize(least.0.1.font.size as f32));
             b.push_default(StyleProperty::LineHeight(*least.1));
@@ -441,12 +434,10 @@ impl TextSystem {
             if families.len() > 1 {
                 push(&mut b, StyleProperty::FontFamily(FontFamily::List(families.clone().into())));
                 push(&mut b, StyleProperty::FontWidth(parley::FontWidth::from_percentage(f32::from(s.font.width.0))));
-                // Letters drawn for this size, where a font has several.
                 push(&mut b, StyleProperty::FontVariations(FontVariations::Source(format!("\"opsz\" {}", s.font.size).into())));
             }
             push(&mut b, StyleProperty::FontSize(s.font.size as f32));
             push(&mut b, StyleProperty::LineHeight(line));
-            // A font asked for by its full name has a weight already.
             let weight = own.filter(|_| s.font.weight == crate::style::FontWeight::REGULAR).map_or(s.font.weight.0, |o| o.0);
             push(&mut b, StyleProperty::FontWeight(parley::FontWeight::new(weight as f32)));
             if s.font.italic || own.is_some_and(|o| o.1) {
@@ -477,7 +468,6 @@ impl TextSystem {
     /// Finds the most of the text that still fits with an ellipsis.
     fn truncate(&mut self, spans: &[ShapedSpan], full: &Layout<usize>, width: Option<f64>, p: &Paragraph) -> Layout<usize> {
         let text: String = spans.iter().map(|s| s.text.as_str()).collect();
-        // The dots go in the last line; what is on those above stays.
         let kept = p.max_lines.checked_sub(2).and_then(|i| full.get(i)).map_or(0, |l| l.text_range().end);
         let boundary = |mut i: usize| {
             while !text.is_char_boundary(i) {
@@ -485,7 +475,6 @@ impl TextSystem {
             }
             i
         };
-        // What is left before and after the dots when `n` bytes are.
         let split = |n: usize| match p.truncation {
             TruncationMode::Tail => (boundary(n), text.len()),
             TruncationMode::Head => (kept, boundary(text.len() - n.min(text.len() - kept))),
@@ -505,7 +494,6 @@ impl TextSystem {
                 let (head, tail) = (part(start, before), part(after, end));
                 let mut own = s.clone();
                 own.text = head.to_string();
-                // The dots look like what they follow.
                 let dots = !dotted && before <= end;
                 if dots {
                     dotted = true;
@@ -567,9 +555,7 @@ fn finish(layout: Layout<usize>, spans: &[ShapedSpan], width: Option<f64>, p: &P
         let [a, b] = [a, b].map(|l| f64::from(l.metrics().baseline));
         Some((a - above, above + below + (b - a)))
     });
-    // How much further down everything is in `layout`, and how high the text is.
     let (raised, height) = ends.unwrap_or((p.line_spacing / 2.0, layout.height() as f64 - p.line_spacing));
-    // Rounded up so that proposing the reported width back never rewraps.
     let w = (content * 8.0).ceil() / 8.0;
     let w = width.map_or(w, |max| w.min(max.max(content)));
     let (mut runs, mut pictures) = (Vec::new(), Vec::new());

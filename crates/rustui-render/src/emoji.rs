@@ -52,16 +52,13 @@ impl Emoji {
     fn place(&mut self, run: &GlyphRun, transform: Affine, scale: f64, out: &mut Vec<DrawOp>) {
         let grown = transform.determinant().abs().sqrt();
         let exact = f64::from(run.size) * scale * grown;
-        // Emoji that change size are resampled rather than drawn at every size.
         let pixels = if grown == 1.0 { exact.round() } else { (exact / 16.0).ceil() * 16.0 };
         if !(1.0..=512.0).contains(&pixels) {
             return;
         }
-        // Points for each pixel of the picture.
         let k = f64::from(run.size) / pixels;
         for g in &run.glyphs {
             let image = self.0.entry((g.id, pixels as u32)).or_insert_with(|| picture(g.id, pixels)).clone();
-            // On whole pixels, so that it stays sharp.
             let at = Affine::scale(scale) * transform * Point::new(g.x.into(), g.y.into());
             let at = (Affine::scale(scale) * transform).inverse() * at.round();
             let corner = Point::new(at.x - (LEFT * pixels).round() * k, at.y - (ABOVE * pixels).round() * k);
@@ -113,7 +110,6 @@ fn picture(glyph: u32, pixels: f64) -> ImageData {
     const PREMULTIPLIED_LAST: u32 = 1;
     let side = (SIDE * pixels).ceil() as usize;
     let mut data = vec![0u8; side * side * 4];
-    // CoreGraphics counts from the bottom.
     let at = CGPoint { x: (LEFT * pixels).round(), y: side as f64 - (ABOVE * pixels).round() };
     let glyph = glyph as u16;
     // SAFETY: the context writes to `data` only until it is released, and

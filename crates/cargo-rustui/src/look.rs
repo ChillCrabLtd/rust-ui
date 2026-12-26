@@ -100,7 +100,6 @@ impl Look {
                     let index = TEXT_SIZES.iter().position(|t| t.eq_ignore_ascii_case(text));
                     let index = index.ok_or_else(|| format!("unknown text size {text:?}: use {}", TEXT_SIZES.join(", ")))?;
                     for language in &languages {
-                        // Only what differs is worth a name.
                         let parts = [(sizes.len(), size), (schemes.len(), scheme), (texts.len(), text), (languages.len(), language)];
                         let name: Vec<&str> = parts.into_iter().filter(|(n, _)| *n > 1).map(|(_, s)| s.as_str()).collect();
                         out.push(format!("device\t{}\t{width}\t{height}\t{top}\t{bottom}\t{side}\t{scale}\t{scheme}\t{index}\t{language}", name.join(", ")));
@@ -146,7 +145,6 @@ fn draw(app: &App, o: &Options, folder: &str) -> Result<()> {
         None => app.output_dir(folder)?,
     };
     create_dir(&out)?;
-    // An old picture must not be taken for a new one.
     if o.look.out.is_none() {
         for file in std::fs::read_dir(&out).into_iter().flatten().flatten() {
             let _ = std::fs::remove_file(file.path());

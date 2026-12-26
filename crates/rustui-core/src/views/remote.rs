@@ -184,8 +184,8 @@ fn show(scope: Scope, animation: Option<Animation>) {
     }
 }
 async fn load(request: &UrlRequest) -> Result<Rc<Picture>, String> {
-    // The size on screen is not known yet. A phone's width is a good guess, and
-    // the picture is decoded again if that turns out to be far off.
+    /// The size on screen is not known yet. A phone's width is a good guess, and
+    /// the picture is decoded again if that turns out to be far off.
     const GUESS: u32 = 1536;
     let (bytes, response) = platform::fetch(request).await.map_err(|e| e.message)?;
     if !response.is_success() {
@@ -198,8 +198,6 @@ async fn load(request: &UrlRequest) -> Result<Rc<Picture>, String> {
     keep(request, &picture);
     Ok(picture)
 }
-
-// Memory
 
 /// How many bytes of pictures that are not on screen are kept, and for how many
 /// seconds they are shown without asking the server.

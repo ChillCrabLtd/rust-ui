@@ -366,7 +366,6 @@ pub(crate) fn fetch(request: &UrlRequest) -> impl Future<Output = Result<(Vec<u8
     });
     async move {
         let mut stop = stop;
-        // Even an answer that is there at once waits for what is shown until then.
         let mut asked = false;
         std::future::poll_fn(|cx| {
             if std::mem::replace(&mut asked, true) {

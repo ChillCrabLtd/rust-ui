@@ -167,7 +167,6 @@ mod system {
 
         unsafe impl NSObjectProtocol for Delegate {}
 
-        // UIImagePickerControllerDelegate
         impl Delegate {
             #[unsafe(method(imagePickerController:didFinishPickingMediaWithInfo:))]
             fn taken(&self, camera: &UIViewController, info: &NSDictionary<NSString, AnyObject>) {

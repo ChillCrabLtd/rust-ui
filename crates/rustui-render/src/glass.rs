@@ -484,7 +484,6 @@ impl Glass {
         };
         let (full, half, quarter, eighth) = (view("full", 1), view("half", 2), view("quarter", 4), view("eighth", 8));
         let (soft, soft_across, wide_across) = (view("soft", 4), view("soft across", 4), view("wide across", 8));
-        // Standard deviations, in points, of the two wide blurs.
         let (soft_sigma, wide_sigma) = (3.4 * scale / 4.0, 12.0 * scale / 8.0);
         let mut steps = Vec::new();
         let mut uniforms: Vec<[f32; 64]> = Vec::new();
@@ -602,8 +601,6 @@ fn uniform(p: &Placed, area: Rect, size: (u32, u32), scale: f64) -> LayerUniform
                 let half = (s.rect.width() / 2.0, s.rect.height() / 2.0);
                 let shortest = half.0.min(half.1).max(0.01);
                 let radius = s.radius.clamp(0.01, shortest);
-                // The power curve that is closest to Apple's continuous corners,
-                // whose curve starts later on short sides.
                 let stretch = |radius: f64| {
                     let room = shortest / radius;
                     if room < 1.19 { room } else { (1.19 + (room - 1.19) * 0.17).min(1.26) }

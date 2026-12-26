@@ -111,7 +111,6 @@ impl Renderer {
         let target = target.create_view(&Default::default());
         let passes = count_passes(ops);
         self.glass.begin(passes, size, scale);
-        // There is one page behind all of them, as a rule.
         let native = ops.iter().find_map(|op| if let DrawOp::Native { backdrop, .. } = op { Some(*backdrop) } else { None });
         self.glass.backdrop = native.unwrap_or_default();
         let direct = passes == 0 || target.texture().usage().contains(Usage::TEXTURE_BINDING);
@@ -146,17 +145,14 @@ impl Renderer {
 
     /// Draws ops over a picture, whose old content does not matter if `first`.
     fn compose(&mut self, encoder: &mut wgpu::CommandEncoder, ops: &[DrawOp], picture: &wgpu::TextureView, mut first: bool, scale: f64) {
-        // What is below the glass being gathered, and what is above it.
         let (mut below, mut above) = (self.canvas(), self.canvas());
         let window = self.window(scale);
         let mut open: Vec<Open> = Vec::new();
         let mut waiting: Vec<Placed> = Vec::new();
-        // Whether something is in the picture that is not in `below`.
         let mut drawn = !first;
-        // The area in which `below` has all of the picture so far, in pixels.
         let mut whole = Rect::ZERO;
         below.begin(&open, scale);
-        // Puts everything so far in the picture. `below` starts again with this area of it.
+        /// Puts everything so far in the picture. `below` starts again with this area of it.
         macro_rules! draw_below {
             ($whole:expr) => {
                 if !waiting.is_empty() {
@@ -210,8 +206,6 @@ impl Renderer {
                         let area = pixels(bounds(op).intersect(clip), scale).intersect(self.pixels());
                         let is_ready = waiting.is_empty() && whole.union(area) == whole;
                         if area.area() > 0.0 && !is_ready {
-                            // Blending needs what is behind in the same scene, and
-                            // so does all that blends until there is glass again.
                             let later = ops[i..].iter().take_while(|op| !is_pane(op)).filter(|op| matches!(op, DrawOp::Group { effect: Effect::Blend(_), .. }));
                             let all = later.map(|op| pixels(bounds(op).intersect(window), scale)).fold(area, |a, b| a.union(b));
                             draw_below!(all.intersect(self.pixels()));
@@ -370,7 +364,6 @@ impl Renderer {
                 options.target_init = TargetInit::SrcOver;
             }
             let target = vello_gpu::RenderTarget { view: picture, depth_view: None };
-            // A scene too complex for the device is dropped rather than fatal.
             if let Err(e) = self.vello.render(&below.scene, &mut self.resources, encoder, target, &self.bindings, options) {
                 eprintln!("rustui: part of a frame was not drawn: {e}");
             }
@@ -400,7 +393,6 @@ impl Renderer {
     }
 
     fn draw_lens(&mut self, encoder: &mut wgpu::CommandEncoder, picture: &wgpu::TextureView, placed: (&Lens, Rect, f32), content: &[DrawOp], scale: f64) {
-        // What is seen only through it.
         let mut inside = self.canvas();
         inside.begin(&[], scale);
         let clip = self.window(scale);
@@ -449,11 +441,7 @@ impl Renderer {
 
 /// Whether drawing this takes a picture of what is below.
 fn is_pane(op: &DrawOp) -> bool {
-    match op {
-        DrawOp::Glass(_) | DrawOp::Lens { .. } | DrawOp::ScrollEdge { .. } | DrawOp::Material { .. } | DrawOp::Native { .. } => true,
-        // Those inside get pictures of their own.
-        _ => false,
-    }
+    matches!(op, DrawOp::Glass(_) | DrawOp::Lens { .. } | DrawOp::ScrollEdge { .. } | DrawOp::Material { .. } | DrawOp::Native { .. })
 }
 /// Whether something in a group has to be drawn on its own first.
 fn needs_pictures(op: &DrawOp) -> bool {
@@ -480,7 +468,6 @@ fn count_passes(ops: &[DrawOp]) -> usize {
 
 /// Whole pixels around an area given in points.
 fn pixels(area: Rect, scale: f64) -> Rect {
-    // Numbers beyond the window say nothing more.
     let near = Rect::new(-1e5, -1e5, 1e5, 1e5);
     let r = area.intersect(near).scale_from_origin(scale);
     Rect::new(r.x0.floor() - 1.0, r.y0.floor() - 1.0, r.x1.ceil() + 1.0, r.y1.ceil() + 1.0)
@@ -492,7 +479,6 @@ fn looking_back(m: &[f64; 9], scale: f64) -> [[f32; 4]; 3] {
     let inverse =
         [[k(4, 5, 7, 8), -k(1, 2, 7, 8), k(1, 2, 4, 5)], [-k(3, 5, 6, 8), k(0, 2, 6, 8), -k(0, 2, 3, 5)], [k(3, 4, 6, 7), -k(0, 1, 6, 7), k(0, 1, 3, 4)]];
     let determinant = m[0] * inverse[0][0] + m[1] * inverse[1][0] + m[2] * inverse[2][0];
-    // Its last row stays positive in front of the eye.
     let sign = 1.0 / if determinant.abs() < 1e-12 { 1e-12 } else { determinant };
     let v = |i: usize, j: usize| {
         let to_points = if j < 2 { 1.0 / scale } else { 1.0 };
@@ -623,7 +609,6 @@ impl Canvas {
                 let mut t = base * *transform;
                 let c = t.as_coeffs();
                 if c[1] == 0.0 && c[2] == 0.0 {
-                    // Baselines on whole pixels keep horizontal stems sharp.
                     let y = c[3] * run.baseline.1 + c[5];
                     t = t.then_translate((0.0, y.round() - y).into());
                 }
@@ -633,13 +618,10 @@ impl Canvas {
                     None => cx.set_paint(AlphaColor::<Srgb>::new(*color)),
                 }
                 let mut b = cx.glyph_run(resources, &run.font).font_size(run.size).hint(false).normalized_coords(&run.coords);
-                // Pictures, unlike outlines, are drawn from an atlas only.
                 b = b.atlas_cache(has_pictures(run.font.data.data(), run.font.index));
                 if run.skew != 0.0 {
-                    // To the right above the baseline, which has a smaller y.
                     b = b.glyph_transform(Affine::skew(-f64::from(run.skew).to_radians().tan(), 0.0));
                 }
-                // A glyph the font cannot draw is left blank; the rest still show.
                 let _ = b.fill_glyphs(run.glyphs.iter().map(|g| glifo::Glyph { id: g.id, x: g.x, y: g.y }));
             }
             DrawOp::Shadow { rect, radius, blur, color, transform } => {
@@ -675,10 +657,8 @@ impl Canvas {
                         let (dx, dy, std_deviation) = ((offset.x * scale) as f32, (offset.y * scale) as f32, (blur * scale) as f32);
                         (None, Some(FilterPrimitive::DropShadow { dx, dy, std_deviation, color: AlphaColor::new(*color), edge_mode: EdgeMode::None }))
                     }
-                    // These became pictures.
                     Effect::Color(_) | Effect::Project(_) => return,
                 };
-                // Blurs are given in pixels.
                 cx.set_transform(Affine::IDENTITY);
                 cx.push_layer(None, blend, None, None, filter.map(Filter::from_primitive));
                 self.draw_all(content.iter(), scale, clip, resources, images);
@@ -777,14 +757,13 @@ impl Snapshot {
     /// If the computer has no GPU, not even one in software.
     pub fn pixels(&self, host: &mut Host, time: f64) -> (u32, u32, Vec<u8>) {
         thread_local! {
-            // Never dropped: when the thread ends, what wgpu needs for that is gone.
+            /// Never dropped: when the thread ends, what wgpu needs for that is gone.
             static RENDERER: RefCell<Option<ManuallyDrop<Renderer>>> = const { RefCell::new(None) };
         }
         let gpu = Gpu::headless();
         let size = ((self.size.width * self.scale) as u32, (self.size.height * self.scale) as u32);
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let target = gpu.texture("snapshot", size, format, Usage::RENDER_ATTACHMENT | Usage::TEXTURE_BINDING | Usage::COPY_SRC);
-        // A picture that is still being decoded would be missing.
         rustui_core::picture::decode_at_once(true);
         let (scene, _) = host.frame(time);
         rustui_core::picture::decode_at_once(false);

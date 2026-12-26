@@ -1,36 +1,36 @@
-// Liquid Glass. The constants were fitted to screenshots of iOS 27: colours
-// from glass over known greys, and refraction from glass over a gradient that
-// encodes position. Lengths are in points unless a name ends in `_px`.
+//! Liquid Glass. The constants were fitted to screenshots of iOS 27: colours
+//! from glass over known greys, and refraction from glass over a gradient that
+//! encodes position. Lengths are in points unless a name ends in `_px`.
 
 struct Shape {
-    // Window pixels to the shape's own points, relative to its centre.
+    /// Window pixels to the shape's own points, relative to its centre.
     inverse: vec4f,
     offset: vec2f,
     half_size: vec2f,
-    // Corner reach, corner exponent, glow, unused.
+    /// Corner reach, corner exponent, glow, unused.
     corner: vec4f,
     glow_at: vec2f,
     unused: vec2f,
     tint: vec4f,
-    // Reach of the corners at the top left, top right, bottom right, bottom left.
+    /// Reach of the corners at the top left, top right, bottom right, bottom left.
     reaches: vec4f,
 }
 
 struct Layer {
-    // Quad to draw, in pixels.
+    /// Quad to draw, in pixels.
     bounds: vec4f,
-    // Target size in pixels, pixels to the point, number of shapes.
+    /// Target size in pixels, pixels to the point, number of shapes.
     target_size: vec2f,
     scale: f32,
     count: f32,
-    // Merging distance, clarity, refraction, shadow.
+    /// Merging distance, clarity, refraction, shadow.
     look: vec4f,
-    // Opacity, tone, which sharp texture to use, added light.
+    /// Opacity, tone, which sharp texture to use, added light.
     more: vec4f,
-    // Centre and half size of the selection mark.
+    /// Centre and half size of the selection mark.
     mark: vec4f,
     mark_opacity: f32,
-    // 1 for sheets.
+    /// 1 for sheets.
     sheet: f32,
     shapes: array<Shape, 8>,
 }
@@ -50,9 +50,9 @@ fn pane(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 }
 
 struct Field {
-    // Signed distance to the merged outline; negative inside.
+    /// Signed distance to the merged outline; negative inside.
     distance: f32,
-    // Half the height of the shape here, which sets how strongly it bends light.
+    /// Half the height of the shape here, which sets how strongly it bends light.
     thickness: f32,
     tint: vec4f,
     glow: f32,
@@ -64,9 +64,7 @@ fn shape_distance(s: Shape, p_px: vec2f) -> f32 {
     let q = abs(p) - s.half_size + r;
     let outside = max(q, vec2f(0.0));
     let n = s.corner.y;
-    // Exponents above 2 give iOS's continuous corners.
     let reach = pow(pow(outside.x, n) + pow(outside.y, n), 1.0 / n);
-    // A capsule's straight edges start to curve a little before its ends.
     let bend = (abs(p.x) - s.half_size.x + r) / (0.35 * r);
     let eased = select(0.0, 0.011 * r * exp(-bend * bend), n < 2.01 && s.half_size.x > 1.4 * s.half_size.y);
     return reach + min(max(q.x, q.y), 0.0) - r + eased;
@@ -92,7 +90,6 @@ fn field(p_px: vec2f) -> Field {
         let next = shape_distance(s, p_px);
         let h = max(k - abs(f.distance - next), 0.0) / max(k, 1e-4);
         f.distance = min(f.distance, next) - h * h * k * 0.25;
-        // Properties cross-fade between shapes that are merging.
         let w = exp(-max(next, -8.0) / 3.0) + 1e-6;
         total += w;
         f.thickness += w * min(s.half_size.x, s.half_size.y);
@@ -114,7 +111,6 @@ fn toned(c: vec3f, thickness: f32) -> vec3f {
     let y = luminance(c);
     let chroma = c - y;
     let tone = layer.more.y;
-    // Large panes are more opaque, but not sheets.
     if tone < 0.5 {
         let large = clamp((thickness - 31.0) / 44.0, 0.0, 1.0) * (1.0 - layer.sheet);
         return 0.5235 + 0.505 * y - 0.035 * y * y + (0.01 + 0.07 * y * (1.0 - y)) * large + 0.931 * chroma;
@@ -151,31 +147,25 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
     ) / (2.0 * e);
     let steep = max(length(slope), 1e-5);
     let normal = slope / steep;
-    // Distance to the outline in pixels, whatever the shape's scale.
     let d_px = f.distance / steep;
     let cover = clamp(0.5 - d_px, 0.0, 1.0);
     let dark = layer.more.y > 0.5 && layer.more.y < 1.5;
 
-    // Beneath the glass: a soft shadow and a thin line where it meets the page,
-    // which is at its darkest right at the edge.
     let below = merged_distance(p - vec2f(0.0, 5.0 * px));
     let spread = clamp(f.thickness * 0.3, 8.0, 28.0);
     let fall = clamp(1.0 - below / spread, 0.0, 1.0);
     var shade = layer.look.w * fall * fall * (3.0 - 2.0 * fall) * 0.5;
     let hairline = clamp(min(d_px + 0.5, 1.0 - 0.53 * (d_px - 0.5)), 0.0, 1.0);
     let side = normal.x * normal.x;
-    // It takes away the same amount of light from any page.
     let page = luminance(textureSampleLevel(full_picture, smooth_sampler, at.xy / layer.target_size, 0.0).rgb);
     let line = select(vec2f(0.105, 0.31), vec2f(0.0, 0.31), dark) / max(page, 0.1);
     shade = max(shade, hairline * min(mix(line.x, line.y, side * sqrt(side)), 0.6) * min(layer.look.w * 100.0, 1.0));
     if cover <= 0.0 {
-        // Around stained glass the line has its colour.
         let stain = 0.95 * hairline * f.tint.a;
         let alpha = mix(shade, 1.0, stain);
         return vec4f(0.87 * f.tint.rgb / max(f.tint.a, 0.001) * stain, alpha) * layer.more.x;
     }
 
-    // The rim pulls the picture in from towards the middle.
     let depth = max(-d_px / px, 0.0);
     let reach = min(19.0, 0.65 * f.thickness);
     let bend = min(f.thickness, 50.0) * layer.look.z * pow(max(1.0 - depth / max(reach, 0.01), 0.0), 2.4);
@@ -183,16 +173,12 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let level = layer.more.z;
     var sharp = mix(textureSampleLevel(full_picture, smooth_sampler, uv, 0.0), textureSampleLevel(quarter_blur, smooth_sampler, uv, 0.0), min(level, 1.0));
     sharp = mix(sharp, textureSampleLevel(soft_blur, smooth_sampler, uv, 0.0), max(level - 1.0, 0.0));
-    // The wide blur bends less, so the rim picks up colour from outside.
     let near = (p - normal * bend * 0.35 * px) / layer.target_size;
     let wide = textureSampleLevel(wide_blur, smooth_sampler, near, 0.0);
-    // Where nothing is behind, as in a picture of its own, light glass is light.
     let bare = select(0.0, 1.0, layer.more.y < 0.5);
     let far = wide.rgb + bare * (1.0 - wide.a);
     let detail = (sharp.rgb + bare * (1.0 - sharp.a) - far) * layer.look.y;
     var behind = far + detail;
-    // Light glass keeps only what is lighter than its surroundings, and dark
-    // glass only what is darker.
     if layer.more.y < 0.5 {
         behind = far + max(detail, vec3f(0.0)) * 1.69;
     } else if dark {
@@ -209,7 +195,6 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
         let marked = select(1.133 * color - 0.203, 0.84 * color - 0.063, dark);
         color = mix(color, max(marked, vec3f(0.0)), clamp(0.5 - past * px, 0.0, 1.0) * layer.mark_opacity);
     }
-    // Light falls from above and bounces off the lower rim.
     let facing = normal.y * normal.y;
     let clear = select(0.55, 1.0, layer.more.y > 1.5);
     let rim = 0.13 * clear * exp(-depth / 2.0) + 0.16 * clear * exp(-depth * 1.8);
@@ -221,10 +206,6 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
     return vec4f(color * cover, alpha) * layer.more.x;
 }
 
-// Blurs what is under a bar and washes it out. `look` holds the page's
-// background, which tells light from dark, and `more` whether the edge is soft
-// and whether the bar is at the bottom. Two blurs add up: a faint one that
-// grows from almost nothing at the bar's inner edge, and a wide one.
 @fragment
 fn scroll_edge(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let page = layer.look.rgb;
@@ -232,13 +213,10 @@ fn scroll_edge(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let soft = layer.more.y > 0.5;
     let flipped = layer.more.z > 0.5;
     let inner = select(layer.bounds.w, layer.bounds.y, flipped);
-    // Points from the inner edge.
     let depth = abs(inner - at.y) / layer.scale;
     let sigma = 1.1 + 2.7 * smoothstep(8.0, 44.0, depth);
     let softness = clamp((sigma * sigma - 1.0) / 11.5, 0.0, 1.0);
     let near = mix(textureSampleLevel(quarter_blur, smooth_sampler, uv, 0.0), textureSampleLevel(soft_blur, smooth_sampler, uv, 0.0), softness).rgb;
-    // Widens the widest copy from 12 points to 29. The bar is mirrored at its
-    // edges, so that what is beside it does not show.
     let low = layer.bounds.y;
     let high = layer.bounds.w;
     let margin = 10.0 * layer.scale;
@@ -267,17 +245,13 @@ fn scroll_edge(@builtin(position) at: vec4f) -> @location(0) vec4f {
         let below = mix(sharp, near, smoothstep(0.0, 18.0, depth));
         shown = mix(below, shown, min(depth / select(80.0, 108.0, flipped), 0.95));
     } else if abs(inner - at.y) < 1.0 {
-        // A line one pixel thick closes the bar.
         shown = mix(shown, select(vec3f(1.0), vec3f(0.0), bright), 0.1);
     }
     return vec4f(shown, 1.0) * layer.more.x;
 }
 
-// A blur of what is behind, in the colours of a material: `look` and `more.x`
-// are the brightness that five greys get, and `more.y` how much colour is left.
 @fragment
 fn material(@builtin(position) at: vec4f) -> @location(0) vec4f {
-    // Widens the widest copy from 12 points to 23.
     let step = 17.0 * layer.scale;
     let low = max(layer.bounds.xy - 34.0 * layer.scale, vec2f(0.0));
     let high = min(layer.bounds.zw + 34.0 * layer.scale, layer.target_size) - 1.0;

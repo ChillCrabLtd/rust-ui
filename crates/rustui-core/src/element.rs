@@ -230,7 +230,6 @@ impl Store {
         if animation.is_some() || !diff.transactions.is_empty() {
             let before = self.ghosts.len();
             for (from, space, fades, nodes) in diff.gone {
-                // Nobody saw them, as on a page behind another one.
                 if diff.hidden.contains(&from) {
                     continue;
                 }
@@ -241,7 +240,6 @@ impl Store {
                     }
                 }
             }
-            // In the same order, whichever way they were found.
             self.ghosts[before..].sort_by_key(|g| g.node.id.0);
             self.started += (self.ghosts.len() - before) as u64;
         }
@@ -297,13 +295,11 @@ impl Store {
                         self.started += 1;
                     }
                     None if p.motion.len() == to.len() => p.motion.snap(&to),
-                    // There is no way from one to the other.
                     None => p.motion = Motion::new(&to),
                 }
             }
             (None, Some(animation)) if parent_existed && !n.scrolled_in => {
                 let t = n.transition().unwrap_or(Transition::OPACITY);
-                // One that is still on its way out turns around.
                 let gone = self.ghosts.iter().position(|g| g.node.id == n.id).map(|i| self.ghosts.remove(i));
                 let mut shown = gone.map_or(Tween::at(0.0), |g| g.exit.shown);
                 shown.retarget(1.0, t.animation.unwrap_or(animation));
@@ -320,14 +316,12 @@ impl Store {
         }
         let existed = before.is_some() && n.el.allows_transition();
         let space = outer * Affine::translate(n.frame.origin().to_vec2()) * n.el.child_transform(n, n.frame.size(), &data);
-        // What is gone fades out where it was.
         let was = match &before {
             Some(_) if same && outer == was => space,
             Some(b) => was * Affine::translate(b.frame.origin().to_vec2()) * n.el.child_transform(n, b.frame.size(), &b.data),
             None => space,
         };
         let target = match before {
-            // Most views stay as they are, and keep their numbers.
             Some(mut b) if same => {
                 b.words = n.el.words().cloned();
                 diff.data = data;
@@ -362,8 +356,6 @@ impl Store {
             let transform = parent * Affine::translate(old.frame.origin().to_vec2());
             let inner = transform * old.el.child_transform(&old, old.frame.size(), &[]);
             let container = if old.el.gathers_glass() { Some(old.id) } else { container };
-            // What is gone from a container with effects of its own is its
-            // affair, but not what is gone from the views that stay in it.
             for c in old.children {
                 if fades || self.targets.contains_key(&c.id) {
                     self.collect_ghosts(c, inner, animation, transactions, container);
@@ -371,7 +363,6 @@ impl Store {
             }
         } else if let Some(animation) = animation.filter(|_| fades) {
             let t = old.transition().unwrap_or(Transition::OPACITY);
-            // It may still have been on its way in.
             let mut shown = self.presentations.get(&old.id).and_then(|p| p.entrance).map_or(Tween::at(1.0), |e| e.shown);
             shown.retarget(0.0, t.animation.unwrap_or(animation));
             self.ghosts.push(Ghost { node: old, transform: parent, exit: Entrance { shown, hidden: t.removal }, container });
@@ -384,8 +375,6 @@ impl Store {
         let (all, done) = p.motion.value(now());
         if done { (frame, data, true) } else { (rect(&all), all[4..].to_vec(), false) }
     }
-
-    // Matched geometry
 
     /// Sends views that appeared to their place from that of the view they
     /// replace, and followers to the view they follow.
@@ -480,18 +469,15 @@ impl Node {
                     let r = origin.inverse().transform_rect_bbox(r);
                     let size = if m.size { r.size() } else { own.size() };
                     let at = if m.position { r } else { own };
-                    // The anchors come to lie on each other.
                     Rect::from_origin_size(at.origin() + (m.anchor.point(at.size()) - m.anchor.point(size)), size)
                 }
                 _ => own,
             };
             if child.builds_in_layout() {
-                // Layout would run views that belong to an update.
                 let scale = |to: f64, from: f64| if from > 0.0 { to / from } else { 1.0 };
                 let (x, y) = (scale(place.width(), own.width()), scale(place.height(), own.height()));
                 self.el.carry(Affine::translate(place.origin().to_vec2()) * Affine::scale_non_uniform(x, y));
             } else {
-                // Places are those on screen already.
                 cx.rtl = self.rtl;
                 child.place(place.origin(), Proposal::exact(place.size()), cx);
                 child.turned = true;
@@ -642,7 +628,6 @@ impl Node {
     pub fn place(&mut self, at: Point, p: Proposal, cx: &mut LayoutCx) {
         let outer = cx.origin;
         let inner = outer + at.to_vec2();
-        // It only matters where there is an edge of the screen.
         let origin = Point::new(if cx.safe.x0 == NOWHERE.x0 { 0.0 } else { inner.x }, if cx.safe.y0 == NOWHERE.y0 { 0.0 } else { inner.y });
         let mut input = Placed { proposal: p, origin, safe: cx.safe, full: cx.full, keyboard: cx.keyboard, rtl: cx.rtl, container: None };
         if let Some((last, ..)) = &self.placed {
@@ -653,7 +638,6 @@ impl Node {
             && *last == input
         {
             cx.container_matters |= last.container.is_some();
-            // Exactly the same unless it moved, or it would seem to have changed.
             if *last_at != at {
                 (*frame, *last_at) = (*frame + (at - *last_at), at);
             }
@@ -665,11 +649,8 @@ impl Node {
         cx.origin = inner;
         let mattered = std::mem::replace(&mut cx.container_matters, false);
         self.el.clone().place(self, size, p, cx);
-        // Placing asks children that were measured before, which know.
         input.container = cx.container_matters.then_some(cx.container);
         cx.container_matters |= mattered;
-        // Containers lay out as if everything started from the left. Here is
-        // the one place that turns the result around.
         if cx.rtl && self.el.mirrors() {
             for c in self.children.iter_mut().filter(|c| !c.turned) {
                 (c.frame.x0, c.frame.x1) = (size.width - c.frame.x1, size.width - c.frame.x0);
@@ -689,7 +670,6 @@ impl Node {
         let mut order = Vec::new();
         if self.layered {
             order.extend(0..self.children.len());
-            // Those that are as far in front stay in the order they were written.
             order.sort_by(|a: &usize, b| self.children[*a].depth.total_cmp(&self.children[*b].depth));
         }
         let plain = if self.layered { 0..0 } else { 0..self.children.len() };
@@ -750,7 +730,6 @@ impl Node {
 
     pub(crate) fn paint(&self, cx: &mut PaintCx) {
         let p = cx.store.presentations.get(&self.id);
-        // Most of what scrolls is out of sight.
         if p.is_none() && !cx.is_visible(self.frame) {
             return;
         }
@@ -760,7 +739,6 @@ impl Node {
         let saved = (cx.transform, cx.drift);
         let entrance = p.and_then(|p| p.entrance).filter(|e| e.shown.value().1);
         if entrance.is_some() {
-            // What is new appears in its place, wherever its containers still are.
             cx.transform = Affine::translate(-std::mem::take(&mut cx.drift)) * cx.transform;
         } else if !settled {
             let off = frame.origin() - self.frame.origin();
@@ -768,7 +746,6 @@ impl Node {
         }
         cx.transform *= Affine::translate(frame.origin().to_vec2());
         let visible = cx.is_visible(Rect::from_origin_size(Point::ZERO, frame.size()));
-        // What repeats for ever is only worth it while it can be seen.
         cx.animating |= !settled && (visible || !p.is_some_and(|p| p.motion.is_endless()));
         if visible {
             let paint = |cx: &mut PaintCx| {
@@ -811,7 +788,6 @@ impl Node {
             self.el.animatable(&mut data);
             let inner = self.el.hit_transform(self, self.frame.size(), &data, local);
             let (inner_point, to_window) = if inner == Affine::IDENTITY { (local, to_window) } else { (inner.inverse() * local, to_window * inner) };
-            // Front to back.
             let moved = self.el.moved_children(self);
             child = moved.iter().rev().any(|(i, by)| self.children[*i].hit(by.inverse() * inner_point, to_window * *by, seeks, out));
             let mut any = |i: usize| {
@@ -820,12 +796,10 @@ impl Node {
             };
             child = child || if self.el.first_child_in_front() { (0..self.children.len()).any(&mut any) } else { self.in_order().rev().any(&mut any) };
         }
-        // Most views are somewhere else.
         if !child && !inside {
             return false;
         }
         if !child && inside && self.el.forwards_hits() {
-            // A tap beside the content of a list row still activates the row.
             let before = out.len();
             self.first_gesture(to_window * Affine::translate(-self.frame.origin().to_vec2()), out);
             if self.el.keeps_taps() {
@@ -875,7 +849,6 @@ impl Node {
         }
         let to_window = to_window * Affine::translate(self.frame.origin().to_vec2());
         let own = self.el.gesture(self).filter(|g| g.fills_row);
-        // A menu that opens when the row is held leaves taps to what is inside.
         let is_tap = own.as_ref().is_some_and(|g| g.tap.is_some());
         let inside = !is_tap && self.children.iter().enumerate().any(|(i, c)| self.el.child_takes_hits(self, i) && c.first_gesture(to_window, out));
         let found = own.is_some();
@@ -891,7 +864,6 @@ impl Node {
         }
         let shortcut = self.el.keyboard_shortcut().copied().or(around);
         if let Some((keys, run)) = shortcut.zip(self.el.gesture(self).filter(|g| g.tap_count == 1).and_then(|g| g.tap)) {
-            // Only the first one, should there be several.
             if out.iter().all(|s| s.keys != keys) {
                 let middle = (self.frame.size().to_vec2() / 2.0).to_point();
                 out.push(Shortcut { keys, control: self.id, run: Rc::new(move || run(middle)) });
@@ -1019,8 +991,6 @@ impl Rim {
     pub fn space_to(self, below: Rim) -> f64 {
         let mut most = f64::NEG_INFINITY;
         let mut at_least = |space: f64| most = most.max(space);
-        // Texts keep the distance that lines of one text have. Icons have their
-        // space inside.
         if let Some(b) = below.text {
             if self.text.is_some() {
                 at_least(b.above_text());
@@ -1491,7 +1461,6 @@ impl<'a, 'b> BindCx<'a, 'b> {
         }
     }
     pub fn state_object<T: 'static>(&mut self, object: &mut crate::state::StateObject<T>) {
-        // Counted apart from states, whose numbers are places in a list.
         let key = ("object", self.objects);
         self.objects += 1;
         object.connect(|make| self.cx.scope(key, |cx| cx.local(make)));
@@ -1525,7 +1494,6 @@ impl<'a, 'b> BindCx<'a, 'b> {
     pub fn scaled_metric(&mut self, value: &mut crate::state::ScaledMetric) {
         let env = &self.cx.env;
         let pixels = value.base * value.style.growth(env.settings.dynamic_type_size) * env.display_scale;
-        // To whole pixels, unless it is as it was written.
         value.now = if env.settings.dynamic_type_size == crate::style::DynamicTypeSize::Large { value.base } else { pixels.round() / env.display_scale };
     }
     pub fn environment_key<K: crate::EnvironmentKey>(&mut self, _: K, value: &mut crate::state::Environment<K::Value>) {
@@ -1606,10 +1574,7 @@ impl LayoutCx<'_> {
     /// Keeps space free at the edges of a frame of this size: what is in it is
     /// laid out without that, and can go on under it.
     pub(crate) fn reserve<R>(&mut self, size: Size, taken: Insets, f: impl FnOnce(&mut Self) -> R) -> R {
-        // Where the safe area ends on one side, and how far it can be left there.
-        // Beside something else that is no further than the frame.
         let side = |frame: f64, taken: f64, safe: f64, full: f64, way: f64| match safe == NOWHERE.x0 {
-            // A place in what scrolls does not matter by itself.
             true if taken == 0.0 => (safe, full),
             false if (frame - safe) * way <= 0.5 => (((frame + taken * way) * way).max(safe * way) * way, full),
             _ => (frame + taken * way, frame),
@@ -1839,14 +1804,12 @@ impl<'a> PaintCx<'a> {
                 continue;
             }
             self.animating = true;
-            // Its place is in the window, whatever this is painted in.
             let saved = std::mem::replace(&mut self.transform, g.transform * Affine::translate(g.node.frame.origin().to_vec2()));
             self.transition(g.exit.on_screen(g.node.rtl), g.node.frame.size(), |cx| {
                 cx.with_transform(Affine::translate(-g.node.frame.origin().to_vec2()), |cx| g.node.paint(cx));
             });
             self.transform = saved;
         }
-        // Their state is gone, and what happens to them is nobody's concern.
         store.noticed.borrow_mut().truncate(noticed);
     }
 }

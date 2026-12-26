@@ -20,7 +20,6 @@ impl File {
     }
     fn write(&self) {
         let Some(path) = &self.path else { return };
-        // Never half a file, even if the computer stops.
         let new = path.with_extension("new");
         let text = self.content.borrow().to_string();
         let folder = path.parent().map_or(Ok(()), std::fs::create_dir_all);
@@ -35,7 +34,6 @@ fn to_toml(value: &StoredValue) -> Value {
         StoredValue::Int(v) => Value::Integer(*v),
         StoredValue::Double(v) => Value::Float(*v),
         StoredValue::String(v) => Value::String(v.clone()),
-        // Read as a list of numbers, which bytes accept.
         StoredValue::Data(v) => Value::Array(v.iter().map(|b| Value::Integer((*b).into())).collect()),
         StoredValue::List(v) => Value::Array(v.iter().map(to_toml).collect()),
     }
@@ -104,7 +102,6 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rustui-settings-{}/settings.toml", std::process::id()));
         let run = |f: fn()| {
             let path = path.clone();
-            // Each thread is like a new start of the app.
             std::thread::spawn(move || {
                 use_file(Some(path));
                 f();
@@ -114,18 +111,17 @@ mod tests {
         };
         run(|| {
             assert_eq!(AppStorage::new(Place::App, "name", String::from("Nobody")).get(), "Nobody");
-            AppStorage::new(Place::App, "name", String::new()).set("Lan");
+            AppStorage::new(Place::App, "name", String::new()).set("Ada");
             AppStorage::new(Place::App, "data", Vec::<u8>::new()).set(vec![1, 255]);
             AppStorage::new(Place::Scene, "size", 1.0).set(2.0);
             AppStorage::new(Place::Scene, "path", Vec::<String>::new()).set(vec!["a".to_string(), "b".to_string()]);
         });
-        assert!(std::fs::read_to_string(&path).unwrap().contains("name = \"Lan\""));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("name = \"Ada\""));
         run(|| {
-            assert_eq!(AppStorage::new(Place::App, "name", String::new()).get(), "Lan");
+            assert_eq!(AppStorage::new(Place::App, "name", String::new()).get(), "Ada");
             assert_eq!(AppStorage::new(Place::App, "data", Vec::<u8>::new()).get(), [1, 255]);
             assert_eq!(AppStorage::new(Place::Scene, "size", 1.0).get(), 2.0);
             assert_eq!(AppStorage::new(Place::Scene, "path", Vec::<String>::new()).get(), ["a", "b"]);
-            // Kept for the window, not for the app.
             assert_eq!(AppStorage::new(Place::App, "size", 1.0).get(), 1.0);
         });
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();

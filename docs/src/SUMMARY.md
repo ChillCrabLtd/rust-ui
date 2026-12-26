@@ -5,7 +5,6 @@
 # Guides
 
 - [Start](guide/start.md)
-  - [Bắt đầu (Tiếng Việt)](guide/start.vi.md)
 - [State and data](guide/state.md)
 - [Layout](guide/layout.md)
 - [Lists and navigation](guide/lists.md)

@@ -42,7 +42,6 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
     if animatable {
         binds.push(quote!(*self = cx.animated(&*self);));
     }
-    // State is not an input: it belongs to the view, whatever the parent does.
     let mut inputs = Vec::new();
     let names: Vec<syn::Ident> = named.iter().filter_map(|f| f.ident.clone()).collect();
     for mut f in named {
@@ -55,7 +54,6 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
         if matches!(kind, Kind::Plain | Kind::Binding) {
             labels.push(name.clone());
         }
-        // How to show the value of `state`, for `cargo rustui snapshot --views`.
         let text = quote!(::rustui::inspect::Value);
         match kind {
             Kind::State(_) | Kind::Stored(..) => shown.push((name.clone(), quote!(state.with(|v| (&&#text(v)).text())))),
@@ -90,7 +88,6 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
                     None => quote!(::core::default::Default::default()),
                 };
                 let equality = equality(&ty);
-                // Before the parameters move into the struct, so it can use them.
                 states.push(quote!(let #name = ::rustui::state::State::<#ty>::comparing(#initial, #equality);));
                 values.push(quote!(#name));
                 binds.push(quote!(cx.state(&mut self.#name);));
@@ -108,10 +105,7 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
             Kind::StateObject(initial) => {
                 f.ty = syn::parse_quote!(::rustui::state::StateObject<#ty>);
                 let make = initial.map_or(quote!(::core::default::Default::default()), |e| quote!(#e));
-                // Made once, when the view first appears, from its own copies
-                // of the parameters it mentions.
                 let used: Vec<_> = names.iter().filter(|n| mentions(&make, n)).collect();
-                // Before the parameters move into the struct.
                 objects.push(quote!(let #name = {
                     #(let #used = ::core::clone::Clone::clone(&#used);)*
                     ::rustui::state::StateObject::<#ty>::new(move || {
@@ -163,7 +157,6 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
     let facts = quote!(#[cfg(debug_assertions)] if cx.is_inspected() { #(#facts)* });
     let (attrs, vis, name, generics) = (&item.attrs, &item.vis, &item.ident, &item.generics);
     let (impl_generics, ty_generics, bounds) = generics.split_for_impl();
-    // Views are values; the attribute may be there already.
     let is_clone = attrs.iter().any(|a| a.path().is_ident("derive") && a.meta.to_token_stream().to_string().contains("Clone"));
     let derive = (!is_clone).then(|| quote!(#[derive(::core::clone::Clone)]));
     let doc = format!("Creates a [`struct@{name}`].");
@@ -328,7 +321,6 @@ fn take_kind(f: &mut syn::Field) -> Result<Kind> {
                 }
             }
         } else if a.path().is_ident("focus_state") || a.path().is_ident("accessibility_focus_state") {
-            // Its value says where the focus is; it cannot start anywhere.
             if !matches!(a.meta, syn::Meta::Path(_)) {
                 error = Some(syn::Error::new(a.span(), "a focus state has no initial value"));
             }

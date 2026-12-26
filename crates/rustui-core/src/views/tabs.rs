@@ -114,7 +114,6 @@ primitive!([C: View] Tab<C>, rows |this, to| {
     let badge = this.badge.map(|b| b.plain(&cx.env.locale));
     let section = cx.env.tab_section.clone();
     cx.tell_tab(TabItem { title, icon: this.icon, searches: this.searches, badge, section });
-    // Shown as one view, however many the content has.
     VStack(this.content).build(cx);
 });
 
@@ -278,19 +277,15 @@ component!([C: View] TabView<C>, |this, cx| {
     let items = (*cx.local(TabItems::default)).clone();
     let sink = items.clone();
     let folding = (*cx.local(|| Rc::new(Folding { folded: folded.binding(), home: Cell::new(0) }))).clone();
-    // iPads have the tabs at the top or at the side, where there is room.
     let up = cx.env.pad && cx.env.room.horizontal == UserInterfaceSizeClass::Regular;
-    // A folding iPhone has them beside the page.
     let beside = !up && cx.env.side_bars.is_some() && !cx.env.in_sheet;
     let adapts = up && cx.env.tab_view_style == TabViewStyle::SidebarAdaptable;
     let asked = cx.scope("sidebar", |cx| cx.state(None::<bool>));
     let wide = (*cx.local(|| Rc::new(Cell::new(true)))).clone();
     let side = adapts && asked.get().unwrap_or(wide.get());
-    // VoiceOver has to find every tab.
     let minimizes = !up && !beside && this.minimize == TabBarMinimizeBehavior::OnScrollDown && !cx.env.settings.voice_over;
     let folds = minimizes.then(|| folding.clone());
     let top = (*cx.local(|| Rc::new(TabTop::default()))).clone();
-    // Known once the tabs are built, which depend on it a little.
     let hidden = cx.local(|| Cell::new(false));
     let shows_bar = !hidden.get();
     items.1.take();
@@ -323,8 +318,6 @@ component!([C: View] TabView<C>, |this, cx| {
             }
         })
     };
-    // Each item exists in both colours, and once more without its title for
-    // when the bar is folded.
     let mut labels = items_of("items", false, true);
     labels.append(&mut items_of("selected items", true, true));
     labels.append(&mut items_of("icons", false, false));
@@ -422,7 +415,6 @@ impl Element for PagesEl {
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
         let scroll = &self.state.scroll;
         if scroll.viewport.replace(size.width) != size.width {
-            // Shows the same page at the new width.
             self.state.shown.set(None);
         }
         scroll.max.set(size.width * n.children.len().saturating_sub(1) as f64);
@@ -542,7 +534,6 @@ impl TabEl {
         let s = bar.measure(Proposal::UNSPECIFIED, cx);
         let rim = super::tab_bar::SIDE_RIM;
         let x = if around.x1 >= around.x0 { size.width + around.x1 - rim - s.width } else { rim - around.x0 };
-        // At the edge of the screen, where the keyboard covers it.
         bar.place(Point::new(x, size.height + around.y1 - rim - s.height), Proposal::UNSPECIFIED, cx);
         for a in accessory {
             let w = size.width - 2.0 * MARGIN;
@@ -561,7 +552,6 @@ impl TabEl {
         let (screens, rest) = n.children.split_at_mut(self.count);
         let Some((bar, rest)) = rest.split_first_mut() else { return };
         let p = Proposal::exact(screen);
-        // What is beside the sidebar goes on below it.
         cx.with_safe(Rect { x0: safe.x0 + start, ..safe }, |cx| {
             for c in screens {
                 let s = c.measure(p, cx);
@@ -588,7 +578,6 @@ impl TabEl {
 }
 impl Element for TabEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
-        // What is painted now registers itself.
         self.top.scroll.take();
         self.top.pages.take();
         if !self.up {
@@ -619,15 +608,12 @@ impl Element for TabEl {
             return self.place_beside(n, size, cx);
         }
         let around = cx.overflow(size, Edge::ALL);
-        // The keyboard covers the bar rather than raising it.
         let covered = if around.y1 > 0.0 { cx.keyboard } else { 0.0 };
         let inset = around.y1 - covered;
-        // Thin system bars fit beside the glass; tall ones need their own room.
         let margin = if inset > 40.0 { inset + 4.0 } else { MARGIN };
         let top = (size.height + around.y1 - margin - BAR).max(0.0);
         let (screens, rest) = n.children.split_at_mut(self.count);
         let Some((bar, accessory)) = rest.split_first_mut() else { return };
-        // Screens draw under the bar, but keep what matters above it.
         let clear = top - if accessory.is_empty() { 0.0 } else { ABOVE + FOLDED };
         let screen = Size::new(size.width, if self.hidden { size.height } else { clear.min(size.height) });
         let safe = if self.hidden { cx.safe } else { Rect { y1: cx.origin.y + screen.height, ..cx.safe } };
@@ -668,7 +654,6 @@ impl Element for TabEl {
     fn access(&self, n: &Node, cx: &mut AccessCx) {
         cx.screen(("tab", self.selected));
         if self.up {
-            // From the top to the bottom.
             let bars = (self.count..n.children.len()).filter(|i| self.child_visible(n, *i));
             return n.access_some(bars.chain([self.selected]), cx);
         }
@@ -688,7 +673,6 @@ pub(super) fn tab_icon(item: &TabItem) -> impl View + use<> {
     let badge = item.badge.clone().map(|b| {
         let text = Text(b.clone()).font(Font::system(13)).foreground_style(Color::WHITE).line_limit(1).padding((Edge::HORIZONTAL, 6.0));
         let pill = text.frame(Frame::new().min_width(20.33).height(20.33)).background(Capsule().fill(Color::RED)).fixed_size();
-        // It starts a little before the icon ends.
         let start = pill.offset(-4.5, -4.7).frame(Frame::new().width(0).alignment(Alignment::LEADING));
         start.accessibility_label("").accessibility_value(b)
     });
@@ -733,7 +717,6 @@ impl BarEl {
     fn cells(&self, room: f64) -> (f64, f64) {
         let gaps = self.choice.count.saturating_sub(1) as f64;
         let (step, pill) = (86.0, 94.0);
-        // A few items keep together; more spread over the width.
         if !self.wide && step * gaps + pill + 2.0 * RIM < room {
             return (step, pill);
         }
@@ -758,7 +741,6 @@ impl BarEl {
         let bar = Rect::from_origin_size(Point::ZERO, size);
         let at = self.slide.position();
         let chosen = at.round() as usize;
-        // Search leaves the bar as a drop of its own.
         let mut shapes = vec![mix(bar, home)];
         if let (Some(to), Some(i)) = (search, self.search) {
             let cell = Rect::from_origin_size((RIM + step * i as f64, RIM), (width, BAR - 2.0 * RIM));
@@ -790,7 +772,6 @@ impl BarEl {
                     cx.pop();
                 }
             };
-            // Titles fade first; icons travel to their buttons.
             let from = icon.frame.center();
             let by = target.map_or(Vec2::ZERO, |t| (t.center() - from) * f);
             show(cx, full, (1.0 - 2.5 * f).clamp(0.0, 1.0), by);
@@ -822,7 +803,6 @@ impl Element for BarEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let (f, away) = (cx.data[0], cx.data[1]);
         if away > 0.0 {
-            // It sinks, and is gone before it could be seen through the edge.
             if away < 1.0 {
                 cx.data[1] = 0.0;
                 cx.push_opacity(1.0 - away);
@@ -838,7 +818,6 @@ impl Element for BarEl {
         let (rtl, all) = (n.rtl, cx.size.width);
         let (at, lift) = self.slide.step(cx);
         let give = self.slide.give(cx, step, BAR - 2.0 * RIM, self.look.still);
-        // The whole bar swells while it is held.
         let c = cx.size.to_vec2() / 2.0;
         let grow = if self.look.still { 0.0 } else { 15.0 * lift };
         let swell = Affine::translate(c) * Affine::scale(1.0 + grow / cx.size.width.max(1.0)) * Affine::translate(-c);

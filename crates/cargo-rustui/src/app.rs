@@ -109,7 +109,6 @@ impl App {
             }
             for (key, value) in wants["info_plist"].as_object().into_iter().flatten() {
                 match (self.info_plist.get_mut(key), value) {
-                    // Several crates can add to a list. Otherwise the app decides.
                     (Some(Value::Array(have)), Value::Array(more)) => {
                         let new: Vec<Value> = more.iter().filter(|v| !have.contains(v)).cloned().collect();
                         have.extend(new);
@@ -157,7 +156,6 @@ fn used_crates<'a>(metadata: &'a Value, app: &str) -> Vec<&'a Value> {
     let mut open: Vec<&str> = own.into_iter().collect();
     while let Some(id) = open.pop() {
         for d in nodes.get(id).into_iter().flat_map(|n| array(&n["deps"])) {
-            // Not what only builds or tests it.
             let is_used = array(&d["dep_kinds"]).iter().any(|k| k["kind"].is_null());
             if let Some(id) = d["pkg"].as_str().filter(|_| is_used)
                 && found.insert(id)

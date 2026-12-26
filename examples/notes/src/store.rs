@@ -87,7 +87,6 @@ impl Notes {
     }
     pub fn delete(&self, id: &str) {
         self.all.update(|all| all.retain(|n| n.id != id));
-        // It may never have been saved.
         _ = fs::remove_file(self.folder.join(id));
     }
 }
@@ -98,7 +97,6 @@ fn read(folder: &PathBuf) -> io::Result<Vec<Note>> {
     for file in fs::read_dir(folder)? {
         let file = file?;
         let id = file.file_name().to_string_lossy().into_owned();
-        // Whatever else is there is not a note.
         if id.ends_with(".txt")
             && let Ok(text) = fs::read_to_string(file.path())
         {

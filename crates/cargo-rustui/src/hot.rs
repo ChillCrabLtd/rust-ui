@@ -37,7 +37,6 @@ pub fn run(app: &App, o: &Options, place: Place) -> Result<()> {
     let linker = Linker::find(place)?;
     let mut app = App::load(Some(&app.package))?;
     let mut number = 0u32;
-    // Each round is one run of the app.
     loop {
         let mut files = watch::newest(&app.dir);
         let mut code = Code::read(&app.dir);
@@ -52,14 +51,12 @@ pub fn run(app: &App, o: &Options, place: Place) -> Result<()> {
         loop {
             while watch::newest(&app.dir) == files {
                 std::thread::sleep(Duration::from_millis(30));
-                // The window was closed.
                 if let Some(Some(child)) = &mut running
                     && let Ok(Some(status)) = child.try_wait()
                 {
                     return if status.success() { Ok(()) } else { Err(format!("the app ended: {status}")) };
                 }
             }
-            // Editors often save several files at once.
             std::thread::sleep(Duration::from_millis(20));
             let started = Instant::now();
             let resources = files.2 != watch::newest(&app.dir).2;
@@ -76,7 +73,6 @@ pub fn run(app: &App, o: &Options, place: Place) -> Result<()> {
             number += 1;
             let result = library(&app, place, resources, number, &folder, &linker).and_then(|(file, symbol)| replace(&folder, number, &file, &symbol));
             if resources {
-                // That touched a file.
                 files = watch::newest(&app.dir);
             }
             match result {
@@ -131,7 +127,6 @@ pub fn keep_everything(c: &mut Command) {
 /// Returns that and the name of the function for the root view.
 fn library(app: &App, place: Place, resources: bool, number: u32, folder: &Path, linker: &Linker) -> std::result::Result<(PathBuf, String), Problem> {
     if resources {
-        // Cargo does not know about new files in there.
         watch::touch(&app.dir.join("src/lib.rs"));
     }
     let mut c = cargo();
@@ -144,14 +139,12 @@ fn library(app: &App, place: Place, resources: bool, number: u32, folder: &Path,
         return Err(Problem::Code);
     }
     let objects = artifact(&String::from_utf8_lossy(&out.stdout), app).ok_or(format!("{} is not built as an \"rlib\"", app.package))?;
-    // A new name each time, as a library that is loaded cannot be replaced.
     let library = folder.join(format!("{}-{number}.dylib", app.lib));
     let mut link = Command::new(&linker.program);
     link.args(&linker.args).args(["-dynamiclib", "-undefined", "dynamic_lookup", "-Wl,-all_load"]).arg(objects).arg("-o").arg(&library);
     capture(&mut link)?;
     let names = capture(Command::new(&linker.names).args(["-gU"]).arg(&library))?;
     let symbol = names.lines().filter_map(|l| l.split_whitespace().last()).find(|s| s.ends_with("__rustui_root"));
-    // dlsym adds the first underscore by itself.
     let symbol = symbol.and_then(|s| s.strip_prefix('_')).ok_or("src/lib.rs has no rustui::app!(..)".to_string())?;
     Ok((library, symbol.into()))
 }
@@ -181,7 +174,6 @@ impl Linker {
 
 /// Tells the app about the library, and waits until it uses it.
 fn replace(folder: &Path, number: u32, library: &Path, symbol: &str) -> std::result::Result<(), Problem> {
-    // Renamed, so that the app never sees half of it.
     let draft = folder.join("draft");
     write(&draft, &format!("{number}\n{}\n{symbol}\n", library.display()))?;
     std::fs::rename(&draft, folder.join("next")).map_err(|e| format!("the app cannot be told about it: {e}"))?;
@@ -220,7 +212,6 @@ impl Code {
                 if path.is_dir() {
                     folders.push(path);
                 } else if path.extension().is_some_and(|e| e == "rs") {
-                    // A file with a syntax error will not compile either.
                     let text = std::fs::read_to_string(&path).unwrap_or_default();
                     code.scan(&path, text.parse().unwrap_or_default());
                 }
@@ -243,7 +234,6 @@ impl Code {
             if let TokenTree::Group(g) = t {
                 self.scan(file, g.stream());
             }
-            // It may define types with names of its own.
             if word(i).is_some_and(|w| w == "macro_rules")
                 && let (Some(name), Some(TokenTree::Group(rules))) = (word(i + 2), tokens.get(i + 3))
                 && ["struct ", "enum "].iter().any(|w| rules.to_string().contains(w))
@@ -255,7 +245,6 @@ impl Code {
             let text = || tokens[i..end].iter().map(|t| t.to_string() + " ").collect::<String>();
             match kind.as_str() {
                 "struct" | "enum" | "union" | "type" => {
-                    // With the attributes and `pub` before it.
                     let is_before = |t: &&TokenTree| !is_end(t) && !matches!(t, TokenTree::Ident(i) if i == "mod" || i == "fn");
                     let start = i - tokens[..i].iter().rev().take_while(is_before).count();
                     let before: String = tokens[start..i].iter().map(|t| t.to_string() + " ").collect();
@@ -275,11 +264,9 @@ impl Code {
         if self.package != new.package {
             return Some("Cargo.toml has changed".into());
         }
-        // New types are fine, as there are no values of them yet.
         if let Some(((_, name), _)) = self.types.iter().find(|(key, text)| new.types.get(*key).is_some_and(|n| n != *text)) {
             return Some(format!("the fields of `{name}` have changed"));
         }
-        // `[f64; COUNT]`
         let all: BTreeSet<&str> = self.types.values().flat_map(|t| t.split(|c: char| !c.is_alphanumeric() && c != '_')).collect();
         let changed = self.constants.iter().find(|(name, text)| new.constants.get(*name) != Some(text) && all.contains(name.as_str()));
         changed.map(|(name, _)| format!("`{name}` has changed, and a type depends on it"))

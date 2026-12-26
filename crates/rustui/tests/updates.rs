@@ -108,7 +108,6 @@ fn a_child_changes_without_its_parent_or_siblings() {
         }
     }
     let mut h = show(Parent);
-    // The safe area is centred on 451.
     tap(&mut h, 201.0, 401.0);
     assert_eq!(update(&mut h), "a");
     tap(&mut h, 201.0, 501.0);
@@ -341,7 +340,6 @@ fn siblings_that_move_animate_when_only_a_child_ran() {
     assert_eq!(RAN.take(), ["grows"]);
     assert!((blue(&mut h, t + 0.5) - start - 50.0).abs() < 0.1);
     assert!((blue(&mut h, t + 1.1) - start - 100.0).abs() < 0.1);
-    // The animation was for that change alone.
     tall.set(false);
     assert_eq!(blue(&mut h, t + 2.0), start);
 }
@@ -361,7 +359,6 @@ fn equatable_compares_views_with_their_own_operator() {
     #[view]
     struct Rounded {
         value: f64,
-        // Not comparable, so the view would run whenever its parent does.
         format: std::rc::Rc<dyn Fn(f64) -> String>,
     }
     impl PartialEq for Rounded {
@@ -437,8 +434,6 @@ fn built_in_controls_run_nothing_that_did_not_change() {
     assert!(h.wants_keyboard());
     assert_eq!(update(&mut h), "", "moving the focus concerns the field alone");
 }
-
-// Models
 
 #[observable]
 #[derive(Default, Debug)]
@@ -590,8 +585,6 @@ fn bindings_lead_to_fields_of_plain_values_too() {
     tap(&mut h, 201.0, 700.0);
     assert_eq!(update(&mut h), "form1", "the bindings are the same as before");
 }
-
-// Values that go up and down the tree
 
 struct Density;
 impl EnvironmentKey for Density {

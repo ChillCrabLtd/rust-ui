@@ -13,7 +13,6 @@ use std::rc::Rc;
 
 /// The window of the app.
 pub fn key_window() -> Option<Retained<UIWindow>> {
-    // UIKit is only there on the main thread.
     main_thread();
     // SAFETY: these are properties of the app and of its window scene.
     unsafe {
@@ -45,7 +44,7 @@ pub fn present(controller: &UIViewController) {
 /// Keeps an object for as long as another one exists. UIKit does not keep
 /// delegates. The owner can have several.
 pub fn keep(owner: &AnyObject, kept: Retained<NSObject>) {
-    // OBJC_ASSOCIATION_RETAIN_NONATOMIC
+    /// OBJC_ASSOCIATION_RETAIN_NONATOMIC
     const RETAIN: usize = 1;
     let object = Retained::as_ptr(&kept);
     // SAFETY: both are live objects. The key is only an address, that of the object
@@ -238,7 +237,6 @@ impl<V: UIViewControllerRepresentable> NativeView for OfController<V> {
 }
 
 fn remove(view: &UIView) {
-    // A keyboard for something in it would stay.
     // SAFETY: a method of all views, on the main thread.
     let _: bool = unsafe { msg_send![view, endEditing: true] };
     view.removeFromSuperview();
@@ -250,7 +248,6 @@ fn measure(view: &UIView, offer: Proposal) -> Size {
     const HIGH: f32 = 750.0;
     let own = view.intrinsicContentSize();
     let side = |own: f64, offer: Option<f64>, axis: UILayoutConstraintAxis| {
-        // UIView.noIntrinsicMetric
         if own < 0.0 {
             return offer.unwrap_or(0.0);
         }

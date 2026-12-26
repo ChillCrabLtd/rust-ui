@@ -218,7 +218,6 @@ impl PaintCx<'_> {
 
     pub(crate) fn push_glass(&mut self, look: Look, shapes: Vec<GlassShape>, blend: f64) {
         let height = shapes.iter().map(|s| s.rect.width().min(s.rect.height())).fold(0.0, f64::max);
-        // Larger panes float higher.
         let mix = |t: f64, a: f64, b: f64| a + (b - a) * t.clamp(0.0, 1.0);
         let shadow = if height < 120.0 { mix((height - 62.0) / 58.0, 0.012, 0.055) } else { mix((height - 120.0) / 80.0, 0.055, 0.08) };
         if look.opaque {
@@ -291,7 +290,6 @@ fn emerge(pieces: &mut Vec<Piece>) -> VecDeque<(Affine, f64)> {
         if p.leaves
             && let Some((_, to, share)) = p.id.and_then(|id| arriving.iter().find(|a| a.0 == id))
         {
-            // The other one draws the glass for both.
             moves.push_back((Affine::translate((to.center() - own.center()) * *share), p.shown));
             p.shape.rect = Rect::ZERO;
         } else if let Some((_, from, round, _)) = p.id.filter(|_| !p.leaves).and_then(|id| leaving.iter().find(|l| l.0 == id)) {
@@ -318,12 +316,9 @@ impl Element for ContainerEl {
         if !matches!(cx.gathering, Gathering::Off) {
             return n.paint_children(cx);
         }
-        // The first pass only finds the glass, so that all of it can be drawn
-        // beneath all of the content.
         let mark = cx.scene.ops.len();
         let alpha = std::mem::replace(&mut cx.alpha, 1.0);
         cx.gathering = Gathering::On(Vec::new());
-        // With those that are on their way out.
         let paint = |cx: &mut PaintCx| {
             n.paint_children(cx);
             cx.leaving = true;
@@ -363,7 +358,6 @@ primitive!([V: View] GlassModified<V>, |this, cx| {
     let look = Look::new(this.glass, cx.env.look());
     let grey = this.glass.accent.then(|| super::controls::INACTIVE_GLASS.resolve(cx.env.look()));
     let id = cx.env.glass_id;
-    // It is for this piece, and not for one inside it.
     cx.with_env(|e| e.glass_id = None, |cx| this.content.element(GlassEl { look, grey, outline: this.outline, touch, id }).build(cx));
 });
 struct GlassEl {
@@ -495,7 +489,6 @@ pub(crate) fn lens(cx: &mut PaintCx, rect: Rect, lift: f64, prism: bool, content
 
 /// Paints everywhere except in a capsule.
 fn outside(cx: &mut PaintCx, capsule: Rect, paint: impl FnOnce(&mut PaintCx)) {
-    // The hole is wound the other way than what surrounds it.
     let mut path = cx.bounds().inflate(1000.0, 1000.0).to_path(0.1);
     path.extend(super::shapes::capsule(capsule).reverse_subpaths());
     cx.push_clip(path);
@@ -612,7 +605,6 @@ impl Slide {
     pub fn drag_to(&self, position: f64) {
         self.held.set(true);
         let mut t = self.at.get().unwrap_or(Tween::at(position));
-        // Follows closely, without jumping to a finger that starts elsewhere.
         t.retarget(position, Animation::spring(0.12, 1.0));
         self.at.set(Some(t));
         self.raise(true);
@@ -729,7 +721,6 @@ impl Choice {
                 None if flies => {
                     pressed.pressed.set(false);
                     pressed.release();
-                    // Goes back unless lifting the finger chose something.
                     pressed.refresh();
                 }
                 Some(p) => {
@@ -753,7 +744,6 @@ impl Choice {
                     ended.release();
                     ended.rest_at(nearest);
                     dragged(nearest as usize);
-                    // Returns to the selection if the choice was refused.
                     ended.refresh();
                 }),
             }),

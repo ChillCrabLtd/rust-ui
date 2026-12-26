@@ -101,7 +101,6 @@ pub(crate) fn paint_carried(cx: &mut PaintCx) {
     }
     let picture = c.picture.borrow();
     let Some((ops, place)) = &*picture else { return };
-    // Bigger as it comes loose, and see-through once it moves.
     let away = (Vec2::new(x, y).hypot() / 30.0).min(1.0);
     let scale = (1.0 + (0.12 - 0.05 * away) * lift) * (1.0 - 0.35 * dropped);
     let middle = place.center().to_vec2();
@@ -188,7 +187,6 @@ impl Element for DraggableEl {
                 holding.set(true);
             }
             if let Some(c) = CARRIED.with_borrow(Clone::clone) {
-                // The finger moves in the window, whatever becomes of the view.
                 c.by.set((Tween::at(v.translation.x), Tween::at(v.translation.y)));
                 c.finger.set(v.location);
                 c.point_at(c.find(v.location).map(|f| f.0));

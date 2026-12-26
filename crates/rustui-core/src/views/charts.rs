@@ -22,8 +22,6 @@ use std::cell::{Cell, RefCell};
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
 
-// Values
-
 /// A number, a moment or a name, with what it means: `.value("Day", sale.day)`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlottableValue {
@@ -108,8 +106,6 @@ impl Plottable for &str {
         None
     }
 }
-
-// Marks
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MarkKind {
@@ -398,8 +394,6 @@ primitive!([] ChartMark, |this, cx| {
     cx.tell_chart(move |_| sink.0.borrow_mut().push(this.clone()));
 });
 
-// Settings
-
 /// What modifiers around a chart ask for. Pairs are for the axes, x and y.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct ChartSettings {
@@ -438,8 +432,6 @@ impl ChartSelection {
         ChartSelection { set: Rc::new(set), same: Rc::new(same), source: Rc::new(binding) }
     }
 }
-
-// Scales
 
 /// The colours of different values, in this order.
 const COLORS: [Color; 7] = [Color::BLUE, Color::GREEN, Color::ORANGE, Color::PURPLE, Color::RED, Color::CYAN, Color::YELLOW];
@@ -524,7 +516,6 @@ impl Scale {
                 let step = round_step((b - a) / STEPS);
                 let (first, last) = ((a / step - 1e-6).ceil() as i64, (b / step + 1e-6).floor() as i64);
                 let digits = (-step.log10().floor()).max(0.0) as i32;
-                // Written with these digits, 0.30000000000000004 is 0.3.
                 let write = |v: f64| FormatStyle::NUMBER.fraction_length(0..=digits).format(v, locale);
                 (first..=last).take(50).map(|i| i as f64 * step).map(|v| (self.at(&PlotValue::Number(v)), write(v))).collect()
             }
@@ -568,8 +559,6 @@ fn moments(a: f64, b: f64, locale: &Locale) -> Vec<(f64, String)> {
     let days = (0..).map(day).take_while(|d| d.seconds() as f64 <= b).filter(|d| d.seconds() as f64 >= a);
     days.map(|d| (d.seconds() as f64, if months < 12 { d.short_month(locale) } else { d.year().to_string() })).collect()
 }
-
-// The chart
 
 /// Shows data as marks. In `ui!`:
 ///
@@ -662,7 +651,6 @@ impl ChartEl {
                 all.len() - 1
             })
         };
-        // Each different value gets the next colour, or the next symbol.
         let (mut groups, mut shapes, mut lines) = (Vec::new(), Vec::new(), Vec::new());
         let color_of = |i: usize, v: &PlotValue| {
             let own = settings.colors.iter().find(|c| *v == PlotValue::Name(c.0.clone()));
@@ -750,7 +738,6 @@ impl ChartEl {
                 *labels = self.scales[i].ticks(&self.locale).into_iter().map(|(at, t)| (at, self.write(&t, text))).collect();
             }
             plot.y1 -= if labels[0].is_empty() { 0.0 } else { line + 7.0 };
-            // Names are inside the plot, above their bars.
             if self.scales[1].count() == 0 {
                 plot.x1 -= labels[1].iter().map(|l| l.1.size.width + GAP).fold(0.0, f64::max);
             }
@@ -818,7 +805,6 @@ impl ChartEl {
         let columns = self.scales[0].count();
         if columns > 0 {
             (0..=columns).for_each(|i| down(cx, i as f64 / columns as f64));
-            // When there are too many names, some are left out.
             let widest = x.iter().map(|l| l.1.size.width).fold(0.0, f64::max);
             let every = ((widest + GAP) * columns as f64 / plot.width().max(1.0)).ceil().max(1.0) as usize;
             for (at, label) in x.iter().step_by(every) {
@@ -863,7 +849,6 @@ impl ChartEl {
             self.paint_line(first, connect(&points, mark.interpolation), 2.0, cx);
             for (at, i) in points.iter().zip(&own) {
                 let Some(symbol) = self.placed[*i].symbol else { continue };
-                // Rings, through which the line does not show.
                 cx.fill(symbol.path(*at, DOT / 2.0), solid(self.placed[*i].color));
                 if symbol != ChartSymbol::Cross {
                     cx.fill(symbol.path(*at, DOT / 2.0 - 2.0), solid(self.backdrop));
@@ -871,7 +856,6 @@ impl ChartEl {
             }
             return;
         }
-        // Areas go from left to right along the top, and back.
         own.sort_by(|a, b| places[*a].x0.total_cmp(&places[*b].x0));
         let top: Vec<Point> = own.iter().map(|i| on_plot(plot, places[*i].x1, places[*i].y1)).collect();
         let bottom: Vec<Point> = own.iter().rev().map(|i| on_plot(plot, places[*i].x0, places[*i].y0)).collect();
@@ -887,7 +871,6 @@ impl ChartEl {
             MarkKind::Bar => {
                 let r = self.bar(i, plot, place, around.line);
                 let radius = mark.corner_radius.unwrap_or(2.0).min(r.width().min(r.height()));
-                // Only the end is round, and only if nothing is on top.
                 let end = if placed.is_end { radius } else { 0.0 };
                 let back = if self.sideways { place.x1 < place.x0 } else { place.y1 < place.y0 };
                 let corners = match (self.sideways, back) {
@@ -967,7 +950,6 @@ fn place_marks(marks: &[ChartMark], placed: &mut [Placed], [x, y]: &[Scale; 2], 
     let mut turned = 0.0;
     let (across, along) = if sideways { (y, x) } else { (x, y) };
     let place_of = |m: &ChartMark| if sideways { &m.y } else { &m.x }.as_ref().map(|v| across.at(&v.value));
-    // Bars at numbers are as wide as the space between them allows.
     let mut places: Vec<f64> = marks.iter().filter(|m| m.kind == MarkKind::Bar).filter_map(place_of).collect();
     places.sort_by(f64::total_cmp);
     let nearest = places.windows(2).map(|w| w[1] - w[0]).filter(|d| *d > 1e-9).fold(0.2, f64::min);
@@ -980,7 +962,6 @@ fn place_marks(marks: &[ChartMark], placed: &mut [Placed], [x, y]: &[Scale; 2], 
     }
     for (m, p) in marks.iter().zip(placed) {
         let at = |scale: &Scale, v: &Option<PlottableValue>, or: f64| {
-            // Names beside the chart go from top to bottom.
             let place = |v| if std::ptr::eq(scale, y) && scale.count() > 0 { 1.0 - scale.at(v) } else { scale.at(v) };
             v.as_ref().map_or(or, |v| place(&v.value))
         };
@@ -1008,7 +989,6 @@ fn place_marks(marks: &[ChartMark], placed: &mut [Placed], [x, y]: &[Scale; 2], 
             }
             MarkKind::Rule => {
                 let (x0, y0) = (at(x, &m.x, 0.0), at(y, &m.y, 0.0));
-                // Without another end it goes all the way.
                 Place { x0, y0, x1: at(x, &m.x_end, if m.x.is_some() { x0 } else { 1.0 }), y1: at(y, &m.y_end, if m.y.is_some() { y0 } else { 1.0 }) }
             }
             MarkKind::Line | MarkKind::Point => {
@@ -1025,7 +1005,6 @@ fn connect(points: &[Point], method: InterpolationMethod) -> BezPath {
     let Some(&first) = points.first() else { return path };
     path.move_to(first);
     let last = points.len() - 1;
-    // How steep the curve is at a point, for a curve without new peaks.
     let steepness = |i: usize| {
         let between = |a: Point, b: Point| if (b.x - a.x).abs() < 1e-9 { 0.0 } else { (b.y - a.y) / (b.x - a.x) };
         match i {
@@ -1079,8 +1058,6 @@ fn sector(area: Rect, place: Place, m: &ChartMark) -> Option<BezPath> {
         let hole = kurbo::Circle::new(c, inner).to_path(0.05).reverse_subpaths();
         return Some(kurbo::Circle::new(c, outer).to_path(0.05).into_iter().chain(hole).collect());
     }
-    // The space beside a slice is as wide at the middle as at the edge, which
-    // cuts off its tip.
     let inset = m.angular_inset;
     let inner = inner.max(if inset > 0.0 { inset / (sweep.min(TAU / 2.0) / 2.0).sin() } else { 0.0 });
     let gap = |r: f64| if r > 0.0 { (inset / r).clamp(0.0, 1.0).asin() } else { 0.0 };
@@ -1128,7 +1105,6 @@ impl Element for ChartEl {
             let (left, top) = (r.width() - s.width, r.height() - s.height);
             let at = match m.kind {
                 MarkKind::Sector => r.center() - s.to_vec2() / 2.0,
-                // Above or below, and otherwise to one side.
                 _ if p.1 != 0.5 => Point::new(r.x0 + left * a.0, if p.1 < 0.5 { r.y0 - s.height } else { r.y1 }),
                 _ if p.0 != 0.5 => Point::new(if p.0 < 0.5 { r.x0 - s.width - GAP } else { r.x1 + GAP }, r.y0 + top * a.1),
                 _ => Point::new(r.x0 + left * a.0, r.y0 + top * a.1),
@@ -1157,7 +1133,6 @@ impl Element for ChartEl {
                 self.paint_text(&text, size.width - text.size.width, 0.0, cx);
             }
         }
-        // In the order of the data. A line is where its first point is.
         let mut done: Vec<usize> = Vec::new();
         for (i, (m, p)) in self.marks.iter().zip(&self.placed).enumerate() {
             let Some(place) = places.get(i) else { return };

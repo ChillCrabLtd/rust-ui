@@ -24,7 +24,6 @@ impl Preview {
     /// new versions replace the old ones.
     pub fn all() -> Vec<&'static Preview> {
         let mut all: Vec<&Preview> = Vec::new();
-        // The newest come first.
         for p in crate::resource::inventory::iter::<Preview> {
             if !all.iter().any(|a| (a.name, a.file) == (p.name, p.file)) {
                 all.push(p);

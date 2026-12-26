@@ -183,7 +183,7 @@ pub fn ui(input: TokenStream) -> TokenStream {
 /// | `fonts/Pacifico.ttf` | `.font(.custom("Pacifico", size: 20))` |
 /// | `colors.toml`: `brand = { light = "#FF6600", dark = "#0066FF" }` | `.foregroundStyle(.brand)`, `Color(.brand)` |
 /// | `strings/en.toml`: `greeting = "Hello"` | `Text(.greeting)` |
-/// | `strings/vi.toml`: `"Hello {name}" = "Chào {name}"` | `Text("Hello {name}")` |
+/// | `strings/en-US.toml`: `"Hello {name}" = "Hi {name}"` | `Text("Hello {name}")` |
 ///
 /// Images and colours follow light and dark appearance, and strings follow the
 /// language, without any code. A text that depends on a number has a form for

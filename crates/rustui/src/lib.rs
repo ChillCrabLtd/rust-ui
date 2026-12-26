@@ -79,7 +79,6 @@ pub use rustui_shell as shell;
 
 pub mod system;
 
-// Lets the macros refer to this crate as `::rustui` from its own code.
 extern crate self as rustui;
 #[cfg(debug_assertions)]
 #[doc(hidden)]

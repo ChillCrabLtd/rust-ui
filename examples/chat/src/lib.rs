@@ -12,7 +12,7 @@ rustui::resources!();
 /// The conversations, with one of them beside the list or on a page of its own.
 #[view]
 pub struct App {
-    #[state_object(Chats::new(&Locale::current()))]
+    #[state_object(Chats::of_friends())]
     chats: Chats,
     #[state]
     chosen: Option<usize>,
@@ -110,7 +110,6 @@ impl View for ChatPage {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     Composer { |text|
                         self.chat.send(text);
-                        // Wherever the reader was.
                         self.position.update(|p| p.scroll_to_edge(Edge::BOTTOM));
                     }
                 }

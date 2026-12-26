@@ -125,7 +125,6 @@ fn modifiers_name_their_view_once() {
     }
     assert!(wrong.is_empty(), "these name their view more than once: {wrong:?}");
 
-    // Those without `self` in their type are animators, which make their views later.
     tried.extend(["phase_animator", "keyframe_animator"]);
     let sources = [
         (include_str!("../../rustui-core/src/views/modifiers.rs"), "pub trait ViewExt"),

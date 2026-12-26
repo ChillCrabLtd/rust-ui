@@ -204,7 +204,7 @@ mod ios {
             if let Some(filter) = filter.as_ref().and_then(filter_object) {
                 let _: () = msg_send![&*settings, setFilter: &*filter];
             }
-            // The file as it is, instead of a JPEG made of it, which takes longer.
+            /// The file as it is, instead of a JPEG made of it, which takes longer.
             const CURRENT: isize = 1;
             let _: () = msg_send![&*settings, setPreferredAssetRepresentationMode: CURRENT];
             let picker: *mut AnyObject = msg_send![class!(PHPickerViewController), alloc];
@@ -281,7 +281,6 @@ mod ios {
         let folder = super::super::temporary_directory();
         let waiting = with_checked_continuation(|done| {
             let answer = RcBlock::new(move |url: *mut NSURL, error: *mut AnyObject| {
-                // The file is gone when this returns.
                 // SAFETY: called with an address or an error.
                 let file = unsafe { url.as_ref().and_then(|u| u.path()).ok_or_else(|| reason(error).unwrap_or_default()) };
                 done.resume(file.and_then(|f| {

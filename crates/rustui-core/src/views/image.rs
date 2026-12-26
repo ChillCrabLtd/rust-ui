@@ -134,7 +134,7 @@ impl Image {
     /// The same, and does all of the work in the background, for photos that only
     /// the system can read.
     pub async fn decoded(bytes: Vec<u8>) -> Result<Self, String> {
-        // About the width of a phone; more is decoded when it is shown larger.
+        /// About the width of a phone; more is decoded when it is shown larger.
         const GUESS: u32 = 1536;
         let bytes: std::sync::Arc<[u8]> = bytes.into();
         let data = bytes.clone();
@@ -205,7 +205,6 @@ impl Image {
                 let label = resource::spoken(&icon_words(name), &env.locale, &[]);
                 let (w, h) = icon.map_or((100.0, 100.0), |(_, s)| (s.frame.0 * scale, s.frame.1 * scale));
                 let outlines = icon.map(|(i, s)| i.outline(s, font.weight.0, scale)).into_iter().map(|o| (o, 1.0)).collect();
-                // Larger ones are not higher above the letters.
                 let base = icon.map_or(80.0, |(_, s)| s.base + s.frame.1 * (scale - 1.0) / 2.0);
                 let pixels = |v: f64| (v * font.size * 0.03 - 1e-6).ceil() / 3.0;
                 let kind = ArtKind::Icon(outlines, Size::new(w, h));
@@ -309,7 +308,6 @@ impl Art {
                     cx.fill(path.clone(), brush.clone());
                 }
             }),
-            // The colour, where the picture is.
             ArtKind::Picture(_) if self.template => {
                 let below = std::mem::take(&mut cx.scene.ops);
                 self.paint_picture(rect, moves, cx);
@@ -362,7 +360,6 @@ impl Image {
         let art = self.art(env, env.resolved_font());
         let fill = env.foreground.clone().filter(|f| f.first_color().is_some()).unwrap_or(Color::PRIMARY.into());
         let paint = Paint::new(&fill, env.look());
-        // As large as the letters around it.
         let redacted = env.is_redacted().then(|| (fill.first_color().unwrap_or(Color::PRIMARY).resolve(env.look()), env.resolved_font().size));
         Rc::new(ArtEl { art, resizable: self.resizable, speaks: !self.decorative, moves: !env.settings.reduce_motion, paint, redacted })
     }
@@ -411,7 +408,6 @@ impl Element for ArtEl {
         let own = self.art.size;
         match (p.width, p.height) {
             _ if !self.resizable => own,
-            // Icons keep their proportions.
             (Some(w), Some(h)) if self.art.is_icon() => own * (w / own.width).min(h / own.height),
             (Some(w), None) if self.art.is_icon() => own * (w / own.width),
             (None, Some(h)) if self.art.is_icon() => own * (h / own.height),
@@ -473,7 +469,6 @@ impl Icon {
         let make = || {
             let mut path = BezPath::from_svg(self.fill).expect("icon data is valid");
             let mut line = BezPath::from_svg(self.stroke).expect("icon data is valid");
-            // Lines stay as thick as they are when what they draw gets larger.
             let thick = |weight| picture::line_width(weight) * 100.0 / (24.0 / 1.18);
             let place = self.fit(size, thick(400), scale);
             path.apply_affine(place);
@@ -491,7 +486,6 @@ impl Icon {
         let bounds = |data: &str| (!data.is_empty()).then(|| BezPath::from_svg(data).expect("icon data is valid").bounding_box());
         let (line, fill) = (bounds(self.stroke), bounds(self.fill));
         let half = thick / 2.0;
-        // Along one axis: how much larger, and how far to move.
         let along = |line: Option<(f64, f64)>, fill: Option<(f64, f64)>, start: f64, length: f64| {
             let ends = |by: f64| {
                 let line = line.map(|(a, b)| (a * by - half, b * by + half));
@@ -504,7 +498,6 @@ impl Icon {
                 let (a, b) = ends(mid);
                 if b - a < length { low = mid } else { high = mid }
             }
-            // A line has no width to make larger.
             let by = if ends(40.0).1 - ends(40.0).0 < length { 100.0 / 24.0 } else { low };
             let (a, b) = ends(by);
             (by, start + length / 2.0 - (a + b) / 2.0)
@@ -746,7 +739,6 @@ struct LabelView<T> {
 }
 primitive!([T: View] LabelView<T>, |this, cx| {
     use super::{Frame, HStack, VStack};
-    // The title says it all.
     let (icon, in_swipe) = match this.icon {
         LabelIcon::Symbol(name) => {
             let filled = Image::symbol(filled(&name));
@@ -759,7 +751,6 @@ primitive!([T: View] LabelView<T>, |this, cx| {
     match (&cx.env.rows, style) {
         (_, LabelStyle::Custom(make)) => make.0(LabelStyleConfiguration { title: AnyView::new(this.title), icon: AnyView::new(icon) }).build(cx),
         (_, LabelStyle::TitleOnly) => this.title.build(cx),
-        // Icons share a column.
         (Rows::Menu(_), _) => HStack((icon.frame(Frame::new().width(24)), this.title)).spacing(12.0).build(cx),
         (Rows::Palette(_), _) => {
             let title = this.title.font(Font::CAPTION.weight(FontWeight::MEDIUM)).line_limit(1);
@@ -768,12 +759,10 @@ primitive!([T: View] LabelView<T>, |this, cx| {
         (Rows::Swipe(_), _) => super::rows::swipe_label(in_swipe, this.title, cx),
         (_, LabelStyle::IconOnly) => icon.overlay(super::ZStack(this.title).element(Unseen)).build(cx),
         (_, LabelStyle::Automatic) if cx.env.in_bar => {
-            // Alone on its glass, an icon makes a circle.
             let tight = matches!(cx.env.button_style, super::ButtonStyle::Glass | super::ButtonStyle::GlassProminent);
             let icon = icon.overlay(super::ZStack(this.title).element(Unseen));
             icon.padding((Edge::HORIZONTAL, if tight { -8.0 } else { 0.0 })).build(cx)
         }
-        // Rows of a list have a column for icons too.
         _ if cx.env.in_list => {
             let color = cx.env.foreground.clone().unwrap_or(cx.env.tint.into());
             HStack((icon.image_scale(ImageScale::Large).foreground_style(color).frame(Frame::new().width(24).height(0)), this.title)).spacing(16.0).build(cx)

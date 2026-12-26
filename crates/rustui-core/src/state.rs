@@ -125,7 +125,6 @@ impl Readers {
     }
     fn changed(&self) {
         self.0.borrow().iter().for_each(|s| s.mark(Mark::Build));
-        // Paint may read the value too, and is not tracked.
         request_repaint();
     }
     pub fn forget(&self, scope: Scope) {
@@ -182,7 +181,6 @@ impl<T> Tracked<T> {
     /// that is equal.
     fn replace(&self, value: T) {
         let equal = self.same.is_some_and(|same| same(&self.value.borrow(), &value));
-        // The old value is dropped after the update, as it may touch others.
         let _old = self.value.replace(value);
         if !equal {
             self.readers.changed();
@@ -270,7 +268,6 @@ impl<T: 'static> StateObject<T> {
         StateObject { make: Rc::new(make), value: None }
     }
     pub(crate) fn connect(&mut self, storage: impl FnOnce(&dyn Fn() -> T) -> Rc<T>) {
-        // What the model reads to set itself up is not read by the view.
         self.value = Some(untracked(|| storage(&*self.make)));
     }
 }
@@ -309,8 +306,6 @@ fn alloc(value: Rc<dyn Any>) -> SlotId {
 }
 
 pub(crate) fn release(id: SlotId) {
-    // The value is dropped outside the borrow: its destructor may touch state.
-    // At the end of a thread all of it may be gone already.
     let _dropped = ARENA.try_with(|a| {
         let a = &mut *a.borrow_mut();
         let slot = a.slots.get_mut(id.index as usize)?;
@@ -489,15 +484,12 @@ impl<T: 'static> State<T> {
     /// from the current value the first time that identity appears.
     pub(crate) fn connect(&mut self, storage: &mut Vec<SlotId>, index: usize) {
         match storage.get(index) {
-            // New code may have another type in this place.
             #[cfg(debug_assertions)]
             Some(existing) if lookup(*existing).is_some_and(|v| !v.is::<Tracked<T>>()) => {
                 claim(self.id);
                 release(std::mem::replace(&mut storage[index], self.id));
             }
             Some(existing) => {
-                // The freshly constructed initial value is discarded, unless
-                // the handle was created outside a body and is still shared.
                 self.id = *existing;
             }
             None => {
@@ -638,7 +630,6 @@ impl<T: 'static> Binding<T> {
     }
     /// Derives a binding to part of the value, like `$model.name`.
     pub fn project<U: 'static, G: Fn(&T) -> U + 'static, S: Fn(&mut T, U) + 'static>(&self, get: G, set: S) -> Binding<U> {
-        // Closures that capture nothing are told apart by their types.
         let known = size_of::<G>() == 0 && size_of::<S>() == 0;
         let source = self.source.filter(|_| known).map(|s| fingerprint(&(s, TypeId::of::<G>(), TypeId::of::<S>())));
         let (read, write) = (self.clone(), self.clone());

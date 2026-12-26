@@ -74,13 +74,11 @@ impl Host {
                 let element = if n.label.is_empty() { &n.identifier } else { &n.label }.clone();
                 issues.push(AccessibilityIssue { audit_type, element, frame: n.frame, description });
             };
-            // A value can say it all, such as "Page 1 of 3", but a number does not.
             let speaks = |text: &str| text.chars().any(char::is_alphabetic);
             if n.label.trim().is_empty() && (n.value.is_empty() || used && n.field.is_none() && !speaks(&n.value) || n.field.is_some()) {
                 report(AccessibilityAuditType::SufficientElementDescription, "it has no label".into());
             }
             let (w, h) = (n.frame.width(), n.frame.height());
-            // Text to type in is as high as its line, with the row around it.
             if used && n.field.is_none() && !n.traits.contains(AccessibilityTraits::IS_DISABLED) && w.min(h) < SMALLEST_TARGET - 0.01 {
                 report(AccessibilityAuditType::HitRegion, format!("fingers need {SMALLEST_TARGET} points, and better 44"));
             }
@@ -107,7 +105,6 @@ impl Host {
             if element.is_some_and(|e| e.traits.contains(AccessibilityTraits::IS_DISABLED)) || bars.iter().any(|b| b.contains(line.center())) {
                 continue;
             }
-            // Of a wheel only the row in the middle counts.
             if element.is_some_and(|e| e.is_adjustable() && (line.center().y - e.point.unwrap_or(e.frame.center()).y).abs() > line.height()) {
                 continue;
             }
@@ -115,7 +112,6 @@ impl Host {
             let ratios = places.into_iter().filter(|p| window.contains(*p)).filter_map(|p| contrast(&ops, i, *color, p));
             let Some(ratio) = ratios.reduce(f32::min) else { continue };
             let needed = if run.size >= 18.0 { CONTRAST_OF_LARGE_TEXT } else { CONTRAST };
-            // As exact as it is reported.
             let ratio = (ratio * 10.0).round() / 10.0;
             if ratio >= needed {
                 continue;
@@ -123,7 +119,6 @@ impl Host {
             let (name, frame) = element.map_or((String::new(), line), |e| (e.label.clone(), e.frame));
             let description = format!("its contrast is {ratio:.1} to 1, and has to be {needed}");
             let issue = AccessibilityIssue { audit_type: AccessibilityAuditType::Contrast, element: name, frame, description };
-            // The worst of an element stands for the rest.
             match out.iter_mut().find(|(_, other)| other.frame == frame) {
                 Some(other) if other.0 > ratio => *other = (ratio, issue),
                 Some(_) => {}
@@ -216,7 +211,6 @@ impl Canvas {
                 self.color = mix(self.color, material.over(self.color), opacity);
             }
             DrawOp::Group { content, .. } => {
-                // What effects make of colours is not known.
                 let mut inside = Canvas { color: self.color, layers: vec![(true, 1.0)], known: true };
                 content.iter().for_each(|op| inside.draw(op, at));
                 self.known &= inside.known && inside.color == self.color;
@@ -285,7 +279,6 @@ mod tests {
     fn contrast_is_that_of_wcag() {
         let ratio = |a: [f32; 3], b: [f32; 3]| (luminance(a) + 0.05) / (luminance(b) + 0.05);
         assert!((ratio([1.0; 3], [0.0; 3]) - 21.0).abs() < 0.01);
-        // #767676 is the lightest grey that is enough on white.
         assert!((ratio([1.0; 3], [118.0 / 255.0; 3]) - 4.54).abs() < 0.01);
     }
 
@@ -322,7 +315,6 @@ mod tests {
             VStack((
                 text("Black", Color::BLACK),
                 text("Pale", Color::hex(0xBBBBBB)),
-                // Enough only with more contrast.
                 text("Secondary", Color::SECONDARY),
                 text("Large", Color::hex(0x8A8A8A)).font(Font::TITLE),
                 text("On black", Color::hex(0xBBBBBB)).padding(8).background(Capsule().fill(Color::BLACK)),

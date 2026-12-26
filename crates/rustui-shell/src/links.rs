@@ -10,7 +10,6 @@ use rustui_core::platform::ShareItem;
 
 /// An NSURL, or `None` for text that is not an address.
 fn address(text: &str) -> Option<Retained<AnyObject>> {
-    // The system would encode spaces, and make an address of "Note: buy milk".
     if !text.contains(':') || text.contains(char::is_whitespace) {
         return None;
     }

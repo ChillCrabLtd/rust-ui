@@ -39,7 +39,6 @@ impl View for Basket {
                     Button("Take {item.name}") { self.last = Some(item) }
                 }
                 for (i, item) in self.items.get().into_iter().enumerate() {
-                    // The name is gone by the time that the action is made.
                     Text(item.name)
                     Button("Number {i}") { self.last = Some(Item { name: (item.price + pair(i).1).to_string(), price: 0 }) }
                 }
@@ -111,7 +110,6 @@ fn a_selection_made_in_code_leads_to_the_next_column() {
 #[test]
 fn holding_a_row_beside_its_text_opens_its_menu() {
     let mut app = TestApp::new(Folders);
-    // The middle of the row, which is empty.
     app.long_press("Folder 2", 1.0);
     app.tap("Open 2");
     assert!(app.shows("Inside 2"));
@@ -161,7 +159,6 @@ impl View for Offline {
                 Text("One")
                 Text("Two")
             }
-            // Items that are borrowed for as long as it takes to go through them.
             ForEach(names.iter().cloned().enumerate(), id: |(i, _)| *i) { |(i, name)| Text("{name}{i}") }
             if self.offline.get() {
                 ContentUnavailableView {
@@ -204,7 +201,6 @@ fn bars_look_like_the_page_behind_them() {
     let mut app = TestApp::new(page);
     app.scroll(Edge::BOTTOM);
     let (width, _, pixels) = app.pixels();
-    // Beside the clock, where the bar covers what has been scrolled away.
     let at = (20 * width as usize + 20) * 4;
     let [r, g, b, _] = pixels[at..at + 4] else { unreachable!() };
     assert!(r > 200 && g < 120 && b < 120, "{:?}", (r, g, b));

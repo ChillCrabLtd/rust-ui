@@ -114,7 +114,6 @@ impl Element for DescribedEl {
             _ => {}
         }
         let mut parts = cx.collect(|cx| n.access_children(cx));
-        // Shapes and the like are nothing until something is said about them.
         if parts.is_empty() {
             parts.push(cx.element(n));
         }
@@ -244,7 +243,6 @@ pub(crate) struct LabeledEl {
 }
 impl Element for LabeledEl {
     fn access(&self, n: &Node, cx: &mut AccessCx) {
-        // The control is the last view of the row.
         let row = &n.children[0];
         let Some(control) = row.children.len().checked_sub(1) else { return };
         let mut gather = |parts: std::ops::Range<usize>| {

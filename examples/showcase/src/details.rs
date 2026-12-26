@@ -4,8 +4,6 @@
 use crate::app_resources::*;
 use rustui::prelude::*;
 
-// Lists
-
 /// Rows as cards of their own, sections closer together, and a background.
 #[view]
 pub struct RowSpacing {
@@ -60,7 +58,7 @@ impl View for Placeholders {
         ui! {
             List {
                 Section("Loading", footer: "Texts and pictures become shapes that are as large.") {
-                    ForEach([("Lan", "Photos from the trip"), ("Minh", "Lunch on Friday?"), ("Hoa", "The new design")], id: |m| m.0) { |(name, subject)|
+                    ForEach([("Laura", "Photos from the trip"), ("Martin", "Lunch on Friday?"), ("Grace", "The new design")], id: |m| m.0) { |(name, subject)|
                         Contact(name, subject)
                     }
                     .redacted(reason: if self.loading.get() { .placeholder } else { [] })
@@ -69,7 +67,7 @@ impl View for Placeholders {
                 Section("Private", footer: "Only what is marked as private is hidden.") {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Balance").foregroundStyle(.secondary)
-                        Text("12 345 678 đ").font(.title.bold()).privacySensitive()
+                        Text("$12,345,678").font(.title.bold()).privacySensitive()
                     }
                     .redacted(reason: if self.private.get() { .privacy } else { [] })
                     Toggle("Somebody is looking", isOn: $private)
@@ -104,8 +102,6 @@ impl View for Contact {
         }
     }
 }
-
-// Scrolling
 
 /// Cards that leave at the edge of the screen, and bars that content goes under.
 #[view]
@@ -220,8 +216,6 @@ impl View for Telling {
     }
 }
 
-// Layers
-
 /// A hand of cards: the one that is tapped comes to the front.
 #[view]
 pub struct InFront {
@@ -316,8 +310,6 @@ impl View for MovingIcons {
     }
 }
 
-// Bars
-
 /// A second line under the title, a menu that the title opens, and a coloured bar.
 #[view]
 pub struct DressedBar {
@@ -362,8 +354,6 @@ impl View for DressedBar {
         }
     }
 }
-
-// Attached keyboards and trackpads
 
 #[view]
 pub struct Keyboards {

@@ -180,7 +180,6 @@ impl View for Editor {
                 }
                 .frame(width: 100, height: 50)
                 Button {
-                    // The same fields again: closures must not steal them.
                     if self.count == 30 { self.name = self.title.clone() }
                     withAnimation(.linear(duration: 0.1)) { self.open = !self.open.get() }
                 } label: {
@@ -210,7 +209,6 @@ impl View for Child {
 fn property_wrappers_connect_actions_to_text() {
     let total = State::new(0);
     let mut h = show(move || Editor("T", total));
-    // The stack is centred between the safe areas: 50 + 50 + 22 + 22 tall.
     let top = 62.0 + (874.0 - 62.0 - 34.0 - 144.0) / 2.0;
     let mut t = 10.0;
     let mut press = |h: &mut Host, y: f64| {
@@ -389,7 +387,6 @@ fn views_of_an_app_have_labels_too() {
     #[view]
     struct Pair<T: std::fmt::Display + Clone + 'static> {
         first_name: String,
-        // As some of RustUI's own views have.
         spacing: T,
     }
     impl<T: std::fmt::Display + Clone + 'static> View for Pair<T> {
