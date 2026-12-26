@@ -85,6 +85,6 @@ fn remember(token: &str) -> Result<(), String> {
 }
 ```
 
-Files are plain `std::fs`. [The notes app](../../examples/notes) keeps each note in a file, and saves when typing pauses and when the app goes to the background.
+Files are plain `std::fs`. [The notes app](https://github.com/ChillCrabLtd/rust-ui/tree/main/examples/notes) keeps each note in a file, and saves when typing pauses and when the app goes to the background.
 
 `#[app_storage]` also takes a type of your own that implements `AppStorageValue`. On Android these values are forgotten when the app ends, for now.

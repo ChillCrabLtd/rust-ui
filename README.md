@@ -3,12 +3,12 @@
 Build iOS and Android apps from one Rust codebase, with syntax in the style of SwiftUI and the same interface on both platforms.
 
 <p>
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/app-notes-dark.png"><img src="docs/pictures/app-notes.png" width="200" alt="A list of notes"></picture>
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/app-news-dark.png"><img src="docs/pictures/app-news.png" width="200" alt="Articles with pictures"></picture>
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/app-chat-dark.png"><img src="docs/pictures/app-chat.png" width="200" alt="A chat"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/src/pictures/app-notes-dark.png"><img src="docs/src/pictures/app-notes.png" width="200" alt="A list of notes"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/src/pictures/app-news-dark.png"><img src="docs/src/pictures/app-news.png" width="200" alt="Articles with pictures"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/src/pictures/app-chat-dark.png"><img src="docs/src/pictures/app-chat.png" width="200" alt="A chat"></picture>
 </p>
 
-[Guides](docs/guide/README.md) · [Components in pictures](docs/components.md) · [RustUI for people who know SwiftUI](docs/swiftui.md) · [Example apps](examples)
+[Guides](https://chillcrabltd.github.io/rust-ui/) · [Components in pictures](https://chillcrabltd.github.io/rust-ui/components.html) · [RustUI for people who know SwiftUI](https://chillcrabltd.github.io/rust-ui/swiftui.html) · [Example apps](examples)
 
 ## Why RustUI
 
@@ -65,7 +65,7 @@ cargo rustui ios --hot           # in an iOS simulator
 cargo rustui android             # on a connected device or emulator
 ```
 
-With `--hot`, what you save shows up in the running app in about a second, and the app keeps its state, its pages and its scroll positions. It needs a Mac; `--watch` works everywhere, and starts the app again. There is no Xcode or Gradle project to maintain: the name, the icon and permissions are in [`Cargo.toml`](docs/guide/shipping.md).
+With `--hot`, what you save shows up in the running app in about a second, and the app keeps its state, its pages and its scroll positions. It needs a Mac; `--watch` works everywhere, and starts the app again. There is no Xcode or Gradle project to maintain: the name, the icon and permissions are in [`Cargo.toml`](https://chillcrabltd.github.io/rust-ui/guide/shipping.html).
 
 | Platform | Needs |
 | --- | --- |
@@ -73,12 +73,12 @@ With `--hot`, what you save shows up in the running app in about a second, and t
 | iOS simulator | Xcode, `rustup target add aarch64-apple-ios-sim` |
 | Android | SDK, NDK and build tools, a JDK, `rustup target add aarch64-linux-android` |
 
-The [first guide](docs/guide/start.md) goes on from here. Some of what the others are about:
+The [first guide](https://chillcrabltd.github.io/rust-ui/guide/start.html) goes on from here. Some of what the others are about:
 
-- [Resources](docs/guide/resources.md): put pictures, colours, icons, fonts and translations into a folder, and use them as `Image(.logo)`, `.foregroundStyle(.brand)` and `Text(.greeting)`. The compiler checks the names, and light mode, dark mode and languages need no code.
-- [Testing](docs/guide/testing.md): `app.tap("New note")`, `app.type_text("Milk")`, `assert!(app.shows("1 note"))`, without a window. `cargo rustui preview` and `snapshot` draw screens into files, for you or for CI.
-- [Network and storage](docs/guide/network.md): requests, pictures, files, settings and secrets.
-- [Calling iOS from Rust](docs/native.md): functions of the system, and views of UIKit between your own.
+- [Resources](https://chillcrabltd.github.io/rust-ui/guide/resources.html): put pictures, colours, icons, fonts and translations into a folder, and use them as `Image(.logo)`, `.foregroundStyle(.brand)` and `Text(.greeting)`. The compiler checks the names, and light mode, dark mode and languages need no code.
+- [Testing](https://chillcrabltd.github.io/rust-ui/guide/testing.html): `app.tap("New note")`, `app.type_text("Milk")`, `assert!(app.shows("1 note"))`, without a window. `cargo rustui preview` and `snapshot` draw screens into files, for you or for CI.
+- [Network and storage](https://chillcrabltd.github.io/rust-ui/guide/network.html): requests, pictures, files, settings and secrets.
+- [Calling iOS from Rust](https://chillcrabltd.github.io/rust-ui/native.html): functions of the system, and views of UIKit between your own.
 
 ### Crates
 

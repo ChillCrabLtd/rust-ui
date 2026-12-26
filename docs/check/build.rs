@@ -17,10 +17,11 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 fn main() {
-    let docs = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).parent().unwrap().to_path_buf();
+    let docs = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).parent().unwrap().join("src");
     let folder = docs.join("guide");
     let mut files: Vec<PathBuf> = fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "md")).collect();
     files.push(docs.join("components.md"));
+    files.push(docs.join("index.md"));
     files.push(docs.join("swiftui.md"));
     files.sort();
     let mut out = String::new();
@@ -36,7 +37,7 @@ fn main() {
                 None if line.trim() == "```rust" => block = Some((i + 2, String::new())),
                 None if line.starts_with("<!--") => hint = Some(line.trim_start_matches("<!--").trim_end_matches("-->").trim().into()),
                 None if line.starts_with("## ") => heading = line[3..].to_lowercase().replace(' ', "-"),
-                None if !line.trim().is_empty() && !line.starts_with("<picture") => hint = None,
+                None if !line.trim().is_empty() && !line.starts_with("<p class=\"picture\"") => hint = None,
                 None => {}
                 Some((at, code)) if line.trim() == "```" => {
                     let module = format!("{name}_line_{at}");

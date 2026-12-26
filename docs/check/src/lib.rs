@@ -17,7 +17,7 @@ mod tests {
     }
     #[test]
     fn every_component_has_its_pictures() {
-        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../pictures");
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/pictures");
         for (name, _) in super::COMPONENTS {
             for file in [format!("{name}.png"), format!("{name}-dark.png")] {
                 assert!(folder.join(&file).exists(), "there is no {file}; `cargo run -p guide-check --example pictures` makes it");

@@ -145,4 +145,4 @@ A test checks the names: what is called the same here exists under that name, an
 
 ## Android
 
-SwiftUI has no Android, so there is nothing to compare. RustUI draws the same interface there. What needs the system, such as keyboards that compose text, storage, the network and TalkBack, is not finished; the [roadmap](../TODO.md) has the list.
+SwiftUI has no Android, so there is nothing to compare. RustUI draws the same interface there. What needs the system, such as keyboards that compose text, storage, the network and TalkBack, is not finished; the [roadmap](https://github.com/ChillCrabLtd/rust-ui/blob/main/TODO.md) has the list.

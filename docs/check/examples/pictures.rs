@@ -1,4 +1,4 @@
-//! Draws the pictures of docs/components.md and of the sample apps:
+//! Draws the pictures of docs/src/components.md and of the sample apps:
 //! `cargo run -p guide-check --example pictures`.
 
 use rustui::platform::{Answer, UrlResponse, set_fetch};
@@ -15,7 +15,7 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 fn main() {
-    let folder = root().join("docs/pictures");
+    let folder = root().join("docs/src/pictures");
     fs::create_dir_all(&folder).unwrap();
     for (color_scheme, suffix) in [(ColorScheme::Light, ""), (ColorScheme::Dark, "-dark")] {
         for (name, view) in guide_check::COMPONENTS {

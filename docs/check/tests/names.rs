@@ -1,4 +1,4 @@
-//! What docs/swiftui.md says about names is true.
+//! What docs/src/swiftui.md says about names is true.
 
 use std::fs;
 use std::path::Path;
@@ -51,7 +51,7 @@ fn names_are_there_or_not_as_the_table_says() {
         let makes = |kind: &str| code.contains(&format!("pub {kind} {name}")) || code.contains(&format!("pub(crate) {kind} {name}"));
         ["struct", "enum", "fn", "trait", "type"].iter().any(|k| makes(k)) || starts(name)
     };
-    let table = fs::read_to_string(root.join("docs/swiftui.md")).unwrap();
+    let table = fs::read_to_string(root.join("docs/src/swiftui.md")).unwrap();
     let (mut wrong, mut count) = (Vec::new(), 0);
     for line in table.lines().filter(|l| l.starts_with("| ")) {
         let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();

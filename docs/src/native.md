@@ -1,6 +1,6 @@
 # Calling iOS from Rust
 
-What RustUI does not have yet, an app or a crate of its own can take from iOS, in Rust and without an Xcode project. [rustui-location](../crates/rustui-location) and [rustui-map](../crates/rustui-map) are made this way, and work as examples.
+What RustUI does not have yet, an app or a crate of its own can take from iOS, in Rust and without an Xcode project. [rustui-location](https://github.com/ChillCrabLtd/rust-ui/tree/main/crates/rustui-location) and [rustui-map](https://github.com/ChillCrabLtd/rust-ui/tree/main/crates/rustui-map) are made this way, and work as examples.
 
 ## Functions
 
@@ -77,7 +77,7 @@ impl UIViewRepresentable for Spinner {
 }
 ```
 
-`make_coordinator`, `dismantle_ui_view` and `size_that_fits` are optional. A coordinator is what targets and delegates talk to; `PageControl` in the [showcase](../examples/showcase/src/system.rs) has one. For a view of your own on another platform, put `#[cfg(target_os = "ios")]` before `#[view]`, and write an `impl View` for the others.
+`make_coordinator`, `dismantle_ui_view` and `size_that_fits` are optional. A coordinator is what targets and delegates talk to; `PageControl` in the [showcase](https://github.com/ChillCrabLtd/rust-ui/blob/main/examples/showcase/src/system.rs) has one. For a view of your own on another platform, put `#[cfg(target_os = "ios")]` before `#[view]`, and write an `impl View` for the others.
 
 RustUI draws one picture of the whole window. Views of the system are behind it, and seen through holes in it. This means:
 

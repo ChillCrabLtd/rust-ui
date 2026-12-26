@@ -225,7 +225,7 @@ Núm và vùng chọn là hình đặc khi để yên, thành thấu kính trong
 | `caption` | 16,33 | 18 |
 | `caption2` | 15,33 | 15 |
 
-Số cho cả 12 cỡ chữ ở [type_metrics.rs](../crates/rustui-core/src/type_metrics.rs), lấy bằng cách hỏi SwiftUI kích thước của `Text`. Font `.system(size:)`: cao 1,1934 × cỡ, đường cơ sở ở 0,952 × cỡ.
+Số cho cả 12 cỡ chữ ở [type_metrics.rs](https://github.com/ChillCrabLtd/rust-ui/blob/main/crates/rustui-core/src/type_metrics.rs), lấy bằng cách hỏi SwiftUI kích thước của `Text`. Font `.system(size:)`: cao 1,1934 × cỡ, đường cơ sở ở 0,952 × cỡ.
 
 | Khoảng cách mặc định của `VStack` | Số đo |
 |---|---|
@@ -235,7 +235,7 @@ Số cho cả 12 cỡ chữ ở [type_metrics.rs](../crates/rustui-core/src/type
 | Hai view khác, và mọi `HStack` | 8 |
 | `Grid` | Như trên, theo từng hàng |
 
-Icon có khung, vùng vẽ và đường cơ sở như SF Symbols: [symbol_metrics.rs](../crates/rustui-core/src/symbol_metrics.rs) chỉ có kích thước ở cỡ 100, đo bằng cách vẽ ra ảnh; hình vẽ là của RustUI. `.imageScale`: nhỏ 0,79, lớn 1,28 lần.
+Icon có khung, vùng vẽ và đường cơ sở như SF Symbols: [symbol_metrics.rs](https://github.com/ChillCrabLtd/rust-ui/blob/main/crates/rustui-core/src/symbol_metrics.rs) chỉ có kích thước ở cỡ 100, đo bằng cách vẽ ra ảnh; hình vẽ là của RustUI. `.imageScale`: nhỏ 0,79, lớn 1,28 lần.
 
 | Mục | Số đo |
 |---|---|
@@ -416,4 +416,4 @@ Y là độ sáng của nền phía sau (0 đến 1), chroma là phần màu cò
 - **Bóng:** ở mép dưới, từ 1,2% (miếng cao 62) tới 8% (miếng cao 200).
 - **Hòa vào nhau:** smooth-min bậc hai với k ≈ 0,8 × `spacing`.
 
-Mã tương ứng: [glass.wgsl](../crates/rustui-render/src/glass.wgsl) cho màu và khúc xạ, [glass.rs](../crates/rustui-core/src/views/glass.rs) cho hành vi, [style.rs](../crates/rustui-core/src/style.rs) cho bảng màu.
+Mã tương ứng: [glass.wgsl](https://github.com/ChillCrabLtd/rust-ui/blob/main/crates/rustui-render/src/glass.wgsl) cho màu và khúc xạ, [glass.rs](https://github.com/ChillCrabLtd/rust-ui/blob/main/crates/rustui-core/src/views/glass.rs) cho hành vi, [style.rs](https://github.com/ChillCrabLtd/rust-ui/blob/main/crates/rustui-core/src/style.rs) cho bảng màu.

@@ -1,6 +1,6 @@
 //! Charts in the style of Swift Charts: marks for data, and the axes, colours and
 //! legend that follow from them. How they look is measured in
-//! `docs/ios-27-metrics.md`.
+//! `docs/src/ios-27-metrics.md`.
 
 use super::shapes::{smooth_rect, solid};
 use super::*;

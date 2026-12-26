@@ -1,6 +1,6 @@
 # Changelog
 
-What changes for people who write apps with RustUI. [CONTRIBUTING.md](CONTRIBUTING.md) says how versions are counted.
+What changes for people who write apps with RustUI. [Contributing](contributing.md) says how versions are counted.
 
 ## Not released yet
 

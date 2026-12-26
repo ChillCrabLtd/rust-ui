@@ -82,7 +82,7 @@ fn before_a_test() {
 }
 ```
 
-`rustui::system::set_picker` does the same for photos and files. [The tests of the news app](../../examples/news/tests/app.rs) show a server that fails, and a device without a connection.
+`rustui::system::set_picker` does the same for photos and files. [The tests of the news app](https://github.com/ChillCrabLtd/rust-ui/blob/main/examples/news/tests/app.rs) show a server that fails, and a device without a connection.
 
 ## From the command line
 

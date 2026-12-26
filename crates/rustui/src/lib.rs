@@ -61,8 +61,8 @@
 //! | `VStack(spacing: 8) { .. }` | `VStack(content).spacing(8)` |
 //! | `$name` | `self.name.binding()` |
 //!
-//! [guides]: https://github.com/ChillCrabLtd/rust-ui/blob/main/docs/guide/README.md
-//! [swiftui]: https://github.com/ChillCrabLtd/rust-ui/blob/main/docs/swiftui.md
+//! [guides]: https://chillcrabltd.github.io/rust-ui/
+//! [swiftui]: https://chillcrabltd.github.io/rust-ui/swiftui.html
 //! [examples]: https://github.com/ChillCrabLtd/rust-ui/tree/main/examples
 
 #[cfg(target_os = "ios")]

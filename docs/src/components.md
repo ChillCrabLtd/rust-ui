@@ -6,7 +6,7 @@ The pictures are drawn by RustUI from the code on this page: `cargo run -p guide
 
 ## Text
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/text-dark.png"><img src="pictures/text.png" width="360" alt="Text"></picture>
+<p class="picture"><img class="light" src="pictures/text.png" width="360" alt="Text" loading="lazy"><img class="dark" src="pictures/text-dark.png" width="360" alt="Text" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -18,7 +18,7 @@ Text("Smaller and paler").font(.footnote).foregroundStyle(.secondary)
 
 ## Label
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/label-dark.png"><img src="pictures/label.png" width="360" alt="Label"></picture>
+<p class="picture"><img class="light" src="pictures/label.png" width="360" alt="Label" loading="lazy"><img class="dark" src="pictures/label-dark.png" width="360" alt="Label" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -35,7 +35,7 @@ HStack(spacing: 18) {
 
 ## Button
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/button-dark.png"><img src="pictures/button.png" width="360" alt="Button"></picture>
+<p class="picture"><img class="light" src="pictures/button.png" width="360" alt="Button" loading="lazy"><img class="dark" src="pictures/button-dark.png" width="360" alt="Button" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -52,7 +52,7 @@ HStack(spacing: 12) {
 
 ## Toggle
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/toggle-dark.png"><img src="pictures/toggle.png" width="360" alt="Toggle"></picture>
+<p class="picture"><img class="light" src="pictures/toggle.png" width="360" alt="Toggle" loading="lazy"><img class="dark" src="pictures/toggle-dark.png" width="360" alt="Toggle" loading="lazy"></p>
 
 <!-- view: #[state(true)] sound: bool, #[state(false)] wifi: bool -->
 ```rust
@@ -62,7 +62,7 @@ Toggle("Wi-Fi", isOn: $wifi)
 
 ## Slider
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/slider-dark.png"><img src="pictures/slider.png" width="360" alt="Slider"></picture>
+<p class="picture"><img class="light" src="pictures/slider.png" width="360" alt="Slider" loading="lazy"><img class="dark" src="pictures/slider-dark.png" width="360" alt="Slider" loading="lazy"></p>
 
 <!-- view: #[state(0.4)] volume: f64 -->
 ```rust
@@ -71,7 +71,7 @@ Slider(value: $volume, in: 0.0..=1.0)
 
 ## Stepper
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/stepper-dark.png"><img src="pictures/stepper.png" width="360" alt="Stepper"></picture>
+<p class="picture"><img class="light" src="pictures/stepper.png" width="360" alt="Stepper" loading="lazy"><img class="dark" src="pictures/stepper-dark.png" width="360" alt="Stepper" loading="lazy"></p>
 
 <!-- view: #[state(2)] guests: i32 -->
 ```rust
@@ -80,7 +80,7 @@ Stepper("{self.guests} guests", value: $guests, in: 1..=9)
 
 ## Picker
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/picker-dark.png"><img src="pictures/picker.png" width="360" alt="Picker"></picture>
+<p class="picture"><img class="light" src="pictures/picker.png" width="360" alt="Picker" loading="lazy"><img class="dark" src="pictures/picker-dark.png" width="360" alt="Picker" loading="lazy"></p>
 
 <!-- view: #[state(1)] size: i32 -->
 ```rust
@@ -95,7 +95,7 @@ Picker("Size", selection: $size) { Text("Small").tag(1); Text("Medium").tag(2) }
 
 ## DatePicker
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/datepicker-dark.png"><img src="pictures/datepicker.png" width="360" alt="DatePicker"></picture>
+<p class="picture"><img class="light" src="pictures/datepicker.png" width="360" alt="DatePicker" loading="lazy"><img class="dark" src="pictures/datepicker-dark.png" width="360" alt="DatePicker" loading="lazy"></p>
 
 <!-- view: #[state(Date(2026, 3, 18).at(9, 30))] day: Date -->
 ```rust
@@ -105,7 +105,7 @@ DatePicker("Departure", selection: $day, displayedComponents: [.date]).datePicke
 
 ## TextField
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/textfield-dark.png"><img src="pictures/textfield.png" width="360" alt="TextField"></picture>
+<p class="picture"><img class="light" src="pictures/textfield.png" width="360" alt="TextField" loading="lazy"><img class="dark" src="pictures/textfield-dark.png" width="360" alt="TextField" loading="lazy"></p>
 
 <!-- view: #[state] name: String, #[state("Hanoi")] town: String -->
 ```rust
@@ -115,7 +115,7 @@ TextField("Town", text: $town).textFieldStyle(.roundedBorder)
 
 ## ProgressView
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/progressview-dark.png"><img src="pictures/progressview.png" width="360" alt="ProgressView"></picture>
+<p class="picture"><img class="light" src="pictures/progressview.png" width="360" alt="ProgressView" loading="lazy"><img class="dark" src="pictures/progressview-dark.png" width="360" alt="ProgressView" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -125,7 +125,7 @@ ProgressView("Loading")
 
 ## Gauge
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/gauge-dark.png"><img src="pictures/gauge.png" width="360" alt="Gauge"></picture>
+<p class="picture"><img class="light" src="pictures/gauge.png" width="360" alt="Gauge" loading="lazy"><img class="dark" src="pictures/gauge-dark.png" width="360" alt="Gauge" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -138,7 +138,7 @@ HStack(spacing: 24) {
 
 ## List
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/list-dark.png"><img src="pictures/list.png" width="360" alt="List"></picture>
+<p class="picture"><img class="light" src="pictures/list.png" width="360" alt="List" loading="lazy"><img class="dark" src="pictures/list-dark.png" width="360" alt="List" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -157,7 +157,7 @@ List {
 
 ## NavigationStack
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/navigationstack-dark.png"><img src="pictures/navigationstack.png" width="360" alt="NavigationStack"></picture>
+<p class="picture"><img class="light" src="pictures/navigationstack.png" width="360" alt="NavigationStack" loading="lazy"><img class="dark" src="pictures/navigationstack-dark.png" width="360" alt="NavigationStack" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -171,7 +171,7 @@ NavigationStack {
 
 ## TabView
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/tabview-dark.png"><img src="pictures/tabview.png" width="360" alt="TabView"></picture>
+<p class="picture"><img class="light" src="pictures/tabview.png" width="360" alt="TabView" loading="lazy"><img class="dark" src="pictures/tabview-dark.png" width="360" alt="TabView" loading="lazy"></p>
 
 <!-- view: #[state(0)] tab: i32 -->
 ```rust
@@ -185,7 +185,7 @@ TabView(selection: $tab) {
 
 ## DisclosureGroup
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/disclosuregroup-dark.png"><img src="pictures/disclosuregroup.png" width="360" alt="DisclosureGroup"></picture>
+<p class="picture"><img class="light" src="pictures/disclosuregroup.png" width="360" alt="DisclosureGroup" loading="lazy"><img class="dark" src="pictures/disclosuregroup-dark.png" width="360" alt="DisclosureGroup" loading="lazy"></p>
 
 <!-- view: #[state(true)] open: bool -->
 ```rust
@@ -197,7 +197,7 @@ DisclosureGroup("Details", isExpanded: $open) {
 
 ## GroupBox
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/groupbox-dark.png"><img src="pictures/groupbox.png" width="360" alt="GroupBox"></picture>
+<p class="picture"><img class="light" src="pictures/groupbox.png" width="360" alt="GroupBox" loading="lazy"><img class="dark" src="pictures/groupbox-dark.png" width="360" alt="GroupBox" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -206,7 +206,7 @@ GroupBox("Address") { Text("1 Beach Road") }
 
 ## ContentUnavailableView
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/contentunavailableview-dark.png"><img src="pictures/contentunavailableview.png" width="360" alt="ContentUnavailableView"></picture>
+<p class="picture"><img class="light" src="pictures/contentunavailableview.png" width="360" alt="ContentUnavailableView" loading="lazy"><img class="dark" src="pictures/contentunavailableview-dark.png" width="360" alt="ContentUnavailableView" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -215,7 +215,7 @@ ContentUnavailableView("No mail", systemImage: "tray", description: "New message
 
 ## Grid
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/grid-dark.png"><img src="pictures/grid.png" width="360" alt="Grid"></picture>
+<p class="picture"><img class="light" src="pictures/grid.png" width="360" alt="Grid" loading="lazy"><img class="dark" src="pictures/grid-dark.png" width="360" alt="Grid" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -228,7 +228,7 @@ Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
 
 ## Chart
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/chart-dark.png"><img src="pictures/chart.png" width="360" alt="Chart"></picture>
+<p class="picture"><img class="light" src="pictures/chart.png" width="360" alt="Chart" loading="lazy"><img class="dark" src="pictures/chart-dark.png" width="360" alt="Chart" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -240,7 +240,7 @@ Chart([("Mon", 3), ("Tue", 5), ("Wed", 4), ("Thu", 7), ("Fri", 6)]) { |day|
 
 ## Shapes
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/shapes-dark.png"><img src="pictures/shapes.png" width="360" alt="Shapes"></picture>
+<p class="picture"><img class="light" src="pictures/shapes.png" width="360" alt="Shapes" loading="lazy"><img class="dark" src="pictures/shapes-dark.png" width="360" alt="Shapes" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -254,7 +254,7 @@ HStack(spacing: 16) {
 
 ## Glass
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/glass-dark.png"><img src="pictures/glass.png" width="360" alt="Glass"></picture>
+<p class="picture"><img class="light" src="pictures/glass.png" width="360" alt="Glass" loading="lazy"><img class="dark" src="pictures/glass-dark.png" width="360" alt="Glass" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -264,7 +264,7 @@ Text("Liquid Glass").font(.headline).padding(20).glassEffect().padding(30)
 
 ## Material
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/material-dark.png"><img src="pictures/material.png" width="360" alt="Material"></picture>
+<p class="picture"><img class="light" src="pictures/material.png" width="360" alt="Material" loading="lazy"><img class="dark" src="pictures/material-dark.png" width="360" alt="Material" loading="lazy"></p>
 
 <!-- view: -->
 ```rust
@@ -274,7 +274,7 @@ Text("Thin material").padding(20).background(.thinMaterial, in: .rect(cornerRadi
 
 ## Canvas
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/canvas-dark.png"><img src="pictures/canvas.png" width="360" alt="Canvas"></picture>
+<p class="picture"><img class="light" src="pictures/canvas.png" width="360" alt="Canvas" loading="lazy"><img class="dark" src="pictures/canvas-dark.png" width="360" alt="Canvas" loading="lazy"></p>
 
 <!-- view: -->
 ```rust

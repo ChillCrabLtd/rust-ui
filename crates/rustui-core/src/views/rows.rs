@@ -1,5 +1,5 @@
 //! The rows of a list: cards that can be swiped, deleted, moved and selected. How
-//! they look and move is measured in `docs/ios-27-metrics.md`.
+//! they look and move is measured in `docs/src/ios-27-metrics.md`.
 
 use super::lazy::Role;
 use super::list::{CORNER, HeaderEl, ListLook, solidity};

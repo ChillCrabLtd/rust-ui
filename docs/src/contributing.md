@@ -8,12 +8,14 @@ cargo run -p showcase                           # all components, in a window
 cargo rustui ios --package showcase             # in a simulator
 ```
 
-- The behaviour to match is that of SwiftUI on the newest iOS. When in doubt, write a small SwiftUI app, measure it, and note the numbers in [docs/ios-27-metrics.md](docs/ios-27-metrics.md).
-- A new view or modifier needs a test, an entry in `crates/rustui-macros/src/check.rs` if it has labels, a use in `crates/rustui/tests/labels.rs`, and a line in [docs/swiftui.md](docs/swiftui.md) and the [changelog](CHANGELOG.md).
+- The behaviour to match is that of SwiftUI on the newest iOS. When in doubt, write a small SwiftUI app, measure it, and note the numbers in [Measurements of iOS 27](ios-27-metrics.md).
+- A new view or modifier needs a test, an entry in `crates/rustui-macros/src/check.rs` if it has labels, a use in `crates/rustui/tests/labels.rs`, and a line in [SwiftUI and RustUI](swiftui.md) and the [changelog](changelog.md).
 - The type that a modifier returns names the view only once: two of them double it, and ten make a thousand. A closure names all the types of the function that it is in, so keep closures in an `Rc`. `crates/rustui/tests/types.rs` tries every modifier.
-- `cargo test` compiles the code in `docs/guide`, and checks the names in `docs/swiftui.md`. After a change to how components look: `cargo run -p guide-check --example pictures`.
+- `cargo test` compiles the code in `docs/src/guide`, and checks the names in `docs/src/swiftui.md`. After a change to how components look: `cargo run -p guide-check --example pictures`.
 - Every `unsafe` block says why it is sound, which clippy checks. What only exists on iOS is checked with `--target aarch64-apple-ios-sim`.
 - Comments and documentation are in plain English.
+- All documentation is this website. Its pages are in `docs/src`, and a new one gets a line in `docs/src/SUMMARY.md`. `mdbook serve docs --open` shows them while you write (`cargo install mdbook`). A push to `main` that changes them publishes the site.
+- No server runs the tests: the first three commands above have to pass before a push.
 
 Longer tests, before a release:
 

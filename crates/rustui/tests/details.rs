@@ -1,6 +1,6 @@
 //! Modifiers that many apps use somewhere: what is in front, space at the edges,
 //! placeholders, spacing in lists, what scrolling tells, keys and pointers. The
-//! numbers are those of SwiftUI in docs/ios-27-metrics.md.
+//! numbers are those of SwiftUI in docs/src/ios-27-metrics.md.
 
 use rustui::geometry::{Point, Rect};
 use rustui::peniko::Brush;

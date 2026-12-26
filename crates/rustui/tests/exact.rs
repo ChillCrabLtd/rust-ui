@@ -1,5 +1,5 @@
 //! Sizes and places that were measured in SwiftUI on iOS 27.3, on the iPhone 18
-//! Pro Max and on the folded iPhone Duo. The numbers are in docs/ios-27-metrics.md.
+//! Pro Max and on the folded iPhone Duo. The numbers are in docs/src/ios-27-metrics.md.
 
 use rustui::geometry::{Insets, Point, Rect, Size};
 use rustui::peniko::Brush;

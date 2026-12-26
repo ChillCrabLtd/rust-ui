@@ -1,5 +1,5 @@
 //! Two or three columns side by side, or one after the other where there is
-//! less room. Numbers are in `docs/ios-27-metrics.md`.
+//! less room. Numbers are in `docs/src/ios-27-metrics.md`.
 
 use super::navigation::{Origin, page_corner, paint_push};
 use super::*;

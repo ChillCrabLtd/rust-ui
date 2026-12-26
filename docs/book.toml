@@ -1,0 +1,27 @@
+# The website: https://chillcrabltd.github.io/rust-ui
+# To see it while you write: mdbook serve docs --open
+
+[book]
+title = "RustUI"
+description = "Build iOS and Android apps in Rust, with syntax in the style of SwiftUI."
+authors = ["The RustUI contributors"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "../target/book"
+create-missing = false
+
+[output.html]
+site-url = "/rust-ui/"
+git-repository-url = "https://github.com/ChillCrabLtd/rust-ui"
+edit-url-template = "https://github.com/ChillCrabLtd/rust-ui/edit/main/docs/{path}"
+default-theme = "light"
+preferred-dark-theme = "coal"
+additional-css = ["site.css"]
+
+[output.html.playground]
+runnable = false
+
+[output.html.search]
+limit-results = 20

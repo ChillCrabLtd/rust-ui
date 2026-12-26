@@ -231,7 +231,7 @@ fn glass_at(layer: &GlassLayer, at: Point) -> Option<[f32; 4]> {
     let piece = layer.shapes.iter().find(|s| s.rect.to_rounded_rect(s.radius.min(s.rect.height() / 2.0)).contains(s.transform.inverse() * at));
     piece.map(|s| s.tint)
 }
-/// As measured from iOS; see docs/ios-27-metrics.md.
+/// As measured from iOS; see docs/src/ios-27-metrics.md.
 fn through_glass(c: [f32; 3], tone: GlassTone, tint: [f32; 4]) -> [f32; 3] {
     let y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     let glass = c.map(|v| match tone {

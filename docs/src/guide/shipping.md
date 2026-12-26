@@ -40,4 +40,4 @@ cargo rustui android --build-only    # an optimised .apk, signed for tests
 
 Both are optimised unless you add `--debug` or `--hot`. Previews, the inspector and the screen that shows errors are only in debug builds.
 
-**Not there yet:** signing for iPhones, the archive for the App Store, and the bundle for Google Play. RustUI is at version 0.1, and has not been tried on physical iPhones and iPads. See the [roadmap](../../TODO.md) (in Vietnamese).
+**Not there yet:** signing for iPhones, the archive for the App Store, and the bundle for Google Play. RustUI is at version 0.1, and has not been tried on physical iPhones and iPads. See the [roadmap](https://github.com/ChillCrabLtd/rust-ui/blob/main/TODO.md) (in Vietnamese).
