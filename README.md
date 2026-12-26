@@ -133,6 +133,30 @@ fn adding_a_note() {
 
 `TestApp::on` takes another device, language, appearance or text size. `app.save("notes.png")` writes a screenshot, `app.wait_for("Loaded")` waits for work on other threads, and `RUSTUI_UPDATE=1 cargo test` makes the pictures to compare with.
 
+### Use what the phone has
+
+```rust
+PhotosPicker("Choose a photo", selection: $photo, matching: .images)
+Button("Open") { self.opening = true }
+    .fileImporter(isPresented: $opening, allowedContentTypes: [.pdf]) { |file| self.show(file) }
+
+let request = UrlRequest("https://example.com/notes").method("POST").body(json);
+let (data, response) = UrlSession::shared().data(request).await?;
+```
+
+Pickers, sharing, notifications, the keychain, folders, requests and the state of the network come with RustUI. Some things are crates of their own, so that only the apps that use them get them, and are asked for a reason if iOS wants one:
+
+| Crate | Has |
+| --- | --- |
+| [rustui-web](crates/rustui-web) | `WebView`, `WebPage` |
+| [rustui-map](crates/rustui-map) | `Map`, `Marker` |
+| [rustui-video](crates/rustui-video) | `VideoPlayer`, `AVPlayer` |
+| [rustui-camera](crates/rustui-camera) | `.cameraCapture(isPresented:)` |
+| [rustui-location](crates/rustui-location) | where the device is, once or as it moves |
+| [rustui-authentication](crates/rustui-authentication) | Face ID, Touch ID and passcode |
+
+For everything else, [an app or a crate can call iOS from Rust](docs/native.md), and put views of UIKit between its own with `UIViewRepresentable`. All of this is for iOS so far; on Android it compiles, and says that it is not available yet.
+
 ### Showcase
 
 The [showcase](examples/showcase) app shows what RustUI can do so far. In a copy of this repository, run it with `cargo run -p showcase` or `cargo rustui ios`.
@@ -150,6 +174,7 @@ The [showcase](examples/showcase) app shows what RustUI can do so far. In a copy
 - **Screens:** navigation by links or values, tabs with badges, toolbars, search with suggestions and scopes, sheets with several heights, full-screen covers, alerts, nested menus, popovers, groups that open
 - **iPad and iPhone Duo:** columns with `NavigationSplitView`, tabs at the top or in a sidebar, bars beside the page, size classes; state stays when the window changes or the phone folds
 - **Links:** `.onOpenURL` for links that open the app, on iOS
+- **The system, on iOS:** photos, files, camera, sharing, notifications with buttons and from a server, keychain, Face ID, location, web pages, maps, films, and views of UIKit
 - **Charts:** bars, lines, areas, points, rules and pies in the style of Swift Charts, which animate and say what is under the finger
 - **Resources:** colours, images, SVG icons, fonts and translations with plurals, in plain files
 - **Pictures:** `AsyncImage` with placeholders and a cache; PNG, JPEG, WebP, animated GIF and SVG, and on Apple systems HEIC; decoded in the background at about the size they are shown
@@ -165,7 +190,8 @@ The [showcase](examples/showcase) app shows what RustUI can do so far. In a copy
 RustUI is at version 0.1 and not ready for production. It runs on the iOS simulator, the Android emulator and macOS, but has not been tested on physical phones or iPads, so its speed there is unknown. The main gaps:
 
 - **Text input on Android:** keyboards that compose text, such as Vietnamese Telex, Chinese, Japanese and Korean, do not work properly, and copied text stays inside the app. On iOS some Chinese characters are missing, because the system's font for them cannot be drawn yet.
-- **Storage and `AsyncImage` on Android:** values are forgotten when the app ends, and pictures from the network need a loader of the app's own (`rustui::platform::set_fetch`); the same goes for pictures on Linux and Windows.
+- **Storage and the network on Android:** values are forgotten when the app ends, and requests and pictures from the network need a loader of the app's own (`rustui::platform::set_fetch`); the same goes for the network on Linux and Windows.
+- **What the phone has:** the camera has not been tried, as simulators have none, and nothing of it is there on Android yet.
 - **Accessibility on Android:** TalkBack and the system's text size are not supported yet. On iOS, VoiceOver has only been tried in the simulator.
 - **Release builds:** signing for iPhones, the App Store and Google Play is not included.
 - **Android versions:** safe areas and keyboard height need Android 11 or later.

@@ -76,6 +76,9 @@ Settings of an app, in its Cargo.toml:
   [package.metadata.rustui.info_plist]   # added to the Info.plist
   NSCameraUsageDescription = \"To scan codes\"
 
+Crates can ask for the same in theirs. Those that need a reason name its key:
+  usage_descriptions = [\"NSCameraUsageDescription\"]
+
 Its icon is resources/icon.png, 1024 pixels wide and high, and icon.dark.png.";
 
 #[derive(Clone, Default)]
@@ -187,7 +190,9 @@ pub fn cargo() -> Command {
 /// Starts a `cargo build` for one crate target.
 pub fn build(app: &App, o: &Options, triple: Option<&str>, kind: &[&str]) -> Command {
     let mut c = cargo();
-    c.args([if o.hot.is_some() { "rustc" } else { "build" }, "--package", &app.package]).args(kind);
+    // For iOS the linker is told about the app.
+    let command = if o.hot.is_some() || triple == Some(ios::TRIPLE) { "rustc" } else { "build" };
+    c.args([command, "--package", &app.package]).args(kind);
     if let Some(triple) = triple {
         c.args(["--target", triple]);
     }

@@ -9,9 +9,31 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 rustui.workspace = true
+rustui-authentication.workspace = true
+rustui-camera.workspace = true
+rustui-location.workspace = true
+rustui-map.workspace = true
+rustui-video.workspace = true
+rustui-web.workspace = true
+
+# For a view of UIKit of its own, in src/system.rs.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIColor", "UIControl", "UIPageControl", "UIResponder", "UIView"] }
 
 # Read by `cargo rustui` when packaging.
 [package.metadata.rustui]
 title = "RustUI"
 identifier = "dev.rustui.showcase"
 url_schemes = ["rustui-showcase"]
+
+# Why the app asks. iOS shows this, in the user's language if
+# resources/strings has a translation.
+[package.metadata.rustui.info_plist]
+NSCameraUsageDescription = "To show the photo that you take"
+NSFaceIDUsageDescription = "To show that it knows you"
+NSLocationWhenInUseUsageDescription = "To show where you are on the map"
+
+# For notifications from a server.
+[package.metadata.rustui.entitlements]
+aps-environment = "development"

@@ -405,11 +405,13 @@ primitive!([L: View] Link<L>, |this, cx| {
     let link = Button(this.label, move || open.call(&url)).accessibility_remove_traits(AccessibilityTraits::IS_BUTTON);
     link.accessibility_add_traits(AccessibilityTraits::IS_LINK).build(cx);
 });
-/// Shows the system's sheet for sharing some text or an address.
+/// Shows the system's sheet for sharing text, an address, a file or a picture:
+/// `ShareLink(item: "https://..")`, `ShareLink("Export", item: path)`,
+/// `ShareLink(items: vec![first, second])` with images.
 #[allow(non_snake_case)]
-pub fn ShareLink(label: impl IntoLabel, item: impl Into<String>) -> impl View {
-    let item = item.into();
-    Button(label, move || platform::share(&item))
+pub fn ShareLink(label: impl IntoLabel, items: impl platform::IntoShareItems) -> impl View {
+    let items = items.into_items();
+    Button(label, move || platform::share(&items))
 }
 /// The label of a [`ShareLink`] that has none.
 #[doc(hidden)]

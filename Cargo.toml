@@ -14,6 +14,12 @@ rustui-core = { path = "crates/rustui-core" }
 rustui-macros = { path = "crates/rustui-macros" }
 rustui-render = { path = "crates/rustui-render" }
 rustui-shell = { path = "crates/rustui-shell" }
+rustui-web = { path = "crates/rustui-web" }
+rustui-authentication = { path = "crates/rustui-authentication" }
+rustui-camera = { path = "crates/rustui-camera" }
+rustui-location = { path = "crates/rustui-location" }
+rustui-map = { path = "crates/rustui-map" }
+rustui-video = { path = "crates/rustui-video" }
 kurbo = "0.13.2"
 peniko = "0.6.1"
 parley = "0.14.0"

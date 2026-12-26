@@ -8,7 +8,15 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
     if !cfg!(target_os = "macos") {
         return Err("apps for iOS can only be built on a Mac".into());
     }
-    check(&mut build(app, o, Some(TRIPLE), &["--bin", &app.bin]))?;
+    let app = &app.with_crates(TRIPLE)?;
+    let rights = simulated_entitlements(app)?;
+    let mut build = build(app, o, Some(TRIPLE), &["--bin", &app.bin]);
+    // `cargo rustc` hands these to the linker for the app alone.
+    if o.hot.is_none() {
+        build.arg("--");
+    }
+    build.arg(format!("-Clink-arg=-Wl,-sectcreate,__TEXT,__entitlements,{}", rights.display()));
+    check(&mut build)?;
     let bundle = package(app, o)?;
     println!("Packaged {}", bundle.display());
     if !o.run {
@@ -50,8 +58,28 @@ fn package(app: &App, o: &Options) -> Result<PathBuf> {
         copy(&file.path(), &bundle.join(file.file_name()))?;
     }
     write(&bundle.join("Info.plist"), &info_plist(app))?;
+    for (language, strings) in translated_reasons(app) {
+        let folder = bundle.join(format!("{language}.lproj"));
+        create_dir(&folder)?;
+        write(&folder.join("InfoPlist.strings"), &strings)?;
+    }
     capture(command("codesign").args(["--force", "--sign", "-"]).arg(&bundle))?;
     Ok(bundle)
+}
+
+/// What the simulator lets the app do, for a section of the program, where Xcode
+/// puts it too. Without a name for the app there is no keychain.
+fn simulated_entitlements(app: &App) -> Result<PathBuf> {
+    let mut all = app.entitlements.clone();
+    all.insert("application-identifier".into(), json!(format!("RUSTUI.{}", app.identifier)));
+    let mut content = String::from(PLIST);
+    plist(&Value::Object(all), &mut content);
+    content += "</plist>\n";
+    // With other content it needs another name, or Cargo would not link again.
+    let number = content.bytes().fold(0xcbf2_9ce4_8422_2325u64, |n, b| (n ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    let path = app.output_dir("ios")?.join(format!("{}-{number:016x}.xcent", app.identifier));
+    write(&path, &content)?;
+    Ok(path)
 }
 
 // Simulators
@@ -151,6 +179,9 @@ fn compile_icon(app: &App, icon: &Path, dir: &Path) -> Result<PathBuf> {
     if out.join("Assets.car").exists() { Ok(out) } else { Err(format!("the icon could not be compiled: {report}")) }
 }
 
+const PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+    \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n";
+
 fn info_plist(app: &App) -> String {
     let mut orientations = Vec::new();
     if app.portrait {
@@ -198,12 +229,29 @@ fn info_plist(app: &App) -> String {
     for (key, value) in &app.info_plist {
         all[key] = value.clone();
     }
-    let mut out = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
-         \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n",
-    );
+    let mut out = String::from(PLIST);
     plist(&all, &mut out);
     out + "</plist>\n"
+}
+/// The reasons for permissions in the languages of the app, if its translations
+/// have them under their text.
+fn translated_reasons(app: &App) -> Vec<(String, String)> {
+    let reasons: Vec<(&String, &str)> =
+        app.info_plist.iter().filter(|(k, _)| k.ends_with("UsageDescription")).filter_map(|(k, v)| Some((k, v.as_str()?))).collect();
+    let in_language = |language: &String| {
+        let file = std::fs::read_to_string(app.dir.join(format!("resources/strings/{language}.toml"))).ok()?;
+        let strings: String = reasons.iter().filter_map(|(key, why)| Some(format!("{key} = {};\n", Value::from(translation(&file, why)?)))).collect();
+        (!strings.is_empty()).then(|| (language.clone(), strings))
+    };
+    app.languages.iter().filter_map(in_language).collect()
+}
+/// Finds `"text" = "translation"`.
+fn translation(file: &str, text: &str) -> Option<String> {
+    let quoted = |s: &str| serde_json::from_str::<String>(s.trim()).ok();
+    file.lines().filter_map(|l| l.split_once("\" = \"")).find_map(|(key, value)| {
+        let is_it = quoted(&format!("{key}\"")).is_some_and(|k| k == text);
+        is_it.then(|| quoted(&format!("\"{value}"))).flatten()
+    })
 }
 fn plist(value: &Value, out: &mut String) {
     match value {
@@ -251,6 +299,13 @@ mod tests {
             "com.apple.CoreSimulator.SimRuntime.iOS-26-0": [device("iPad", "Booted")],
         } });
         assert_eq!(parse(&running)[0].name, "iPad");
+    }
+
+    #[test]
+    fn reasons_are_translated_like_other_text() {
+        let file = "title = \"Tên\"\n\n\"To \\\"scan\\\" codes\" = \"Để quét mã\"\n";
+        assert_eq!(translation(file, "To \"scan\" codes").as_deref(), Some("Để quét mã"));
+        assert_eq!(translation(file, "Else"), None);
     }
 
     #[test]

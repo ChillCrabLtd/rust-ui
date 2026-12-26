@@ -215,6 +215,12 @@ struct Unnamed(String); //~ ( => #[view] needs fields with names
 enum Choice {
     One,
 }
+#[view]
+struct Wrapped;
+#[view]
+impl Drop for Wrapped { //~ Drop => #[view] goes on a struct, or on an implementation of UIViewRepresentable
+    fn drop(&mut self) {}
+}
 #[observable]
 #[derive(Hash)] //~ Hash => an observable model is shared, and can only derive `Default` and `Debug`
 struct Model {

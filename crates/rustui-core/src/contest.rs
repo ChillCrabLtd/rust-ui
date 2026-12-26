@@ -88,6 +88,9 @@ impl Contest {
     pub fn is_empty(&self) -> bool {
         self.pointers.is_empty() && self.contenders.is_empty()
     }
+    pub fn is_dragging(&self, finger: u64) -> bool {
+        self.pointers.iter().any(|p| p.finger == finger && (p.drag.is_some() || p.taken))
+    }
     fn find(&mut self, finger: u64) -> Option<usize> {
         self.pointers.iter().position(|p| p.finger == finger)
     }
@@ -456,7 +459,7 @@ impl Pointer {
         let accepts = |h: &Hit, edge: bool| {
             let Some(d) = &h.gesture.drag else { return false };
             let x = (h.to_local * self.start).x;
-            let at_edge = d.leading_edge.is_some_and(|w| if w < 0.0 { x >= -w } else { x <= w });
+            let at_edge = d.starts_at_edge(x).unwrap_or(false);
             if at_edge != edge || d.leading_edge.is_some_and(|w| moved.x * w <= 0.0) {
                 return false;
             }

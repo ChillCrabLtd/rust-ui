@@ -105,6 +105,8 @@ pub struct AccessibilityNode {
     pub children: Vec<AccessibilityNode>,
     /// The text field that this is.
     pub field: Option<Rc<Editor>>,
+    /// The view of the system that this is, which knows more.
+    pub native: Option<u64>,
     pub(crate) activate: Option<Rc<dyn Fn()>>,
     pub(crate) adjust: Option<Rc<dyn Fn(AccessibilityAdjustmentDirection)>>,
     pub(crate) escape: Option<Rc<dyn Fn()>>,
@@ -131,6 +133,7 @@ impl AccessibilityNode {
             expanded: None,
             children: Vec::new(),
             field: None,
+            native: None,
             activate: None,
             adjust: None,
             escape: None,

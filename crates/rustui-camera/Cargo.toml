@@ -1,0 +1,20 @@
+[package]
+name = "rustui-camera"
+description = "Taking photos in RustUI apps."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rustui.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData", "NSDictionary", "NSObject", "NSString"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "UIResponder", "UIViewController"] }
+
+# What an app that uses this asks of the system. Gathered by `cargo rustui`.
+[package.metadata.rustui]
+usage_descriptions = ["NSCameraUsageDescription"]
+permissions = ["android.permission.CAMERA"]

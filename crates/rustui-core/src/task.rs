@@ -192,30 +192,7 @@ pub(crate) fn check_timers() -> Option<f64> {
 /// blocking the main thread: `let photo = detached(move || decode(&data)).await`.
 /// The work runs to its end even if nobody waits for it any more.
 pub fn detached<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> impl Future<Output = T> + Send {
-    struct Shared<T> {
-        result: Option<T>,
-        waiting: Option<Waker>,
-    }
-    let shared = Arc::new(Mutex::new(Shared { result: None, waiting: None }));
-    let sender = shared.clone();
-    thread::spawn(move || {
-        let result = work();
-        let mut s = sender.lock().unwrap_or_else(|e| e.into_inner());
-        s.result = Some(result);
-        if let Some(w) = s.waiting.take() {
-            w.wake();
-        }
-    });
-    std::future::poll_fn(move |cx| {
-        let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
-        match s.result.take() {
-            Some(r) => Poll::Ready(r),
-            None => {
-                s.waiting = Some(cx.waker().clone());
-                Poll::Pending
-            }
-        }
-    })
+    with_checked_continuation(|done| _ = thread::spawn(move || done.resume(work())))
 }
 
 pub(crate) fn drain() {
@@ -224,4 +201,68 @@ pub(crate) fn drain() {
 }
 pub(crate) fn pending() -> bool {
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).iter().any(Job::is_mine)
+}
+
+/// Hands the result of something that calls back to the task that waits for it,
+/// like Swift's `CheckedContinuation`.
+pub struct Continuation<T>(Arc<Mutex<Waiting<T>>>);
+struct Waiting<T> {
+    result: Option<T>,
+    waker: Option<Waker>,
+    /// Whether somebody still waits.
+    wanted: bool,
+}
+impl<T> Clone for Continuation<T> {
+    fn clone(&self) -> Self {
+        Continuation(self.0.clone())
+    }
+}
+impl<T> Continuation<T> {
+    /// Lets the task go on with this value. It can be called on any thread; only
+    /// the first call counts.
+    pub fn resume(&self, value: T) {
+        let mut w = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if w.wanted && w.result.is_none() {
+            w.result = Some(value);
+            w.waker.take().into_iter().for_each(Waker::wake);
+        }
+    }
+    /// False when the task is gone, so that the work can stop.
+    pub fn is_awaited(&self) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).wanted
+    }
+}
+/// Waits for something that tells its result by calling back, such as most of
+/// what iOS does. `start` runs at once:
+///
+/// ```ignore
+/// let granted = with_checked_continuation(|done| {
+///     let answer = RcBlock::new(move |granted: Bool| done.resume(granted.as_bool()));
+///     unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(kind, &answer) }
+/// }).await;
+/// ```
+pub fn with_checked_continuation<T>(start: impl FnOnce(Continuation<T>)) -> Continued<T> {
+    let continued = Continued(Continuation(Arc::new(Mutex::new(Waiting { result: None, waker: None, wanted: true }))));
+    start(continued.0.clone());
+    continued
+}
+/// Waits for a [`Continuation`].
+pub struct Continued<T>(Continuation<T>);
+impl<T> Drop for Continued<T> {
+    fn drop(&mut self) {
+        self.0.0.lock().unwrap_or_else(|e| e.into_inner()).wanted = false;
+    }
+}
+impl<T> Future for Continued<T> {
+    type Output = T;
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
+        let mut w = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+        match w.result.take() {
+            Some(result) => Poll::Ready(result),
+            None => {
+                w.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
 }

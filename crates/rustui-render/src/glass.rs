@@ -65,6 +65,8 @@ struct ChangeUniform {
 /// What to do with a picture that was drawn on its own.
 pub enum Change {
     Keep,
+    /// Takes away what the picture covers.
+    Cut,
     /// Rows of a matrix for red, green, blue and one.
     Color([[f32; 4]; 3]),
     /// The place in the picture, in pixels, that is seen at another place.
@@ -152,6 +154,9 @@ pub struct Glass {
     material: wgpu::RenderPipeline,
     recolor: wgpu::RenderPipeline,
     project: wgpu::RenderPipeline,
+    cut: wgpu::RenderPipeline,
+    /// What is seen through holes in the picture.
+    pub backdrop: [f32; 4],
     format: wgpu::TextureFormat,
     layers: wgpu::Buffer,
     layer_binding: wgpu::BindGroup,
@@ -222,6 +227,8 @@ impl Glass {
             })
         };
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let cut =
+            wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("smooth"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -230,8 +237,8 @@ impl Glass {
         });
         let (layers, layer_binding) = layer_buffer(gpu, &uniform_layout, 16);
         Glass {
-            keep: pipeline(&blur, "screen", "copy", &source_layout, COPY, None, false),
-            halve: pipeline(&blur, "screen", "halve", &source_layout, COPY, None, false),
+            keep: pipeline(&blur, "screen", "copy", &source_layout, COPY, over, false),
+            halve: pipeline(&blur, "screen", "halve", &source_layout, COPY, over, false),
             gauss: pipeline(&blur, "screen", "gauss", &source_layout, COPY, None, false),
             copy: pipeline(&blur, "screen", "copy", &source_layout, format, None, false),
             glass: pipeline(&glass, "pane", "glass", &result_layout, format, over, true),
@@ -240,6 +247,8 @@ impl Glass {
             material: pipeline(&glass, "pane", "material", &result_layout, format, None, true),
             recolor: pipeline(&effect, "pane", "recolor", &source_layout, format, None, true),
             project: pipeline(&effect, "pane", "project", &source_layout, format, None, true),
+            cut: pipeline(&effect, "pane", "project", &source_layout, format, Some(wgpu::BlendState { color: cut, alpha: cut }), true),
+            backdrop: [0.0; 4],
             format,
             gpu: gpu.clone(),
             sampler,
@@ -338,14 +347,18 @@ impl Glass {
     pub fn change(&mut self, encoder: &mut wgpu::CommandEncoder, from: &wgpu::TextureView, change: &Change, area: Rect, to: &wgpu::TextureView) {
         let size = (to.texture().width(), to.texture().height());
         let rows = match change {
-            Change::Keep => std::array::from_fn(|i| std::array::from_fn(|j| f32::from(u8::from(i == j)))),
+            Change::Keep | Change::Cut => std::array::from_fn(|i| std::array::from_fn(|j| f32::from(u8::from(i == j)))),
             Change::Color(rows) | Change::Project(rows) => *rows,
         };
         let bounds = [area.x0 as f32, area.y0 as f32, area.x1 as f32, area.y1 as f32];
         let offset = self.push_uniform(&ChangeUniform { bounds, target_size: [size.0 as f32, size.1 as f32], unused: [0.0; 2], rows });
         let source = self.source(from);
         let mut pass = begin(encoder, to, wgpu::LoadOp::Load);
-        pass.set_pipeline(if matches!(change, Change::Color(_)) { &self.recolor } else { &self.project });
+        pass.set_pipeline(match change {
+            Change::Color(_) => &self.recolor,
+            Change::Cut => &self.cut,
+            Change::Keep | Change::Project(_) => &self.project,
+        });
         pass.set_bind_group(0, &self.layer_binding, &[offset]);
         pass.set_bind_group(1, &source, &[]);
         if scissor(&mut pass, area, size.0, size.1) {
@@ -422,7 +435,9 @@ impl Glass {
         let scale = copies.scale;
         let picture = self.source(target);
         for (i, step) in copies.steps.iter().enumerate().filter(|(_, s)| soft || !s.soft) {
-            let mut pass = begin(encoder, &step.to, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
+            let [r, g, b, a] = self.backdrop.map(f64::from);
+            let below = if step.from.is_none() { wgpu::Color { r, g, b, a } } else { wgpu::Color::TRANSPARENT };
+            let mut pass = begin(encoder, &step.to, wgpu::LoadOp::Clear(below));
             pass.set_pipeline(match step.pass {
                 Pass::Copy => &self.keep,
                 Pass::Halve => &self.halve,

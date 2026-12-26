@@ -45,6 +45,8 @@ jobs:
         working-directory: ${{ runner.temp }}/demo
       - run: CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo rustui ios --build-only
         working-directory: ${{ runner.temp }}/demo
+      # With the crates for web pages, maps and the like.
+      - run: cargo rustui ios --package showcase --build-only
 
   android:
     runs-on: ubuntu-latest
@@ -62,3 +64,4 @@ jobs:
       - run: cargo rustui new "$RUNNER_TEMP/demo" --path .
       - run: CARGO_TARGET_DIR=~/target cargo rustui android --build-only
         working-directory: ${{ runner.temp }}/demo
+      - run: CARGO_TARGET_DIR=~/target cargo rustui android --package showcase --build-only

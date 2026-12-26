@@ -5,6 +5,8 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use rustui_core::platform;
+#[cfg(target_os = "ios")]
+use rustui_core::platform::ShareItem;
 
 /// An NSURL, or `None` for text that is not an address.
 fn address(text: &str) -> Option<Retained<AnyObject>> {
@@ -53,32 +55,32 @@ unsafe impl objc2::Encode for NoBlock {
 }
 
 #[cfg(target_os = "ios")]
-fn share(text: &str) {
-    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-    let Some(item) = address(text).or_else(|| string(text)) else { return };
-    // SAFETY: called on the main thread. Messages to null do nothing, and the
-    // arguments are of the types that UIKit declares.
+fn share(items: &[ShareItem]) {
+    let object = |item: &ShareItem| -> Option<Retained<AnyObject>> {
+        // SAFETY: the class methods take a string or data, and return an object or
+        // null.
+        unsafe {
+            match item {
+                ShareItem::Text(text) => address(text).or_else(|| string(text)),
+                ShareItem::File(path) => msg_send![class!(NSURL), fileURLWithPath: string(&path.to_string_lossy()).as_deref()],
+                ShareItem::Image(file) => {
+                    let data: Retained<AnyObject> = msg_send![class!(NSData), dataWithBytes: file.as_ptr().cast::<std::ffi::c_void>(), length: file.len()];
+                    msg_send![class!(UIImage), imageWithData: &*data]
+                }
+            }
+        }
+    };
+    let objects: Vec<Retained<AnyObject>> = items.iter().filter_map(object).collect();
+    if objects.is_empty() {
+        return;
+    }
+    // SAFETY: called on the main thread, with an array of such objects.
     unsafe {
-        let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
-        let scenes: *mut AnyObject = msg_send![app, connectedScenes];
-        let scene: *mut AnyObject = msg_send![scenes, anyObject];
-        let window: *mut AnyObject = msg_send![scene, keyWindow];
-        let controller: *mut AnyObject = msg_send![window, rootViewController];
-        if controller.is_null() {
-            return;
-        }
-        let items: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: &*item];
         let sheet: *mut AnyObject = msg_send![class!(UIActivityViewController), alloc];
-        let sheet: *mut AnyObject = msg_send![sheet, initWithActivityItems: items, applicationActivities: std::ptr::null::<AnyObject>()];
-        let Some(sheet) = Retained::from_raw(sheet) else { return };
-        // iPads show it as a popover, which has to point somewhere.
-        let popover: *mut AnyObject = msg_send![&*sheet, popoverPresentationController];
-        if !popover.is_null() {
-            let bounds: CGRect = msg_send![window, bounds];
-            let middle = CGRect::new(CGPoint::new(bounds.size.width / 2.0, bounds.size.height / 2.0), CGSize::new(1.0, 1.0));
-            let _: () = msg_send![popover, setSourceView: window];
-            let _: () = msg_send![popover, setSourceRect: middle];
+        let items = objc2_foundation::NSArray::from_retained_slice(&objects);
+        let sheet: *mut objc2_ui_kit::UIViewController = msg_send![sheet, initWithActivityItems: &*items, applicationActivities: std::ptr::null::<AnyObject>()];
+        if let Some(sheet) = Retained::from_raw(sheet) {
+            rustui_core::ui_kit::present(&sheet);
         }
-        let _: () = msg_send![controller, presentViewController: &*sheet, animated: true, completion: NoBlock(std::ptr::null())];
     }
 }

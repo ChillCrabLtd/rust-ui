@@ -201,6 +201,18 @@ impl Picture {
         let natural = (image.width, image.height);
         Self::with(Bytes::None, natural, vec![Frame { image, delay: 0.0 }], u32::MAX, false)
     }
+    /// The file it was read from, or a PNG of its pixels.
+    pub(crate) fn file(&self) -> Option<Vec<u8>> {
+        if !self.bytes.as_ref().is_empty() {
+            return Some(self.bytes.as_ref().to_vec());
+        }
+        let shown = self.shown.borrow();
+        let image = &shown.first()?.image;
+        let mut png = Vec::new();
+        let encoder = image::codecs::png::PngEncoder::new(&mut png);
+        image::ImageEncoder::write_image(encoder, image.data.data(), image.width, image.height, image::ExtendedColorType::Rgba8).ok()?;
+        Some(png)
+    }
     /// The bytes it takes in memory.
     pub fn weight(&self) -> usize {
         let frames: usize = self.shown.borrow().iter().map(|f| f.image.data.data().len()).sum();

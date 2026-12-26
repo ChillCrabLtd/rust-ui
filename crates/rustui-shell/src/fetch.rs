@@ -6,7 +6,7 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
-use rustui_core::platform::{self, Answer, CachePolicy, UrlRequest};
+use rustui_core::platform::{self, Answer, CachePolicy, UrlError, UrlErrorKind, UrlRequest, UrlResponse};
 use std::cell::{Cell, OnceCell};
 use std::ffi::c_void;
 
@@ -56,7 +56,7 @@ fn fetch(request: &UrlRequest, answer: Answer) -> Box<dyn FnOnce()> {
     unsafe {
         let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: string(&request.url).as_deref()];
         let (Some(url), Some(session)) = (url, session()) else {
-            answer(Err(format!("{:?} is not an address", request.url)));
+            answer(Err(UrlError { kind: UrlErrorKind::BadUrl, message: format!("{:?} is not an address", request.url) }));
             return nothing;
         };
         let policy: usize = match request.cache_policy {
@@ -65,8 +65,14 @@ fn fetch(request: &UrlRequest, answer: Answer) -> Box<dyn FnOnce()> {
             CachePolicy::ReturnCacheDataElseLoad => 2,
             CachePolicy::ReturnCacheDataDontLoad => 3,
         };
-        let own: Option<Retained<AnyObject>> = msg_send![class!(NSMutableURLRequest), requestWithURL: &*url, cachePolicy: policy, timeoutInterval: 60.0f64];
+        let own: Option<Retained<AnyObject>> =
+            msg_send![class!(NSMutableURLRequest), requestWithURL: &*url, cachePolicy: policy, timeoutInterval: request.timeout.as_secs_f64()];
         let Some(own) = own else { return nothing };
+        let _: () = msg_send![&*own, setHTTPMethod: string(&request.method).as_deref()];
+        if let Some(body) = &request.body {
+            let data: Retained<AnyObject> = msg_send![class!(NSData), dataWithBytes: body.as_ptr().cast::<c_void>(), length: body.len()];
+            let _: () = msg_send![&*own, setHTTPBody: &*data];
+        }
         for (name, value) in &request.headers {
             let _: () = msg_send![&*own, setValue: string(value).as_deref(), forHTTPHeaderField: string(name).as_deref()];
         }
@@ -87,21 +93,34 @@ fn fetch(request: &UrlRequest, answer: Answer) -> Box<dyn FnOnce()> {
 
 /// # Safety
 /// With an NSData, an NSURLResponse and an NSError, each of which can be null.
-unsafe fn result(data: *mut AnyObject, response: *mut AnyObject, error: *mut AnyObject) -> Result<Vec<u8>, String> {
+unsafe fn result(data: *mut AnyObject, response: *mut AnyObject, error: *mut AnyObject) -> Result<(Vec<u8>, UrlResponse), UrlError> {
     unsafe {
         if !error.is_null() {
-            return Err(text(msg_send![error, localizedDescription]).unwrap_or_default());
+            let code: isize = msg_send![error, code];
+            let kind = match code {
+                -1000 | -1002 => UrlErrorKind::BadUrl,
+                -1001 => UrlErrorKind::TimedOut,
+                -1009 => UrlErrorKind::NotConnectedToInternet,
+                _ => UrlErrorKind::Other,
+            };
+            return Err(UrlError { kind, message: text(msg_send![error, localizedDescription]).unwrap_or_default() });
         }
+        let url: *mut AnyObject = msg_send![response, URL];
+        let mut about = UrlResponse { url: text(msg_send![url, absoluteString]).unwrap_or_default(), status_code: 200, headers: Vec::new() };
         let is_http: bool = msg_send![response, isKindOfClass: class!(NSHTTPURLResponse)];
         if is_http {
             let status: isize = msg_send![response, statusCode];
-            if !(200..300).contains(&status) {
-                let words = text(msg_send![class!(NSHTTPURLResponse), localizedStringForStatusCode: status]).unwrap_or_default();
-                return Err(format!("{status} {words}"));
+            about.status_code = status.try_into().unwrap_or_default();
+            let fields: *mut AnyObject = msg_send![response, allHeaderFields];
+            let names: *mut AnyObject = msg_send![fields, allKeys];
+            let count: usize = msg_send![names, count];
+            for i in 0..count {
+                let name: *mut AnyObject = msg_send![names, objectAtIndex: i];
+                about.headers.extend(text(name).zip(text(msg_send![fields, objectForKey: name])));
             }
         }
         let (bytes, length): (*const c_void, usize) = (msg_send![data, bytes], msg_send![data, length]);
-        Ok(if bytes.is_null() { Vec::new() } else { std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec() })
+        Ok((if bytes.is_null() { Vec::new() } else { std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec() }, about))
     }
 }
 
@@ -118,13 +137,18 @@ mod tests {
         let address = format!("http://{}/", server.local_addr().unwrap());
         let served = std::thread::spawn(move || {
             let mut paths = Vec::new();
-            for stream in server.incoming().take(2) {
+            for stream in server.incoming().take(3) {
                 let mut stream = stream.unwrap();
-                let mut request = [0; 2048];
-                let length = stream.read(&mut request).unwrap();
-                let request = String::from_utf8_lossy(&request[..length]).to_string();
+                let mut request = String::new();
+                // What is sent comes after the head.
+                while !request.ends_with(if request.starts_with("POST") { "}" } else { "\r\n\r\n" }) {
+                    let mut part = [0; 2048];
+                    let length = stream.read(&mut part).unwrap();
+                    request += &String::from_utf8_lossy(&part[..length]);
+                }
                 let found = request.starts_with("GET /here");
-                let (status, body) = if found { ("200 OK", "data") } else { ("404 Not Found", "") };
+                let sent = request.starts_with("POST /here") && request.ends_with("{\"a\":1}");
+                let (status, body) = if found || sent { ("200 OK", if sent { "taken" } else { "data" }) } else { ("404 Not Found", "") };
                 let head = format!("HTTP/1.1 {status}\r\nCache-Control: max-age=600\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 stream.write_all((head + body).as_bytes()).unwrap();
                 paths.push((found, request.contains("X-Test: yes")));
@@ -138,12 +162,16 @@ mod tests {
         };
         // The port is part of the address, so that no other test run cached it.
         let here = UrlRequest(format!("{address}here")).header("X-Test", "yes");
-        assert_eq!(load(here.clone()), Ok(b"data".to_vec()));
-        assert!(load(UrlRequest(format!("{address}gone"))).unwrap_err().starts_with("404"));
-        assert_eq!(served.join().unwrap(), [(true, true), (false, false)]);
+        let data = |request: UrlRequest| load(request).map(|(data, _)| data);
+        assert_eq!(data(here.clone()), Ok(b"data".to_vec()));
+        let (_, missing) = load(UrlRequest(format!("{address}gone"))).unwrap();
+        assert_eq!((missing.status_code, missing.is_success(), missing.header("cache-control")), (404, false, Some("max-age=600")));
+        // Not to the same address, whose data would count as old then.
+        assert_eq!(data(UrlRequest(format!("{address}here/new")).header("X-Test", "yes").method("POST").body("{\"a\":1}")), Ok(b"taken".to_vec()));
+        assert_eq!(served.join().unwrap(), [(true, true), (false, false), (false, true)]);
         // The server is gone now.
-        assert_eq!(load(here.clone().cache_policy(CachePolicy::ReturnCacheDataDontLoad)), Ok(b"data".to_vec()));
+        assert_eq!(data(here.clone().cache_policy(CachePolicy::ReturnCacheDataDontLoad)), Ok(b"data".to_vec()));
         assert!(load(here.cache_policy(CachePolicy::ReloadIgnoringLocalCacheData)).is_err());
-        assert!(load(UrlRequest("not an address")).is_err());
+        assert_eq!(load(UrlRequest("not an address")).unwrap_err().kind, UrlErrorKind::BadUrl);
     }
 }

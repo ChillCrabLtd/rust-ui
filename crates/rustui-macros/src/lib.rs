@@ -33,6 +33,10 @@ use proc_macro::TokenStream;
 ///
 /// It also defines a function named after the struct that takes the plain and
 /// bound fields in order: `Counter("Apples", is_on.binding())`.
+///
+/// On an `impl UIViewRepresentable for ..` or `impl UIViewControllerRepresentable
+/// for ..` it makes the struct a view that shows something of UIKit. On other
+/// systems the implementation is left out, and the view says that it is missing.
 #[proc_macro_attribute]
 pub fn view(attribute: TokenStream, item: TokenStream) -> TokenStream {
     or_as_it_was(view::expand(attribute.into(), item.clone().into()), item)

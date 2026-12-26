@@ -20,6 +20,9 @@ enum Kind {
 }
 
 pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> {
+    if let Ok(item) = syn::parse2::<syn::ItemImpl>(item.clone()) {
+        return represent(item);
+    }
     let animatable = attribute.to_string() == "animatable";
     let mut item = check::a_struct("view", &item)?;
     let named = match std::mem::replace(&mut item.fields, Fields::Unit) {
@@ -331,4 +334,45 @@ fn take_kind(f: &mut syn::Field) -> Result<Kind> {
         false
     });
     error.map_or(Ok(kind), Err)
+}
+
+/// `impl UIViewRepresentable for Card` makes `Card` a view. Where there is no
+/// UIKit, that says so.
+fn represent(mut item: syn::ItemImpl) -> Result<TokenStream> {
+    let name = item.trait_.as_ref().and_then(|t| t.0.segments.last()).map(|s| s.ident.to_string()).unwrap_or_default();
+    let body = match name.as_str() {
+        "UIViewRepresentable" => quote!(represent_view),
+        "UIViewControllerRepresentable" => quote!(represent_controller),
+        _ => {
+            let at = item.trait_.as_ref().map_or(item.self_ty.span(), |t| t.0.span());
+            return Err(syn::Error::new(at, "#[view] goes on a struct, or on an implementation of UIViewRepresentable or UIViewControllerRepresentable"));
+        }
+    };
+    let has_coordinator = item.items.iter().any(|i| matches!(i, syn::ImplItem::Type(t) if t.ident == "Coordinator"));
+    if !has_coordinator {
+        item.items.push(syn::parse_quote!(
+            type Coordinator = ();
+        ));
+        item.items.push(syn::parse_quote!(
+            fn make_coordinator(&self) {}
+        ));
+    }
+    let ty = &item.self_ty;
+    let label = match &**ty {
+        Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default(),
+        _ => String::new(),
+    };
+    let (impl_generics, _, bounds) = item.generics.split_for_impl();
+    Ok(quote! {
+        #[cfg(target_os = "ios")]
+        #item
+        #[cfg(target_os = "ios")]
+        impl #impl_generics ::rustui::view::View for #ty #bounds {
+            fn body(self) -> impl ::rustui::view::View { ::rustui::ui_kit::#body(self) }
+        }
+        #[cfg(not(target_os = "ios"))]
+        impl #impl_generics ::rustui::view::View for #ty #bounds {
+            fn body(self) -> impl ::rustui::view::View { ::rustui::views_api::Unavailable(#label) }
+        }
+    })
 }

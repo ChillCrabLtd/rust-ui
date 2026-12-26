@@ -95,6 +95,21 @@ impl Image {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         Ok(Self::picture(Picture::from_bytes(bytes)?, 1.0))
     }
+    /// The same, and does all of the work in the background, for photos that only
+    /// the system can read.
+    pub async fn decoded(bytes: Vec<u8>) -> Result<Self, String> {
+        // About the width of a phone; more is decoded when it is shown larger.
+        const GUESS: u32 = 1536;
+        let bytes: std::sync::Arc<[u8]> = bytes.into();
+        let data = bytes.clone();
+        let decoded = crate::task::detached(move || picture::in_turn(|| picture::decode(&data, GUESS))).await?;
+        Ok(Self::picture(Picture::decoded(bytes, decoded, GUESS), 1.0))
+    }
+    /// The picture as a file: the one that it was read from, or a PNG. Icons have
+    /// none.
+    pub fn data(&self) -> Option<Vec<u8>> {
+        if let Source::Picture(p, _) = &self.source { p.file() } else { None }
+    }
     /// Uses 8-bit RGBA pixels with straight alpha.
     ///
     /// # Panics

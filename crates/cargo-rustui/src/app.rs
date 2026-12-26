@@ -4,6 +4,7 @@
 use crate::*;
 use serde_json::Value;
 
+#[derive(Clone)]
 pub struct App {
     pub package: String,
     /// The folder of its `Cargo.toml`.
@@ -26,6 +27,8 @@ pub struct App {
     pub url_schemes: Vec<String>,
     /// Added to the Info.plist.
     pub info_plist: serde_json::Map<String, Value>,
+    /// What Apple has to allow, such as notifications from a server.
+    pub entitlements: serde_json::Map<String, Value>,
     pub icon: Option<PathBuf>,
     pub dark_icon: Option<PathBuf>,
     pub target_dir: PathBuf,
@@ -76,12 +79,60 @@ impl App {
             permissions: list("permissions").unwrap_or_default(),
             url_schemes,
             info_plist: settings["info_plist"].as_object().cloned().unwrap_or_default(),
+            entitlements: settings["entitlements"].as_object().cloned().unwrap_or_default(),
             icon: icon(&dir, "icon.png")?,
             dark_icon: icon(&dir, "icon.dark.png")?,
             package,
             dir,
             target_dir,
         })
+    }
+
+    /// Adds what the crates that the app uses ask of the system for themselves.
+    /// Fails if the app has to say why, and does not.
+    pub fn with_crates(&self, triple: &str) -> Result<App> {
+        let json = capture(cargo().args(["metadata", "--format-version", "1", "--filter-platform", triple]))?;
+        let metadata: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        let mut app = self.clone();
+        app.add_crates(&metadata, triple.contains("apple"))?;
+        Ok(app)
+    }
+    fn add_crates(&mut self, metadata: &Value, apple: bool) -> Result<()> {
+        let list = |v: &Value| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect() };
+        let mut missing = String::new();
+        for p in used_crates(metadata, &self.package) {
+            let (name, wants) = (p["name"].as_str().unwrap_or_default(), &p["metadata"]["rustui"]);
+            for permission in list(&wants["permissions"]) {
+                if !self.permissions.contains(&permission) {
+                    self.permissions.push(permission);
+                }
+            }
+            for (key, value) in wants["info_plist"].as_object().into_iter().flatten() {
+                match (self.info_plist.get_mut(key), value) {
+                    // Several crates can add to a list. Otherwise the app decides.
+                    (Some(Value::Array(have)), Value::Array(more)) => {
+                        let new: Vec<Value> = more.iter().filter(|v| !have.contains(v)).cloned().collect();
+                        have.extend(new);
+                    }
+                    (Some(_), _) => {}
+                    (None, value) => _ = self.info_plist.insert(key.clone(), value.clone()),
+                }
+            }
+            for key in list(&wants["usage_descriptions"]) {
+                if apple && !self.info_plist.get(&key).and_then(Value::as_str).is_some_and(|why| !why.trim().is_empty()) {
+                    missing += &format!("{key} = \"\"   # for {name}\n");
+                }
+            }
+        }
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "iOS shows people why {} asks for something, and ends apps that do not say it. Fill in the reasons in {}:\n\n\
+             [package.metadata.rustui.info_plist]\n{missing}",
+            self.title,
+            self.dir.join("Cargo.toml").display()
+        ))
     }
 
     pub fn artifact(&self, triple: Option<&str>, o: &Options, file: &str) -> PathBuf {
@@ -93,6 +144,29 @@ impl App {
         create_dir(&dir)?;
         Ok(dir)
     }
+}
+
+/// The crates that end up in an app, without the app itself.
+fn used_crates<'a>(metadata: &'a Value, app: &str) -> Vec<&'a Value> {
+    let array = |v: &'a Value| v.as_array().map(Vec::as_slice).unwrap_or_default();
+    let packages = array(&metadata["packages"]);
+    let nodes: std::collections::BTreeMap<&str, &Value> = array(&metadata["resolve"]["nodes"]).iter().filter_map(|n| Some((n["id"].as_str()?, n))).collect();
+    let members = array(&metadata["workspace_members"]);
+    let own = packages.iter().find(|p| p["name"] == app && members.contains(&p["id"])).and_then(|p| p["id"].as_str());
+    let mut found = std::collections::BTreeSet::new();
+    let mut open: Vec<&str> = own.into_iter().collect();
+    while let Some(id) = open.pop() {
+        for d in nodes.get(id).into_iter().flat_map(|n| array(&n["deps"])) {
+            // Not what only builds or tests it.
+            let is_used = array(&d["dep_kinds"]).iter().any(|k| k["kind"].is_null());
+            if let Some(id) = d["pkg"].as_str().filter(|_| is_used)
+                && found.insert(id)
+            {
+                open.push(id);
+            }
+        }
+    }
+    packages.iter().filter(|p| p["id"].as_str().is_some_and(|id| found.contains(id))).collect()
 }
 
 fn folder(package: &Value) -> PathBuf {
@@ -178,6 +252,32 @@ mod tests {
         assert!(links("my-app://").is_err() && links("MyApp").is_err());
         let wrong = json!({ "identifier": "com.example.app", "orientations": ["sideways"] });
         assert!(App::from(&package("app", wrong), "/target".into()).is_err());
+    }
+
+    #[test]
+    fn crates_say_what_they_need() {
+        let mut app = App::from(&package("app", json!({ "identifier": "com.example.app", "info_plist": { "Modes": ["a"], "Own": 1 } })), "/t".into()).unwrap();
+        let node = |id: &str, deps: Value| json!({ "id": id, "deps": deps });
+        let dep = |id: &str, kind: Value| json!({ "pkg": id, "dep_kinds": [{ "kind": kind }] });
+        let mut camera = package(
+            "camera",
+            json!({ "usage_descriptions": ["Why"], "permissions": ["CAMERA"], "info_plist": { "Modes": ["a", "b"], "Own": 2, "New": true } }),
+        );
+        let mut tests = package("tests", json!({ "usage_descriptions": ["Other"] }));
+        let mut own = package("app", Value::Null);
+        for (p, id) in [(&mut camera, "camera 1"), (&mut tests, "tests 1"), (&mut own, "app 1")] {
+            p["id"] = json!(id);
+        }
+        let middle = node("middle 1", json!([dep("camera 1", Value::Null)]));
+        let metadata = json!({ "packages": [camera, tests, own], "workspace_members": ["app 1"], "resolve": { "nodes": [
+            node("app 1", json!([dep("middle 1", Value::Null), dep("tests 1", json!("dev"))])), middle, node("camera 1", json!([])),
+        ] } });
+        let error = app.add_crates(&metadata, true).unwrap_err();
+        assert!(error.contains("Why = \"\"   # for camera") && !error.contains("Other"), "{error}");
+        app.info_plist.insert("Why".into(), json!("To scan codes"));
+        app.add_crates(&metadata, true).unwrap();
+        assert_eq!(app.permissions, ["CAMERA"]);
+        assert_eq!(Value::Object(app.info_plist), json!({ "Modes": ["a", "b"], "Own": 1, "New": true, "Why": "To scan codes" }));
     }
 
     #[test]

@@ -1,9 +1,13 @@
 //! What the core asks of the system it runs on. The shell fills this in.
 
 use crate::picture::Decoded;
-use std::cell::Cell;
-use std::sync::{Arc, Mutex, OnceLock};
-use std::task::{Poll, Waker};
+use crate::task::with_checked_continuation;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
+use std::time::Duration;
 
 /// A tap that the user feels, for `.sensoryFeedback(..)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,11 +66,25 @@ impl SensoryFeedback {
 
 type Hook = Cell<Option<fn(&str)>>;
 type ColorName = fn([f32; 4]) -> String;
+type Share = fn(&[ShareItem]);
 thread_local! {
     static OPEN: Hook = const { Cell::new(None) };
-    static SHARE: Hook = const { Cell::new(None) };
+    static SHARE: Cell<Option<Share>> = const { Cell::new(None) };
+    static URLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static COLOR_NAME: Cell<Option<ColorName>> = const { Cell::new(None) };
     static FEEDBACK: Cell<Option<fn(SensoryFeedback)>> = const { Cell::new(None) };
+}
+
+static LIVE: AtomicBool = AtomicBool::new(false);
+/// Says that this is an app that people use, whose secrets, pickers and the like
+/// are real. Tests and snapshots have none of these.
+#[doc(hidden)]
+pub fn set_live() {
+    LIVE.store(true, Ordering::Relaxed);
+}
+#[doc(hidden)]
+pub fn is_live() -> bool {
+    LIVE.load(Ordering::Relaxed)
 }
 
 /// Sets how to open an address in the browser or the app that handles it. Call
@@ -74,8 +92,67 @@ thread_local! {
 pub fn set_open_url(open: fn(&str)) {
     OPEN.set(Some(open));
 }
-/// Sets how to show the system's sheet for sharing text or an address.
-pub fn set_share(share: fn(&str)) {
+/// Hands an address to the app, as if a link had opened it: `.onOpenURL` gets it.
+/// Call it from the main thread.
+pub fn deliver_url(url: impl Into<String>) {
+    URLS.with_borrow_mut(|u| u.push(url.into()));
+    crate::state::request_repaint();
+}
+pub(crate) fn take_urls() -> Vec<String> {
+    URLS.take()
+}
+
+/// Something that a [`ShareLink`](crate::views::ShareLink) hands on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShareItem {
+    /// Some words, or an address.
+    Text(String),
+    File(PathBuf),
+    /// A picture as a file, such as a PNG.
+    Image(Vec<u8>),
+}
+impl From<&str> for ShareItem {
+    fn from(text: &str) -> Self {
+        ShareItem::Text(text.into())
+    }
+}
+impl From<String> for ShareItem {
+    fn from(text: String) -> Self {
+        ShareItem::Text(text)
+    }
+}
+impl From<&Path> for ShareItem {
+    fn from(path: &Path) -> Self {
+        ShareItem::File(path.into())
+    }
+}
+impl From<PathBuf> for ShareItem {
+    fn from(path: PathBuf) -> Self {
+        ShareItem::File(path)
+    }
+}
+impl From<crate::views::Image> for ShareItem {
+    fn from(image: crate::views::Image) -> Self {
+        ShareItem::Image(image.data().unwrap_or_default())
+    }
+}
+/// One thing to share, or several.
+pub trait IntoShareItems {
+    fn into_items(self) -> Vec<ShareItem>;
+}
+impl<T: Into<ShareItem>> IntoShareItems for T {
+    fn into_items(self) -> Vec<ShareItem> {
+        vec![self.into()]
+    }
+}
+impl<T: Into<ShareItem>> IntoShareItems for Vec<T> {
+    fn into_items(self) -> Vec<ShareItem> {
+        self.into_iter().map(Into::into).collect()
+    }
+}
+
+/// Sets how to show the system's sheet for sharing.
+pub fn set_share(share: fn(&[ShareItem])) {
     SHARE.set(Some(share));
 }
 /// Sets how to describe a colour in words, such as "dark blue".
@@ -97,13 +174,18 @@ pub fn feedback(feedback: SensoryFeedback) {
     }
 }
 
-/// How to get data from an address, and what may answer instead of the server.
+/// What to ask of which server, and what may answer instead of it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct UrlRequest {
     pub url: String,
     pub cache_policy: CachePolicy,
+    /// Such as "GET", which is the default, or "POST".
+    pub method: String,
     /// Header fields, such as `("Authorization", "Bearer ..")`.
     pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+    /// How long the server may be silent.
+    pub timeout: Duration,
 }
 /// Whether data that was loaded before is good enough.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -126,7 +208,14 @@ impl CachePolicy {
 }
 #[allow(non_snake_case)]
 pub fn UrlRequest(url: impl Into<String>) -> UrlRequest {
-    UrlRequest { url: url.into(), cache_policy: CachePolicy::default(), headers: Vec::new() }
+    UrlRequest {
+        url: url.into(),
+        cache_policy: CachePolicy::default(),
+        method: "GET".into(),
+        headers: Vec::new(),
+        body: None,
+        timeout: Duration::from_secs(60),
+    }
 }
 impl UrlRequest {
     pub fn cache_policy(mut self, policy: CachePolicy) -> Self {
@@ -137,10 +226,65 @@ impl UrlRequest {
         self.headers.push((name.into(), value.into()));
         self
     }
+    pub fn method(mut self, method: impl Into<String>) -> Self {
+        self.method = method.into();
+        self
+    }
+    /// What to send. Say what it is with a header, such as
+    /// `.header("Content-Type", "application/json")`.
+    pub fn body(mut self, body: impl Into<Vec<u8>>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
 }
-/// Takes the data, or says in the user's language what went wrong. It can be
-/// called on any thread.
-pub type Answer = Box<dyn FnOnce(Result<Vec<u8>, String>) + Send>;
+/// What a server said about the data that it sent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UrlResponse {
+    /// Where it came from in the end.
+    pub url: String,
+    /// Such as 200, or 404 if there is nothing at the address.
+    pub status_code: u16,
+    pub headers: Vec<(String, String)>,
+}
+impl UrlResponse {
+    /// Whether the server did what it was asked for.
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status_code)
+    }
+    /// A header field, however its name is capitalised.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+}
+/// Why there was no answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UrlError {
+    pub kind: UrlErrorKind,
+    /// In the user's language.
+    pub message: String,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UrlErrorKind {
+    BadUrl,
+    NotConnectedToInternet,
+    TimedOut,
+    /// This platform cannot load anything yet.
+    Unavailable,
+    Other,
+}
+impl std::fmt::Display for UrlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for UrlError {}
+
+/// Takes the data, or what went wrong. It can be called on any thread.
+pub type Answer = Box<dyn FnOnce(Result<(Vec<u8>, UrlResponse), UrlError>) + Send>;
 /// Starts loading, and returns how to stop that.
 pub type Fetch = fn(&UrlRequest, Answer) -> Box<dyn FnOnce()>;
 thread_local! {
@@ -151,55 +295,76 @@ thread_local! {
 pub fn set_fetch(fetch: Fetch) {
     FETCH.set(Some(fetch));
 }
-/// Loads data without blocking. Dropping the future stops it.
-pub(crate) fn fetch(request: &UrlRequest) -> impl Future<Output = Result<Vec<u8>, String>> + 'static {
-    #[derive(Default)]
-    struct Shared {
-        result: Option<Result<Vec<u8>, String>>,
-        waiting: Option<Waker>,
+/// Loads data, like Swift's `URLSession`.
+pub struct UrlSession(());
+impl UrlSession {
+    pub fn shared() -> Self {
+        UrlSession(())
     }
+    /// Sends a request and waits for all of the answer, without blocking anything:
+    ///
+    /// ```ignore
+    /// let request = UrlRequest("https://example.com/notes").method("POST").body(json);
+    /// let (data, response) = UrlSession::shared().data(request).await?;
+    /// ```
+    ///
+    /// Any answer is a success, also one that says that there is nothing: see
+    /// [`UrlResponse::is_success`]. Dropping the future stops the request, as when
+    /// the view with the `.task` goes away.
+    pub async fn data(&self, request: impl Into<UrlRequest>) -> Result<(Vec<u8>, UrlResponse), UrlError> {
+        fetch(&request.into()).await
+    }
+}
+impl From<&str> for UrlRequest {
+    fn from(url: &str) -> Self {
+        UrlRequest(url)
+    }
+}
+impl From<String> for UrlRequest {
+    fn from(url: String) -> Self {
+        UrlRequest(url)
+    }
+}
+
+pub(crate) fn fetch(request: &UrlRequest) -> impl Future<Output = Result<(Vec<u8>, UrlResponse), UrlError>> + 'static {
     struct Stop(Option<Box<dyn FnOnce()>>);
     impl Drop for Stop {
         fn drop(&mut self) {
             self.0.take().into_iter().for_each(|stop| stop());
         }
     }
-    let shared = Arc::new(Mutex::new(Shared::default()));
-    let sender = shared.clone();
-    let answer: Answer = Box::new(move |result| {
-        let mut s = sender.lock().unwrap_or_else(|e| e.into_inner());
-        s.result = Some(result);
-        s.waiting.take().into_iter().for_each(Waker::wake);
-    });
     let mut stop = Stop(None);
-    if let Some(path) = request.url.strip_prefix("file://") {
-        let path = path.to_string();
-        std::thread::spawn(move || answer(std::fs::read(path).map_err(|e| e.to_string())));
-    } else if let Some(fetch) = FETCH.get() {
-        stop.0 = Some(fetch(request, answer));
-    } else {
-        answer(Err("Loading from the network is not available on this platform yet".into()));
-    }
-    let mut asked = false;
-    std::future::poll_fn(move |cx| {
-        let stop = &mut stop;
+    let waiting = with_checked_continuation(|done| {
+        let answer: Answer = Box::new(move |result| done.resume(result));
+        if let Some(path) = request.url.strip_prefix("file://") {
+            let (path, url) = (path.to_string(), request.url.clone());
+            std::thread::spawn(move || {
+                let data = std::fs::read(path).map_err(|e| UrlError { kind: UrlErrorKind::Other, message: e.to_string() });
+                answer(data.map(|d| (d, UrlResponse { url, status_code: 200, headers: Vec::new() })));
+            });
+        } else if let Some(fetch) = FETCH.get() {
+            stop.0 = Some(fetch(request, answer));
+        } else {
+            let message = "Loading from the network is not available on this platform yet".into();
+            answer(Err(UrlError { kind: UrlErrorKind::Unavailable, message }));
+        }
+    });
+    async move {
+        let mut stop = stop;
         // Even an answer that is there at once waits for what is shown until then.
-        if !std::mem::replace(&mut asked, true) {
+        let mut asked = false;
+        std::future::poll_fn(|cx| {
+            if std::mem::replace(&mut asked, true) {
+                return Poll::Ready(());
+            }
             cx.waker().wake_by_ref();
-            return Poll::Pending;
-        }
-        let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
-        match s.result.take() {
-            Some(result) => {
-                stop.0 = None;
-                Poll::Ready(result)
-            }
-            None => {
-                s.waiting = Some(cx.waker().clone());
-                Poll::Pending
-            }
-        }
-    })
+            Poll::Pending
+        })
+        .await;
+        let result = waiting.await;
+        stop.0 = None;
+        result
+    }
 }
 
 type DecodeImage = fn(&[u8], u32) -> Option<Result<Decoded, String>>;
@@ -222,6 +387,9 @@ fn run(hook: Option<fn(&str)>, what: &str, value: &str) {
 pub(crate) fn open_url(url: &str) {
     run(OPEN.get(), "opening links", url);
 }
-pub(crate) fn share(text: &str) {
-    run(SHARE.get(), "sharing", text);
+pub(crate) fn share(items: &[ShareItem]) {
+    match SHARE.get() {
+        Some(share) => share(items),
+        None => eprintln!("rustui: sharing is not available on this platform yet"),
+    }
 }

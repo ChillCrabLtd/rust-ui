@@ -8,6 +8,7 @@ use crate::editing::{Editor, TextEvent};
 use crate::element::*;
 use crate::env::{Env, ScenePhase, SizeClasses, UserInterfaceSizeClass};
 use crate::geometry::*;
+use crate::platform;
 use crate::resource::Locale;
 use crate::scene::Scene;
 use crate::state::{self, Mark, Observed};
@@ -23,10 +24,16 @@ use std::rc::{Rc, Weak};
 thread_local! {
     // One per UI thread, for its whole life: loading fonts is slow.
     static TEXT: &'static RefCell<TextSystem> = Box::leak(Box::default());
+    static LAST_TOUCH: Cell<Point> = const { Cell::new(Point::ZERO) };
 }
 /// Text layout, for gesture handlers. Not available while a frame is produced.
 pub(crate) fn measuring_text() -> RefMut<'static, TextSystem> {
     TEXT.with(|t| *t).borrow_mut()
+}
+/// Where in the window a finger was lifted last, for what the system shows about
+/// it, such as a popover.
+pub fn last_touch() -> Point {
+    LAST_TOUCH.get()
 }
 /// Registers a font for use by the app.
 pub fn register_font(data: Vec<u8>) {
@@ -305,6 +312,7 @@ impl Host {
     /// Updates until nothing changes any more. Lifecycle callbacks may write
     /// state, but views that never stop changing must not hang the app.
     pub(crate) fn settle(&mut self) {
+        platform::take_urls().into_iter().for_each(|url| self.open_url(url));
         for _ in 0..8 {
             if !self.needs_update() {
                 break;
@@ -502,8 +510,28 @@ impl Host {
         if let Some(tree) = &self.tree {
             tree.hit(at, Affine::IDENTITY, &mut hits);
         }
+        // Around a view of the system things can scroll, but what it is touched
+        // for is its own affair.
+        if hits.first().is_some_and(|h| h.gesture.native.is_some()) {
+            for h in &mut hits {
+                let g = std::mem::take(&mut h.gesture);
+                h.gesture = Gesture { drag: g.drag, attached: g.attached, wheel: g.wheel, ..Gesture::default() };
+            }
+        }
         self.contest(|c, out| c.down(finger, at, time, hits, out));
         state::request_repaint();
+    }
+    /// The view of the system that a touch here is for. At an edge where a swipe
+    /// goes back it is for that.
+    pub fn native_at(&self, at: Point) -> Option<u64> {
+        let mut hits = Vec::new();
+        self.tree.as_ref()?.hit(at, Affine::IDENTITY, &mut hits);
+        let id = hits.first()?.gesture.native?;
+        (!hits.iter().any(|h| h.gesture.drag.as_ref().is_some_and(|d| d.starts_at_edge((h.to_local * at).x).unwrap_or(false)))).then_some(id)
+    }
+    /// Whether a finger moves something, or belongs to a gesture of the app.
+    pub fn is_dragging(&self, finger: u64) -> bool {
+        self.contest.is_dragging(finger)
     }
     pub fn touch_move(&mut self, finger: u64, at: Point, time: f64) {
         set_now(time);
@@ -511,6 +539,7 @@ impl Host {
     }
     pub fn touch_up(&mut self, finger: u64, at: Point, time: f64) {
         set_now(time);
+        LAST_TOUCH.set(at);
         self.contest(|c, out| c.up(finger, at, time, out));
     }
     /// The system took the finger away: nothing it did counts.

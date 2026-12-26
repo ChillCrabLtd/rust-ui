@@ -256,6 +256,18 @@ Chỉ phần **tô màu** chuyển sang xám; chữ màu nhấn giữ nguyên. M
 | Nhấn giữ rồi kéo | `.first(true)` ngay khi chạm, `.second(true, nil)` khi đủ giờ |
 | Kéo thả | Giữ 0,5 giây; view phóng 1,12 và có bóng, khi rời chỗ còn 1,07 và trong 80%. View gốc vẫn ở chỗ cũ. Thả trúng thì thu còn 0,65 và mờ đi |
 
+## View gốc trong SwiftUI
+
+Đo bằng `UIViewRepresentable` trên iOS 27.3, theo từng chiều:
+
+| Trường hợp | Kích thước |
+|---|---|
+| Không có kích thước riêng (`noIntrinsicMetric`) | Nhận hết phần được đề nghị; `fixedSize()` thì bằng 0 |
+| Ưu tiên ôm nội dung (hugging) từ 750 | Không lớn hơn kích thước riêng |
+| Ưu tiên ôm nội dung dưới 750, như `UILabel` (251) | Giãn hết phần được đề nghị |
+| Ưu tiên chống nén (compression resistance) từ 750, như `UILabel` | Không nhỏ hơn kích thước riêng, tràn ra ngoài nếu thiếu chỗ |
+| Ưu tiên chống nén dưới 750 | Thu lại vừa phần được đề nghị |
+
 ## Hiệu ứng
 
 | Mục | Số đo |

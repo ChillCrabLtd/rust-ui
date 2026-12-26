@@ -149,6 +149,7 @@ const CONTENT: [&str; 13] = [
 ];
 
 /// The pages about windows, and what is on them.
+const SYSTEM: [&str; 9] = ["A web page", "A map", "A film", "Between other views", "Photos", "Files", "Notifications", "Secrets", "The network"];
 const WINDOWS: [&str; 8] = [
     "Two columns",
     "Three columns",
@@ -203,6 +204,11 @@ fn every_screen_passes_the_audit() {
         app.open(page);
         issues.extend(app.audit(page));
     }
+    for page in SYSTEM {
+        let mut app = App::with(Snapshot::default(), || NavigationStack(showcase::system::SystemTour()));
+        app.open(page);
+        issues.extend(app.audit(page));
+    }
     issues.retain(|i| !PALE.iter().any(|name| i.contains(&format!("Contrast {name:?}"))));
     issues.retain(|i| !SMALL.iter().any(|name| i.contains(&format!("HitRegion {name:?}"))));
     assert!(issues.is_empty(), "{issues:#?}");
@@ -225,6 +231,11 @@ fn the_largest_text_stays_on_screen() {
         }
         for page in CONTENT {
             let mut app = App::with(shot(), move || NavigationStack(showcase::content::ContentTour()).environment(direction));
+            app.open(page);
+            app.nothing_sticks_out(page);
+        }
+        for page in SYSTEM {
+            let mut app = App::with(shot(), move || NavigationStack(showcase::system::SystemTour()).environment(direction));
             app.open(page);
             app.nothing_sticks_out(page);
         }

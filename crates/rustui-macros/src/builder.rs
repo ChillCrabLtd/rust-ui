@@ -95,6 +95,8 @@ pub fn snake(name: &str) -> String {
         "rotation3DEffect" => return "rotation_3d_effect".into(),
         "glassEffectID" => return "glass_effect_id".into(),
         "onOpenURL" => return "on_open_url".into(),
+        "callJavaScript" => return "call_javascript".into(),
+        "loadHTML" => return "load_html".into(),
         "sourceID" => return "source_id".into(),
         _ => {}
     }
@@ -509,7 +511,8 @@ impl Arg {
         let label = if label.is_empty() { self.name() } else { label.to_string() };
         let value = argument(self.value.clone(), dot_type(callee, &label)).unwrap_or_else(check::wrong);
         // As with views, a label that is none spoils nothing else.
-        let is_label = label.is_empty() && matches!(callee, "Button" | "Toggle" | "Stepper" | "NavigationLink" | "Menu" | "Link" | "ShareLink");
+        let is_label =
+            label.is_empty() && matches!(callee, "Button" | "Toggle" | "Stepper" | "NavigationLink" | "Menu" | "Link" | "ShareLink" | "PhotosPicker");
         let is_expression = is_label && ident(self.value.clone().into_iter().next().as_ref()).is_some_and(|i| i != "move");
         Ok(if is_expression { quote_spanned!(self.span()=> ::rustui::view::given_label(#value)) } else { value })
     }
@@ -579,9 +582,19 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
             | "Tab",
             "",
         ) => TEXT,
-        ("Picker" | "DatePicker" | "ColorPicker" | "LabeledContent" | "GroupBox" | "ContentUnavailableView" | "Link" | "ShareLink" | "ProgressView", "") => {
-            TEXT
-        }
+        (
+            "Picker"
+            | "DatePicker"
+            | "ColorPicker"
+            | "LabeledContent"
+            | "GroupBox"
+            | "ContentUnavailableView"
+            | "Link"
+            | "ShareLink"
+            | "PhotosPicker"
+            | "ProgressView",
+            "",
+        ) => TEXT,
         ("LabeledContent", "value") | ("ContentUnavailableView", "description") | (_, "header") | ("badge", _) => TEXT,
         ("navigation_title" | "tab_item" | "alert" | "confirmation_dialog" | TEXT, "") | ("alert", "message") | ("searchable", "prompt") | (_, "footer") => {
             TEXT
@@ -629,6 +642,10 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         (_, "transaction") => "Animation",
         (_, "pinned_views") => "PinnedScrollableViews",
         (_, "cache_policy") => "CachePolicy",
+        ("map_style", _) => "MapStyle",
+        ("Map", "position") => "MapCameraPosition",
+        (_, "matching") | ("", "of") => "PhotosPickerFilter",
+        (_, "allowed_content_types" | "content_type") => "UTType",
         (_, "image") => "ImageResource",
         (_, "color" | "colors") => "Color",
         (_, "edges") | ("padding" | "content_margins", _) => "Edge",
@@ -683,7 +700,8 @@ pub fn is_setter(callee: &str, label: &str) -> bool {
         || matches!((callee, label), ("TapGesture" | "SpatialTapGesture", "count") | ("SpringKeyframe", "spring"))
         || matches!((callee, label), ("AngularGradient", "start_angle" | "end_angle" | "angle"))
         || callee == "UnevenRoundedRectangle" && label.ends_with("_radius")
-        || matches!((callee, label), ("AsyncImage", "scale" | "transaction") | ("UrlRequest", "cache_policy"))
+        || matches!((callee, label), ("AsyncImage", "scale" | "transaction") | ("UrlRequest", "cache_policy" | "timeout"))
+        || matches!((callee, label), ("PhotosPicker", "max_selection_count" | "matching"))
         || matches!((callee, label), ("DisclosureGroup" | "Section", "is_expanded"))
         || matches!((callee, label), ("NavigationSplitView", "column_visibility" | "preferred_compact_column"))
         || matches!((callee, label), ("TabView" | "List", "selection") | ("NavigationStack", "path") | ("ContentUnavailableView", "description" | "actions"))
@@ -906,7 +924,7 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             }
             Ok(quote!(#path(#(#positional,)* #f)#setters))
         }
-        ("Toggle" | "ColorPicker", Some(body)) => {
+        ("Toggle" | "ColorPicker" | "PhotosPicker", Some(body)) => {
             let l = views(body)?;
             Ok(quote!(#path(#l, #(#positional),*)#setters))
         }
@@ -1182,6 +1200,22 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let v = values()?;
             quote!(#out.list_row_separator_edges(#(#v),*))
         }
+        "photos_picker" => {
+            let pick = |l: &str| args.iter().find(|a| a.label(l)).map(|a| a.value(&name, "")).transpose();
+            let missing = |l: &str| Error::new(f.span(), format!("`.photosPicker` needs `{l}:`"));
+            let shown = pick("is_presented")?.ok_or_else(|| missing("isPresented"))?;
+            let selection = pick("selection")?.ok_or_else(|| missing("selection"))?;
+            let none = || quote!(::core::option::Option::None);
+            let most = pick("max_selection_count")?.map_or_else(none, |n| quote!(::core::option::Option::Some(#n)));
+            let filter = pick("matching")?.unwrap_or_else(none);
+            quote!(#out.#f(#shown, #selection, #most, #filter))
+        }
+        "file_importer" | "file_exporter" => {
+            let (v, run) = (values()?, action(body.unwrap_or_default(), "_")?);
+            let several = args.iter().any(|a| a.label("allows_multiple_selection"));
+            let f = if several { format_ident!("file_importer_multiple") } else { f.clone() };
+            quote!(#out.#f(#(#v,)* #run))
+        }
         "sheet" | "full_screen_cover" if body.is_some() => {
             let content = view_closure(body.unwrap_or_default())?;
             let first = args.first().ok_or_else(|| Error::new(f.span(), "this needs `isPresented:` or `item:`"))?;
@@ -1356,6 +1390,8 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
                 (None, _) => None,
                 (Some(b), "on_change") => Some(action(b, "_, _")?),
                 (Some(b), n) if n.starts_with("on_") => Some(action(b, "")?),
+                // `{ |photo| .. }` of a modifier from another crate.
+                (Some(b), _) if is_punct(b.clone().into_iter().next().as_ref(), '|') => Some(closure_with(b, "")?),
                 (Some(b), _) => Some(views(b)?),
             };
             quote!(#out.#f(#(#v,)* #extra))

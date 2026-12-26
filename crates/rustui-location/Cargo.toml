@@ -1,0 +1,18 @@
+[package]
+name = "rustui-location"
+description = "Where the device is, for RustUI apps."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rustui.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSObject", "NSString"] }
+
+# What an app that uses this asks of the system. Gathered by `cargo rustui`.
+[package.metadata.rustui]
+usage_descriptions = ["NSLocationWhenInUseUsageDescription"]
+permissions = ["android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"]

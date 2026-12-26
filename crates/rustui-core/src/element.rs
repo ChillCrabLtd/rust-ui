@@ -847,6 +847,13 @@ pub(crate) struct Drag {
     pub ended: Rc<dyn Fn(DragValue)>,
 }
 
+impl Drag {
+    /// Whether a touch here is at the edge that it goes before all others at.
+    pub fn starts_at_edge(&self, x: f64) -> Option<bool> {
+        self.leading_edge.map(|w| if w < 0.0 { x >= -w } else { x <= w })
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Gesture {
     pub tap: Option<Rc<dyn Fn(Point)>>,
@@ -864,6 +871,8 @@ pub(crate) struct Gesture {
     pub drag: Option<Drag>,
     pub wheel: Option<Rc<dyn Fn(Vec2)>>,
     pub fills_row: bool,
+    /// The view of the system that this is, which gets touches itself.
+    pub native: Option<u64>,
     /// Gestures of the app.
     pub attached: Vec<crate::gesture::Attached>,
 }
@@ -1458,8 +1467,35 @@ impl<'a> PaintCx<'a> {
         let below = std::mem::take(&mut self.scene.ops);
         paint(self);
         let content = std::mem::replace(&mut self.scene.ops, below);
-        if !content.is_empty() {
+        if content.iter().any(|op| matches!(op, DrawOp::Native { .. })) {
+            self.around_natives(effect, content);
+        } else if !content.is_empty() {
             self.scene.ops.push(DrawOp::Group { effect, content: Rc::new(content) });
+        }
+    }
+    /// Effects do not reach views of the system, which are not in the picture.
+    /// They can have a shadow, and the shape of a mask.
+    fn around_natives(&mut self, effect: Effect, content: Vec<DrawOp>) {
+        match effect {
+            Effect::Shadow { .. } => {
+                let filled = |op: &DrawOp| match op {
+                    DrawOp::Native { size, transform, backdrop, .. } => {
+                        DrawOp::FillRect { rect: Rect::from_origin_size(Point::ZERO, *size), color: *backdrop, transform: *transform }
+                    }
+                    op => op.clone(),
+                };
+                self.scene.ops.push(DrawOp::Group { effect, content: Rc::new(content.iter().map(filled).collect()) });
+                self.scene.ops.extend(content);
+            }
+            Effect::Mask(mask) => match &mask[..] {
+                [DrawOp::Fill { path, transform, .. }] => {
+                    self.scene.ops.push(DrawOp::PushClip { path: path.clone(), transform: *transform });
+                    self.scene.ops.extend(content);
+                    self.scene.ops.push(DrawOp::Pop);
+                }
+                _ => self.scene.ops.extend(content),
+            },
+            _ => self.scene.ops.extend(content),
         }
     }
     pub(crate) fn blurred(&mut self, radius: f64, paint: impl FnOnce(&mut Self)) {

@@ -8,6 +8,7 @@ pub mod motion;
 pub mod pad;
 pub mod parts;
 pub mod resources;
+pub mod system;
 pub mod writing;
 
 use glass::{GlassTour, SearchScreen};
@@ -109,6 +110,10 @@ fn windows_topic() -> Topic {
     Topic { title: "Windows", subtitle: "Columns on iPad, and where you left off", icon: "sidebar.leading", color: Color::INDIGO }
 }
 
+fn system_topic() -> Topic {
+    Topic { title: "System", subtitle: "Web pages, photos, files and notices", icon: "gearshape", color: Color::GRAY }
+}
+
 #[view]
 struct HomeScreen {}
 
@@ -133,6 +138,8 @@ impl View for HomeScreen {
                         NavigationLink(TopicCard(content_topic())) { content::ContentTour() }
                             .buttonStyle(.plain)
                         NavigationLink(TopicCard(windows_topic())) { pad::PadTour() }
+                            .buttonStyle(.plain)
+                        NavigationLink(TopicCard(system_topic())) { system::SystemTour() }
                             .buttonStyle(.plain)
                         CounterCard("Counter")
                     }

@@ -10,3 +10,11 @@ rustui-core.workspace = true
 rustui-macros.workspace = true
 rustui-render.workspace = true
 rustui-shell.workspace = true
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSObject", "NSString", "NSURL", "NSValue"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "UIResponder", "UIViewController"] }

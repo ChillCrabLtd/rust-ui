@@ -24,6 +24,8 @@
 //! # host.frame(0.0);
 //! ```
 
+#[cfg(target_os = "ios")]
+pub use rustui_core::ui_kit;
 /// Every built-in view and modifier.
 pub use rustui_core::views as views_api;
 pub use rustui_core::{
@@ -36,6 +38,8 @@ pub use rustui_render::Snapshot;
 pub use rustui_render::testing::{self, TestApp};
 pub use rustui_shell as shell;
 
+pub mod system;
+
 // Lets the macros refer to this crate as `::rustui` from its own code.
 extern crate self as rustui;
 #[cfg(debug_assertions)]
@@ -44,6 +48,11 @@ pub use rustui_core::inspect;
 
 /// Everything an app usually needs.
 pub mod prelude {
+    pub use crate::system::{
+        Coordinate, DateComponents, Keychain, KeychainAccessibility, NetworkInterface, NetworkMonitor, NotificationAction, NotificationCategory,
+        NotificationContent, NotificationRequest, NotificationResponse, NotificationTrigger, Notifications, Permission, PermissionStatus, PhotosPicker,
+        PhotosPickerFilter, PhotosPickerItem, SystemExt, UTType, UserNotificationCenter,
+    };
     pub use crate::{animatable, observable, preview, ui, view};
     pub use rustui_core::animation::{Animation, Transition};
     pub use rustui_core::attributed::{AttributeContainer, AttributedString, LinePattern, LineStyle};
@@ -55,7 +64,7 @@ pub mod prelude {
         CoordinateSpace, DragGesture, DragValue, ExclusiveValue, Gesture, GestureState, LongPressGesture, MagnifyGesture, MagnifyValue, RotateGesture,
         RotateValue, SequenceValue, SimultaneousValue, SpatialTapGesture, SpatialTapValue, TapGesture, Transaction,
     };
-    pub use rustui_core::platform::{CachePolicy, ImpactWeight, SensoryFeedback, UrlRequest};
+    pub use rustui_core::platform::{CachePolicy, ImpactWeight, SensoryFeedback, UrlRequest, UrlSession};
     pub use rustui_core::resource::{ImageResource, Locale, LocalizedStringResource};
     pub use rustui_core::state::{AppStorage, Binding, Environment, State, with_animation, with_animation_completion};
     pub use rustui_core::storage::{AppStorageValue, StoredValue};
@@ -63,7 +72,7 @@ pub mod prelude {
         Axis, Color, ColorScheme, ColorSchemeContrast, ControlSize, DynamicTypeSize, Font, FontDesign, FontWeight, FontWidth, LayoutDirection,
         LegibilityWeight, TextAlignment, TextCase, TruncationMode,
     };
-    pub use rustui_core::task::{detached, run_on_main, sleep, spawn};
+    pub use rustui_core::task::{detached, run_on_main, sleep, spawn, with_checked_continuation};
     pub use rustui_core::view::{AnyView, Either, Group, Identifiable, IndexSet, IntoLabel, RemoveAndMove, View};
     pub use rustui_core::views::*;
     pub use rustui_core::{

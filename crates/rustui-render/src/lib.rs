@@ -110,6 +110,9 @@ impl Renderer {
         let target = target.create_view(&Default::default());
         let passes = count_passes(ops);
         self.glass.begin(passes, size, scale);
+        // There is one page behind all of them, as a rule.
+        let native = ops.iter().find_map(|op| if let DrawOp::Native { backdrop, .. } = op { Some(*backdrop) } else { None });
+        self.glass.backdrop = native.unwrap_or_default();
         let direct = passes == 0 || target.texture().usage().contains(Usage::TEXTURE_BINDING);
         let picture = if direct {
             target.clone()
@@ -184,6 +187,15 @@ impl Renderer {
                         self.glass.material(encoder, picture, *material, area, &self.sheets[sheet].view);
                         below.fill_from_sheet(path, Affine::scale(scale) * *transform, sheet);
                         below.drawn.push(seen);
+                    }
+                    continue;
+                }
+                DrawOp::Native { .. } => {
+                    let area = pixels(bounds(op).intersect(clip), scale).intersect(self.pixels());
+                    if area.area() > 0.0 {
+                        draw_below!();
+                        below.begin(&open, scale);
+                        self.cut_out(encoder, picture, op, &open, area, scale);
                     }
                     continue;
                 }
@@ -359,6 +371,25 @@ impl Renderer {
         }
     }
 
+    /// Makes a hole in the picture, which shows what is behind the window's.
+    /// Opacity leaves some of the picture there.
+    fn cut_out(&mut self, encoder: &mut wgpu::CommandEncoder, picture: &wgpu::TextureView, op: &DrawOp, open: &[Open], area: Rect, scale: f64) {
+        let DrawOp::Native { size, transform, .. } = op else { return };
+        let mut shape = self.canvas();
+        let clips = || open.iter().filter(|o| matches!(o.op, DrawOp::PushClip { .. }));
+        shape.begin(&[], scale);
+        clips().for_each(|o| shape.push(o.op, scale));
+        let opacity = open.last().map_or(1.0, |o| o.opacity);
+        let fill = DrawOp::FillRect { rect: size.to_rect(), color: [1.0, 1.0, 1.0, opacity], transform: *transform };
+        shape.draw(&fill, scale, self.window(scale), &mut self.resources, &self.images);
+        clips().for_each(|o| shape.pop(o.op));
+        let sheet = self.sheet(encoder, area);
+        let view = self.sheets[sheet].view.clone();
+        self.flush(encoder, &view, &mut false, &shape, &[]);
+        self.glass.change(encoder, &view, &Change::Cut, area, picture);
+        self.canvases.push(shape);
+    }
+
     fn draw_lens(&mut self, encoder: &mut wgpu::CommandEncoder, picture: &wgpu::TextureView, placed: (&Lens, Rect, f32), content: &[DrawOp], scale: f64) {
         // What is seen only through it.
         let mut inside = self.canvas();
@@ -410,7 +441,7 @@ impl Renderer {
 /// Whether drawing this takes a picture of what is below.
 fn is_pane(op: &DrawOp) -> bool {
     match op {
-        DrawOp::Glass(_) | DrawOp::Lens { .. } | DrawOp::ScrollEdge { .. } | DrawOp::Material { .. } => true,
+        DrawOp::Glass(_) | DrawOp::Lens { .. } | DrawOp::ScrollEdge { .. } | DrawOp::Material { .. } | DrawOp::Native { .. } => true,
         // Those inside get pictures of their own.
         _ => false,
     }
@@ -501,6 +532,7 @@ fn bounds(op: &DrawOp) -> Rect {
         DrawOp::Shadow { rect, blur, transform, .. } => transform.transform_rect_bbox(rect.inflate(*blur * 1.5, *blur * 1.5)),
         DrawOp::Glass(layer) => layer.bounds(),
         DrawOp::Lens { lens, .. } => lens.bounds(),
+        DrawOp::Native { size, transform, .. } => transform.transform_rect_bbox(size.to_rect()),
         DrawOp::Texture { area, .. } => *area,
         DrawOp::Group { effect, content } => {
             let r = all_bounds(content);

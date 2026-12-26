@@ -6,6 +6,7 @@
 
 pub mod accessibility;
 pub mod input;
+pub mod native;
 pub mod storage;
 
 use objc2::rc::{Allocated, Retained};
@@ -188,6 +189,7 @@ define_class!(
                 open_contexts(msg_send![options, URLContexts]);
                 let activities: *mut AnyObject = msg_send![options, userActivities];
                 each(activities, |a| open_activity(a));
+                LAUNCH_NOTIFICATION.set(msg_send![options, notificationResponse]);
             }
             // SAFETY: called on the main thread with the app's window scene.
             let window = unsafe {
@@ -216,6 +218,15 @@ define_class!(
 unsafe extern "C" {
     static UIKeyboardWillChangeFrameNotification: *const AnyObject;
     static UIKeyboardFrameEndUserInfoKey: *const AnyObject;
+}
+
+thread_local! {
+    /// The UNNotificationResponse that started the app.
+    static LAUNCH_NOTIFICATION: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+}
+/// What the user did with a notification while the app was not running, once.
+pub fn take_launch_notification() -> Option<Retained<AnyObject>> {
+    LAUNCH_NOTIFICATION.take()
 }
 
 thread_local! {
@@ -401,8 +412,18 @@ fn ui_view(window: &Window) -> *mut AnyObject {
 }
 /// The UIWindow winit created, or null.
 fn ui_window(window: &Window) -> *mut AnyObject {
+    thread_local! {
+        static LAST: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    }
     // SAFETY: called on the main thread with a view winit keeps alive.
-    unsafe { msg_send![ui_view(window), window] }
+    let now: Option<Retained<AnyObject>> = unsafe { msg_send![ui_view(window), window] };
+    // UIKit takes the view out while something covers all of the screen.
+    LAST.with_borrow_mut(|last| {
+        if now.is_some() {
+            *last = now;
+        }
+        last.as_ref().map_or(std::ptr::null_mut(), |w| Retained::as_ptr(w).cast_mut())
+    })
 }
 
 /// Whether the clock has twelve hours: what is usual in the region, unless

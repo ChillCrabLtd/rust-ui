@@ -33,6 +33,7 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
         "x86_64" => "x86_64-linux-android",
         other => return Err(format!("unsupported device architecture {other}")),
     };
+    let app = &app.with_crates(triple)?;
     compile(app, o, &sdk, triple)?;
     let apk = package(app, o, &sdk, triple, abi)?;
     println!("Packaged {}", apk.display());

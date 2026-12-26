@@ -1,0 +1,17 @@
+[package]
+name = "rustui-authentication"
+description = "Face ID, Touch ID and passcodes for RustUI apps."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+rustui.workspace = true
+block2 = "0.6.2"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+
+# What an app that uses this asks of the system. Gathered by `cargo rustui`.
+[package.metadata.rustui]
+usage_descriptions = ["NSFaceIDUsageDescription"]
+permissions = ["android.permission.USE_BIOMETRIC"]

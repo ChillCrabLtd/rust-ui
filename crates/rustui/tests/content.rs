@@ -273,6 +273,7 @@ thread_local! {
     static ASKED: RefCell<Vec<(UrlRequest, Option<rustui::platform::Answer>)>> = const { RefCell::new(Vec::new()) };
     static STOPPED: Cell<u32> = const { Cell::new(0) };
 }
+use rustui::platform::{UrlError, UrlErrorKind};
 fn use_own_server() {
     rustui::platform::set_fetch(|request, answer| {
         ASKED.with_borrow_mut(|a| a.push((request.clone(), Some(answer))));
@@ -281,7 +282,8 @@ fn use_own_server() {
 }
 fn answer(with: Result<Vec<u8>, String>) {
     let answer = ASKED.with_borrow_mut(|a| a.last_mut().and_then(|a| a.1.take())).expect("something was asked for");
-    answer(with);
+    let response = rustui::platform::UrlResponse { status_code: 200, ..Default::default() };
+    answer(with.map(|data| (data, response)).map_err(|message| UrlError { kind: UrlErrorKind::Other, message }));
 }
 impl App {
     /// Waits for work on other threads.

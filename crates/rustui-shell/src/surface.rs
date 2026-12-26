@@ -19,6 +19,8 @@ pub struct Screen {
     window: Option<(Arc<Window>, wgpu::Surface<'static>)>,
     /// Size the surface was last configured for.
     size: Option<(u32, u32)>,
+    /// Whether there is something behind the window's picture.
+    see_through: bool,
 }
 
 impl Screen {
@@ -53,11 +55,22 @@ impl Screen {
         self.device.as_ref().map(|d| d.gpu.name())
     }
 
+    /// Lets what is behind be seen where a frame has holes. Returns whether that is
+    /// new.
+    #[cfg(target_os = "ios")]
+    pub fn set_see_through(&mut self, on: bool) -> bool {
+        let new = std::mem::replace(&mut self.see_through, on) != on;
+        if new {
+            self.size = None;
+        }
+        new
+    }
+
     /// Draws a frame and queues it for display.
     pub fn draw(&mut self, scene: &Scene, scale: f64, size: (u32, u32)) {
         let (Some(device), Some((window, surface))) = (&mut self.device, &mut self.window) else { return };
         if self.size != Some(size) {
-            configure(device, surface, size);
+            configure(device, surface, size, self.see_through);
             self.size = Some(size);
         }
         use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
@@ -68,7 +81,7 @@ impl Screen {
             *surface = new;
         }
         if matches!(frame, Outdated | Lost) {
-            configure(device, surface, size);
+            configure(device, surface, size, self.see_through);
             frame = surface.get_current_texture();
         }
         // A frame that cannot be shown is skipped; the next one tries again.
@@ -79,7 +92,7 @@ impl Screen {
     }
 }
 
-fn configure(device: &Device, surface: &wgpu::Surface, (width, height): (u32, u32)) {
+fn configure(device: &Device, surface: &wgpu::Surface, (width, height): (u32, u32), see_through: bool) {
     let caps = surface.get_capabilities(&device.gpu.adapter);
     let config = wgpu::SurfaceConfiguration {
         // Lets glass read the frame without copying it first, where possible.
@@ -90,7 +103,8 @@ fn configure(device: &Device, surface: &wgpu::Surface, (width, height): (u32, u3
         height,
         present_mode: wgpu::PresentMode::AutoVsync,
         desired_maximum_frame_latency: 2,
-        alpha_mode: wgpu::CompositeAlphaMode::Auto,
+        // What Metal calls this expects colours that are multiplied already.
+        alpha_mode: if see_through { wgpu::CompositeAlphaMode::PostMultiplied } else { wgpu::CompositeAlphaMode::Auto },
         view_formats: vec![],
     };
     surface.configure(&device.gpu.device, &config);

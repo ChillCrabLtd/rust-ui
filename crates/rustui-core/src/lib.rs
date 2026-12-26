@@ -38,6 +38,8 @@ pub mod storage;
 pub mod style;
 pub mod task;
 pub mod text;
+#[cfg(target_os = "ios")]
+pub mod ui_kit;
 pub mod view;
 pub mod views;
 

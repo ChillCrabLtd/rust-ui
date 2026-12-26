@@ -47,6 +47,14 @@ use winit::window::{Theme, Window, WindowId};
 #[cfg(target_os = "android")]
 pub use winit::platform::android::activity::AndroidApp;
 
+#[cfg(target_os = "ios")]
+pub use ios::take_launch_notification;
+/// The app's own folder on the device.
+#[cfg(target_os = "android")]
+pub fn data_directory() -> Option<std::path::PathBuf> {
+    ANDROID.with_borrow(|app| app.as_ref().and_then(AndroidApp::internal_data_path))
+}
+
 /// Runs an app until its window closes. Does not return on iOS.
 pub fn run<V: View>(root: impl Fn() -> V + 'static) {
     start(EventLoop::builder(), root);
@@ -73,6 +81,7 @@ fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: im
     let root = previewed(root);
     #[cfg(all(debug_assertions, not(any(target_os = "ios", target_os = "android"))))]
     headless::run(&root);
+    rustui_core::platform::set_live();
     #[cfg(target_os = "ios")]
     {
         ios::register_classes();
@@ -302,10 +311,18 @@ impl App {
         let started = Instant::now();
         self.last_frame = Some(started);
         let time = self.time();
-        let mut host = self.host.borrow_mut();
+        let shared = self.host.clone();
+        let mut host = shared.borrow_mut();
         let (scene, next) = host.frame(time);
         self.next = next;
         let built = Instant::now();
+        #[cfg(target_os = "ios")]
+        if let Some(window) = &self.window {
+            let holes = ios::native::place(window, scene, &shared, self.origin);
+            if self.screen.set_see_through(holes) {
+                ios::native::see_through(window, holes);
+            }
+        }
         self.screen.draw(scene, scale, size.into());
         drop(host);
         if let Some(stats) = &mut self.stats {

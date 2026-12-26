@@ -161,6 +161,11 @@ define_class!(
         fn is_element(&self) -> bool {
             false
         }
+        /// Behind a sheet of the system, such as the one for sharing.
+        #[unsafe(method(accessibilityElementsHidden))]
+        fn is_covered(&self) -> bool {
+            self.window().and_then(|w| w.rootViewController()?.presentedViewController()).is_some_and(|c| !c.isBeingDismissed())
+        }
         #[unsafe(method_id(accessibilityElements))]
         fn elements(&self) -> Option<Retained<NSArray>> {
             self.tree().map(|t| self.objects(&t.nodes))
@@ -498,6 +503,10 @@ impl AccessibilityView {
         if let Some(input) = n.field.as_ref().filter(|f| f.is_focused()).and_then(|f| input::element_for(f, n.id)) {
             return input;
         }
+        // It knows best what is in it.
+        if let Some(view) = n.native.and_then(super::native::view) {
+            return view.into_super().into_super().into_super();
+        }
         let mut elements = self.ivars().elements.borrow_mut();
         let element = elements.entry(n.id).or_insert_with(|| Element::new(n.id, self)).clone();
         element.into_super().into_super().into_super().into_super()
@@ -510,7 +519,13 @@ impl AccessibilityView {
                 hit = Some(n);
             }
         }
-        hit.map(|n| self.object(n))
+        let hit = hit?;
+        if let Some(view) = hit.native.and_then(super::native::view) {
+            // SAFETY: a method of all objects, which takes a place on the screen.
+            let inside: Option<Retained<AnyObject>> = unsafe { msg_send![&*view, accessibilityHitTest: CGPoint::new(at.x, at.y), withEvent: None::<&UIEvent>] };
+            return Some(inside.unwrap_or_else(|| self.object(hit)));
+        }
+        Some(self.object(hit))
     }
     /// The part of the window that shows an element.
     fn shown_part(&self, n: &AccessibilityNode) -> Rect {

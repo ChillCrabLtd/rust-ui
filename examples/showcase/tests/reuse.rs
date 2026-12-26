@@ -109,6 +109,7 @@ fn describe(ops: &[DrawOp], out: &mut Vec<String>) {
                     Effect::Project(matrix) => format!("project {matrix:?}"),
                 }
             }
+            DrawOp::Native { size, transform, .. } => format!("native {size:?} {transform:?}"),
             DrawOp::Lens { lens, content } => {
                 describe(content, out);
                 format!("{lens:?}")
@@ -131,6 +132,7 @@ enum Screen {
     Motion,
     Content,
     Windows,
+    System,
     /// Columns on an iPad.
     Wide,
 }
@@ -144,6 +146,7 @@ fn play(inputs: Vec<Input>, screen: Screen, reuse: bool) -> Vec<Vec<String>> {
         let mut h = match screen {
             Screen::App => device.host(showcase::Showcase),
             Screen::Windows => device.host(|| NavigationStack(showcase::pad::PadTour())),
+            Screen::System => device.host(|| NavigationStack(showcase::system::SystemTour())),
             Screen::Wide => device.host(showcase::pad::MailApp),
             Screen::Content => device.host(|| NavigationStack(showcase::content::ContentTour())),
             Screen::Data => device.host(|| NavigationStack(showcase::data::DataTour())),
@@ -204,6 +207,11 @@ fn reusing_views_changes_nothing_on_screen() {
 fn neither_does_it_for_data_and_long_lists() {
     showcase::data::STEADY.store(true, std::sync::atomic::Ordering::Relaxed);
     compare(Screen::Data);
+}
+
+#[test]
+fn nor_for_what_the_system_brings() {
+    compare(Screen::System);
 }
 
 #[test]

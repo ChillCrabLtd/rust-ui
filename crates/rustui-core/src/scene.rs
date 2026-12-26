@@ -1,7 +1,7 @@
 //! The display list handed to a renderer. Coordinates are in points.
 
 use crate::text::GlyphRun;
-use kurbo::{Affine, BezPath, Point, Rect, Stroke, Vec2};
+use kurbo::{Affine, BezPath, Point, Rect, Size, Stroke, Vec2};
 use peniko::{Brush, ImageData};
 use std::rc::Rc;
 
@@ -65,6 +65,16 @@ pub enum DrawOp {
         material: Frost,
         transform: Affine,
     },
+    /// A hole that shows a view of the system, which is behind the window's
+    /// picture. In a group it only leaves room for one.
+    Native {
+        /// Which view, for the shell.
+        id: u64,
+        size: Size,
+        transform: Affine,
+        /// What glass over it shows instead.
+        backdrop: [f32; 4],
+    },
     /// Something the renderer drew before, by its number. Only it makes these.
     #[doc(hidden)]
     Texture {
@@ -97,6 +107,7 @@ impl DrawOp {
             | DrawOp::Image { transform, .. }
             | DrawOp::PushClip { transform, .. }
             | DrawOp::Material { transform, .. }
+            | DrawOp::Native { transform, .. }
             | DrawOp::ScrollEdge { transform, .. } => *transform = by * *transform,
             DrawOp::Group { effect, content } => {
                 *content = moved(content, by);

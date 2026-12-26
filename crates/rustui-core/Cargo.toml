@@ -22,3 +22,10 @@ unicode-segmentation = "1.14.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_calendar = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+
+# Views of UIKit in RustUI. The shell uses the same crates.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "objc2"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSLayoutConstraint", "UIResponder", "UIView", "UIViewController", "UIWindow"] }
