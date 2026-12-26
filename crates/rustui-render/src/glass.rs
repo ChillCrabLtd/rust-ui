@@ -23,6 +23,7 @@ struct ShapeUniform {
     glow_at: [f32; 2],
     unused: [f32; 2],
     tint: [f32; 4],
+    reaches: [f32; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -601,19 +602,26 @@ fn uniform(p: &Placed, area: Rect, size: (u32, u32), scale: f64) -> LayerUniform
                 let radius = s.radius.clamp(0.01, shortest);
                 // The power curve that is closest to Apple's continuous corners,
                 // whose curve starts later on short sides.
-                let room = shortest / radius;
-                let stretch = if room < 1.19 { room } else { (1.19 + (room - 1.19) * 0.17).min(1.26) };
-                let (reach, exponent) = (radius * stretch, 2.0 + 2.5 * (stretch - 1.0));
+                let stretch = |radius: f64| {
+                    let room = shortest / radius;
+                    if room < 1.19 { room } else { (1.19 + (room - 1.19) * 0.17).min(1.26) }
+                };
+                let exponent = 2.0 + 2.5 * (stretch(radius) - 1.0);
+                let reaches = s.corners.unwrap_or([radius; 4]).map(|r| {
+                    let r = r.clamp(0.01, shortest);
+                    (r * stretch(r)) as f32
+                });
                 let local = (Affine::scale(scale) * s.transform * Affine::translate(s.rect.center().to_vec2())).inverse().as_coeffs();
                 let c = local.map(|v| v as f32);
                 *to = ShapeUniform {
                     inverse: [c[0], c[1], c[2], c[3]],
                     offset: [c[4], c[5]],
                     half_size: [half.0 as f32, half.1 as f32],
-                    corner: [reach as f32, exponent as f32, s.glow, 0.0],
+                    corner: [(radius * stretch(radius)) as f32, exponent as f32, s.glow, 0.0],
                     glow_at: [(s.glow_at.x - s.rect.center().x) as f32, (s.glow_at.y - s.rect.center().y) as f32],
                     unused: [0.0; 2],
                     tint: s.tint,
+                    reaches,
                 };
             }
         }

@@ -166,11 +166,17 @@ impl PaintCx<'_> {
     pub(crate) fn glass(&mut self, look: Look, rect: Rect, radius: f64, touch: Option<(f64, Point)>) {
         self.glass_piece(look, rect, radius, touch, None);
     }
+    /// The same with corners that differ, from the top left clockwise.
+    pub(crate) fn glass_with_corners(&mut self, look: Look, rect: Rect, corners: [f64; 4]) {
+        let transform = self.transform;
+        let shape = GlassShape { rect, radius: corners[0], corners: Some(corners), transform, tint: look.tint, glow: 0.0, glow_at: Point::ZERO };
+        self.push_glass(look, vec![shape], 0.0);
+    }
     /// The same for a piece that may have an id. Returns how its content moves
     /// along with it, and how clear that is.
     fn glass_piece(&mut self, look: Look, rect: Rect, radius: f64, touch: Option<(f64, Point)>, id: Option<MatchKey>) -> Option<(Affine, f64)> {
         let (glow, glow_at) = touch.unwrap_or_default();
-        let shape = GlassShape { rect, radius, transform: self.transform, tint: look.tint, glow: glow.clamp(0.0, 1.0) as f32, glow_at };
+        let shape = GlassShape { rect, radius, corners: None, transform: self.transform, tint: look.tint, glow: glow.clamp(0.0, 1.0) as f32, glow_at };
         match &mut self.gathering {
             Gathering::Off => self.push_glass(look, vec![shape], 0.0),
             Gathering::On(pieces) => pieces.push(Piece { look, shape, shown: self.alpha, id, leaves: self.leaving }),
@@ -470,7 +476,7 @@ impl Touch {
 pub(crate) fn marker(cx: &mut PaintCx, rect: Rect, lift: f64, color: [f32; 4]) {
     let fade = (1.0 - lift.clamp(0.0, 1.0)) as f32;
     if fade > 0.0 {
-        cx.fill(rect.to_rounded_rect(rect.height() / 2.0).to_path(0.02), solid([color[0], color[1], color[2], color[3] * fade]));
+        cx.fill(super::shapes::capsule(rect), solid([color[0], color[1], color[2], color[3] * fade]));
     }
 }
 
@@ -488,7 +494,7 @@ pub(crate) fn lens(cx: &mut PaintCx, rect: Rect, lift: f64, prism: bool, content
 fn outside(cx: &mut PaintCx, capsule: Rect, paint: impl FnOnce(&mut PaintCx)) {
     // The hole is wound the other way than what surrounds it.
     let mut path = cx.bounds().inflate(1000.0, 1000.0).to_path(0.1);
-    path.extend(capsule.to_rounded_rect(capsule.height() / 2.0).to_path(0.05).reverse_subpaths());
+    path.extend(super::shapes::capsule(capsule).reverse_subpaths());
     cx.push_clip(path);
     paint(cx);
     cx.pop();
@@ -502,7 +508,7 @@ pub(crate) fn labels(cx: &mut PaintCx, pill: Rect, grow: Vec2, lift: f64, magnif
     let r = pill.inflate(grow.x, grow.y);
     if lift <= 0.01 {
         outside(cx, r, |cx| paint(cx, plain));
-        cx.push_clip(r.to_rounded_rect(r.height() / 2.0).to_path(0.05));
+        cx.push_clip(super::shapes::capsule(r));
         paint(cx, selected);
         return cx.pop();
     }
@@ -514,11 +520,13 @@ pub(crate) fn labels(cx: &mut PaintCx, pill: Rect, grow: Vec2, lift: f64, magnif
 }
 
 /// The white thumb of toggles and sliders.
-pub(crate) fn knob(cx: &mut PaintCx, rect: Rect, lift: f64) {
+pub(crate) fn knob(cx: &mut PaintCx, rect: Rect, lift: f64, shadow: f32) {
     let fade = (1.0 - lift.clamp(0.0, 1.0)) as f32;
     let grow = Vec2::new(10.4, 7.1);
     let r = rect.inflate(grow.x * lift, grow.y * lift);
-    cx.shadow(r + Vec2::new(0.0, 1.0), r.height() / 2.0, 4.0, [0.0, 0.0, 0.0, 0.12 * fade]);
+    if shadow > 0.0 {
+        cx.shadow(r + Vec2::new(0.0, 1.15), r.height() / 2.0, 9.0, [0.0, 0.0, 0.0, shadow * fade]);
+    }
     marker(cx, r, lift, [1.0; 4]);
     if lift > 0.01 {
         lens(cx, r, lift, false, |_| {});

@@ -1,6 +1,7 @@
 //! Smaller things that many apps need somewhere: space in lists, placeholders,
 //! edges that content goes under, what is in front, and attached keyboards.
 
+use crate::app_resources::*;
 use rustui::prelude::*;
 
 // Lists
@@ -257,6 +258,53 @@ impl View for InFront {
             .frame(maxHeight: .infinity, alignment: .top)
             .navigationTitle("One in front")
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+// Bars
+
+/// A second line under the title, a menu that the title opens, and a coloured bar.
+#[view]
+pub struct DressedBar {
+    #[state(4)]
+    stops: usize,
+    #[state(false)]
+    large: bool,
+    #[state(false)]
+    always: bool,
+    #[state(false)]
+    dark: bool,
+}
+
+impl View for DressedBar {
+    fn body(self) -> impl View {
+        ui! {
+            List {
+                Section(footer: "Tap a small title to open its menu.") {
+                    Toggle("A large title", isOn: $large)
+                }
+                Section("The bar", footer: "Its colour shows once something is under it, or always.") {
+                    Toggle("Always coloured", isOn: $always)
+                    Toggle("Dark glass and white text", isOn: $dark)
+                }
+                Section("Icons in a text") {
+                    ForEach([("Small", ImageScale::SMALL), ("Medium", ImageScale::MEDIUM), ("Large", ImageScale::LARGE)], id: |s| s.0) { |(name, scale)|
+                        HStack { Text(name); Spacer(); Image(systemName: "star.fill").foregroundStyle(.orange).imageScale(scale).accessibilityHidden(true) }
+                    }
+                }
+                Section("Stops") { ForEach(1..=self.stops.get()) { |i| Text("Stop {i}") } }
+            }
+            .navigationTitle("The trip")
+            .navigationSubtitle("{self.stops} stops")
+            .navigationBarTitleDisplayMode(if self.large.get() { .large } else { .inline })
+            .toolbarTitleMenu {
+                Button("Add a stop", systemImage: "plus") { self.stops += 1 }
+                Button("Remove a stop", systemImage: "trash", role: .destructive) { self.stops.set(self.stops.get().max(1) - 1) }
+            }
+            .toolbarBackground(.bar, for: .navigationBar)
+            .toolbarBackgroundVisibility(if self.always.get() { .visible } else { .automatic }, for: .navigationBar)
+            .toolbarColorScheme(self.dark.get().then_some(ColorScheme::Dark), for: .navigationBar)
         }
     }
 }

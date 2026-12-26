@@ -87,11 +87,12 @@ A test checks the names: what is called the same here exists under that name, an
 | SwiftUI | RustUI | |
 | --- | --- | --- |
 | `NavigationStack`, `NavigationLink`, `NavigationPath`, `NavigationSplitView`, `TabView`, `Tab`, `TabSection`, `ToolbarItem`, `ToolbarSpacer`, `ContentUnavailableView` | same | |
-| `.navigationTitle`, `.navigationBarTitleDisplayMode`, `.navigationDestination`, `.navigationBarBackButtonHidden`, `.navigationTransition`, `.matchedTransitionSource`, `.toolbar`, `.searchable`, `.searchScopes`, `.searchSuggestions`, `.searchCompletion`, `.tabItem`, `.tabViewStyle`, `.tabBarMinimizeBehavior`, `.tabViewBottomAccessory` | same | |
+| `.navigationTitle`, `.navigationSubtitle`, `.navigationBarTitleDisplayMode`, `.navigationDestination`, `.navigationBarBackButtonHidden`, `.navigationTransition`, `.matchedTransitionSource`, `.toolbar`, `.toolbarTitleMenu`, `.toolbarBackground`, `.toolbarBackgroundVisibility`, `.toolbarColorScheme`, `.searchable`, `.searchScopes`, `.searchSuggestions`, `.searchCompletion`, `.tabItem`, `.tabViewStyle`, `.tabBarMinimizeBehavior`, `.tabViewBottomAccessory` | same | |
 | `.sheet`, `.fullScreenCover`, `.popover`, `.alert`, `.confirmationDialog`, `.contextMenu`, `.presentationDetents`, `.presentationDragIndicator`, `.presentationBackground`, `.presentationCornerRadius`, `.interactiveDismissDisabled` | same | |
 | `dismiss()` | `self.dismiss.call()` | A value cannot be called like a function in Rust |
 | `NavigationPath` that can be saved | a `Vec` of your own enum | A list of any types cannot be read again |
-| `.inspector`, `.toolbarBackground`, `.toolbarTitleMenu`, `.navigationSubtitle` | — | Not done yet |
+| `.toolbarBackground` with a large title | The title stays | In SwiftUI on iOS 27.3 the background covers it |
+| `.inspector` | — | Not done yet |
 
 ## Drawing, animation and gestures
 
@@ -105,7 +106,7 @@ A test checks the names: what is called the same here exists under that name, an
 | `.gesture`, `.simultaneousGesture`, `.highPriorityGesture`, `.onTapGesture`, `.onLongPressGesture`, `TapGesture`, `SpatialTapGesture`, `LongPressGesture`, `DragGesture`, `MagnifyGesture`, `RotateGesture` | same | |
 | `Color(red: 1, green: 0.5, blue: 0)` | same | Also `Color::hex(0xFF8000)`, and colours for light and dark in `resources/colors.toml` |
 | `Image("photo")` | `Image(.photo)` | The compiler knows the names |
-| `.resizable`, `.renderingMode`, `.interpolation` | same | |
+| `.resizable`, `.renderingMode`, `.interpolation`, `.imageScale` | same | |
 | SF Symbols | over 100 icons with the same names | Apple's symbols may only be used on its platforms. Add your own as SVG files |
 | `MeshGradient`, `.symbolEffect`, `.drawingGroup`, `.glassEffectUnion` | — | Not done yet |
 | `.sensoryFeedback`, `.draggable`, `.dropDestination` | same | Dragging works inside the app only |

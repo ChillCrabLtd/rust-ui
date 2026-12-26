@@ -220,13 +220,8 @@ pub(super) fn side_bar(items: &[TabItem], selected: usize, slide: Rc<Slide>, cho
     for (key, color) in [("icons", Color::PRIMARY), ("selected icons", tint)] {
         kids.append(&mut cx.collect(key, |cx| {
             for (i, item) in items.iter().enumerate() {
-                let badge = item.badge.clone().map(|b| {
-                    let text = Text(b.clone()).font(Font::system(12).weight(FontWeight::MEDIUM)).foreground_style(Color::WHITE).line_limit(1);
-                    let text = text.padding((Edge::HORIZONTAL, 4.0)).frame(Frame::new().min_width(20.33).height(20.33));
-                    text.background(Capsule().fill(Color::RED)).fixed_size().offset(12, -10).accessibility_label("").accessibility_value(b)
-                });
-                let icon = Image::symbol(super::image::filled(&item.icon)).font(Font::system(20)).accessibility_label(item.title.clone());
-                cx.scope(i, |cx| icon.foreground_style(color).overlay_aligned(Alignment::TOP_TRAILING, badge).build(cx));
+                let icon = super::tabs::tab_icon(item).accessibility_label(item.title.clone());
+                cx.scope(i, |cx| icon.foreground_style(color).build(cx));
             }
         }));
     }

@@ -12,6 +12,7 @@ use crate::picture::{self, Picture, VectorImage};
 use crate::resource::{self, ImageResource, Loaded};
 use crate::scene::{DrawOp, Effect};
 use crate::style::{Color, ColorScheme, Font, FontWeight, LayoutDirection};
+use crate::symbol_metrics::{SymbolSize, symbol_size};
 use crate::view::{AnyView, IntoLabel, View, primitive};
 use kurbo::{Cap, Join, Stroke, StrokeOpts};
 use peniko::Brush;
@@ -175,24 +176,49 @@ impl Image {
     /// What to draw here for text in this font.
     pub(crate) fn art(&self, env: &Env, font: Font) -> Art {
         let mut art = self.look(env, font);
+        art.font_size = font.size;
         (art.template, art.sharp) = (self.rendering == Some(TemplateRenderingMode::Template), self.interpolation == Interpolation::None);
         art
     }
     fn look(&self, env: &Env, font: Font) -> Art {
         let picture = |picture: &Rc<Picture>, scale: f64, label: String| {
             let size = Size::new(f64::from(picture.natural.0) / scale, f64::from(picture.natural.1) / scale);
-            Art { kind: ArtKind::Picture(picture.clone()), size, baseline: size.height, label, name: String::new(), template: false, sharp: false }
+            Art {
+                kind: ArtKind::Picture(picture.clone()),
+                size,
+                baseline: size.height,
+                label,
+                font_size: 0.0,
+                name: String::new(),
+                template: false,
+                sharp: false,
+            }
         };
-        let height = font.size * if env.in_bar { 1.45 } else { 1.18 };
+        let scale = if env.in_bar && env.image_scale == ImageScale::Medium { ImageScale::Large } else { env.image_scale }.factor();
+        let height = font.size * 1.18 * scale;
         match &self.source {
             Source::Picture(p, scale) => picture(p, *scale, String::new()),
             Source::Symbol(Symbol::System(name)) => {
-                let icon = icon(directional(name, env.direction));
+                let shown = directional(name, env.direction);
+                let icon = icon(shown).zip(symbol_size(shown));
                 debug_assert!(icon.is_some(), "no icon named {name:?}; see ICON_NAMES");
-                let outlines = icon.map(|i| i.outline(font.weight.0)).into_iter().map(|o| (o, 1.0)).collect();
                 let label = resource::spoken(&icon_words(name), &env.locale, &[]);
-                let kind = ArtKind::Icon(outlines, Size::new(24.0, 24.0));
-                Art { kind, size: Size::new(height, height), baseline: height * ICON_BASELINE, label, name: name.clone(), template: false, sharp: false }
+                let (w, h) = icon.map_or((100.0, 100.0), |(_, s)| (s.frame.0 * scale, s.frame.1 * scale));
+                let outlines = icon.map(|(i, s)| i.outline(s, font.weight.0, scale)).into_iter().map(|o| (o, 1.0)).collect();
+                // Larger ones are not higher above the letters.
+                let base = icon.map_or(80.0, |(_, s)| s.base + s.frame.1 * (scale - 1.0) / 2.0);
+                let pixels = |v: f64| (v * font.size * 0.03 - 1e-6).ceil() / 3.0;
+                let kind = ArtKind::Icon(outlines, Size::new(w, h));
+                Art {
+                    kind,
+                    size: Size::new(pixels(w), pixels(h)),
+                    baseline: base * font.size / 100.0,
+                    label,
+                    font_size: 0.0,
+                    name: name.clone(),
+                    template: false,
+                    sharp: false,
+                }
             }
             Source::Symbol(Symbol::Own(own)) => {
                 let label = own.name().replace('_', " ");
@@ -200,7 +226,16 @@ impl Image {
                     Loaded::Picture(p, scale) => picture(&p, scale, label),
                     Loaded::Drawing(d) => {
                         let size = Size::new(d.width, d.height);
-                        Art { kind: ArtKind::Drawing(d), size, baseline: size.height, label, name: String::new(), template: false, sharp: false }
+                        Art {
+                            kind: ArtKind::Drawing(d),
+                            size,
+                            baseline: size.height,
+                            label,
+                            font_size: 0.0,
+                            name: String::new(),
+                            template: false,
+                            sharp: false,
+                        }
                     }
                     Loaded::Icon(d) => {
                         let outlines = picture::outlines(d, Some(font.weight.0));
@@ -211,6 +246,7 @@ impl Image {
                             size,
                             baseline: height * ICON_BASELINE,
                             label,
+                            font_size: 0.0,
                             name: String::new(),
                             template: false,
                             sharp: false,
@@ -231,6 +267,8 @@ pub(crate) struct Art {
     /// How far the baseline of text is from the top.
     pub baseline: f64,
     pub label: String,
+    /// Of the text around it.
+    font_size: f64,
     /// The name of a built-in icon.
     name: String,
     /// It has the colour of text, whatever it is.
@@ -329,6 +367,28 @@ impl Image {
         Rc::new(ArtEl { art, resizable: self.resizable, speaks: !self.decorative, moves: !env.settings.reduce_motion, paint, redacted })
     }
 }
+/// How large icons are next to text in the same font; set it with
+/// `.image_scale(..)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImageScale {
+    Small,
+    #[default]
+    Medium,
+    /// As in bars, and in front of the rows of lists.
+    Large,
+}
+impl ImageScale {
+    pub const SMALL: Self = Self::Small;
+    pub const MEDIUM: Self = Self::Medium;
+    pub const LARGE: Self = Self::Large;
+    fn factor(self) -> f64 {
+        match self {
+            Self::Small => 0.7915,
+            Self::Medium => 1.0,
+            Self::Large => 1.2777,
+        }
+    }
+}
 primitive!([] Image, |this, cx| {
     let el = this.element(&cx.env);
     cx.out.push(Node::shared(cx.id, el, vec![]));
@@ -356,6 +416,9 @@ impl Element for ArtEl {
             (None, Some(h)) if self.art.is_icon() => own * (h / own.height),
             (w, h) => Size::new(w.unwrap_or(own.width), h.unwrap_or(own.height)),
         }
+    }
+    fn rim(&self, _: &Node, _: bool) -> Rim {
+        if self.art.is_icon() && !self.resizable { Rim { icon: Some(self.art.font_size), ..Rim::default() } } else { Rim::PLAIN }
     }
     fn first_baseline(&self, _: &Node, size: Size, _: &mut LayoutCx) -> f64 {
         size.height * self.art.baseline / self.art.size.height.max(1e-6)
@@ -398,22 +461,57 @@ struct Icon {
     fill: &'static str,
 }
 impl Icon {
-    /// Merged into a single path so translucent colours do not double up.
-    fn outline(self, weight: u16) -> Rc<BezPath> {
-        type Known = HashMap<(&'static str, &'static str, u16), Rc<BezPath>>;
+    /// The icon in a frame of the size that Apple's symbol has with a font of 100
+    /// points, `scale` times larger. Merged into a single path so translucent colours
+    /// do not double up.
+    fn outline(self, size: SymbolSize, weight: u16, scale: f64) -> Rc<BezPath> {
+        type Known = HashMap<(&'static str, &'static str, u16, u64), Rc<BezPath>>;
         thread_local! {
             static KNOWN: RefCell<Known> = RefCell::default();
         }
         let make = || {
             let mut path = BezPath::from_svg(self.fill).expect("icon data is valid");
+            let mut line = BezPath::from_svg(self.stroke).expect("icon data is valid");
+            // Lines stay as thick as they are when what they draw gets larger.
+            let thick = |weight| picture::line_width(weight) * 100.0 / (24.0 / 1.18);
+            let place = self.fit(size, thick(400), scale);
+            path.apply_affine(place);
+            line.apply_affine(place);
             if !self.stroke.is_empty() {
-                let style = Stroke::new(picture::line_width(weight)).with_caps(Cap::Round).with_join(Join::Round);
-                let line = BezPath::from_svg(self.stroke).expect("icon data is valid");
-                path.extend(kurbo::stroke(line.elements().iter().copied(), &style, &StrokeOpts::default(), 0.02));
+                let style = Stroke::new(thick(weight)).with_caps(Cap::Round).with_join(Join::Round);
+                path.extend(kurbo::stroke(line.elements().iter().copied(), &style, &StrokeOpts::default(), 0.05));
             }
             Rc::new(path)
         };
-        KNOWN.with_borrow_mut(|k| k.entry((self.stroke, self.fill, weight)).or_insert_with(make).clone())
+        KNOWN.with_borrow_mut(|k| k.entry((self.stroke, self.fill, weight, scale.to_bits())).or_insert_with(make).clone())
+    }
+    /// What makes the icon with lines of a thickness as large as Apple's.
+    fn fit(self, size: SymbolSize, thick: f64, scale: f64) -> Affine {
+        let bounds = |data: &str| (!data.is_empty()).then(|| BezPath::from_svg(data).expect("icon data is valid").bounding_box());
+        let (line, fill) = (bounds(self.stroke), bounds(self.fill));
+        let half = thick / 2.0;
+        // Along one axis: how much larger, and how far to move.
+        let along = |line: Option<(f64, f64)>, fill: Option<(f64, f64)>, start: f64, length: f64| {
+            let ends = |by: f64| {
+                let line = line.map(|(a, b)| (a * by - half, b * by + half));
+                let fill = fill.map(|(a, b)| (a * by, b * by));
+                line.into_iter().chain(fill).reduce(|x, y| (x.0.min(y.0), x.1.max(y.1))).unwrap_or_default()
+            };
+            let (mut low, mut high) = (0.0, 40.0);
+            for _ in 0..40 {
+                let mid = (low + high) / 2.0;
+                let (a, b) = ends(mid);
+                if b - a < length { low = mid } else { high = mid }
+            }
+            // A line has no width to make larger.
+            let by = if ends(40.0).1 - ends(40.0).0 < length { 100.0 / 24.0 } else { low };
+            let (a, b) = ends(by);
+            (by, start + length / 2.0 - (a + b) / 2.0)
+        };
+        let (x, y, w, h) = size.ink;
+        let (sx, dx) = along(line.map(|r| (r.x0, r.x1)), fill.map(|r| (r.x0, r.x1)), x * scale, w * scale);
+        let (sy, dy) = along(line.map(|r| (r.y0, r.y1)), fill.map(|r| (r.y0, r.y1)), y * scale, h * scale);
+        Affine::new([sx, 0.0, 0.0, sy, dx, dy])
     }
 }
 
@@ -529,7 +627,7 @@ icons! {
     "doc.on.doc": "M9 7.5V4.2Q9 3 10.2 3H14.5L19.5 8V15.8Q19.5 17 18.3 17H15M14.3 3.3V8.2H19.2M4.5 8.7Q4.5 7.5 5.7 7.5H10L15 12.5V19.8Q15 21 13.8 21H5.7Q4.5 21 4.5 19.8ZM9.8 7.8V12.7H14.7", "";
     "line.3.horizontal": "M4 6.5H20M4 12H20M4 17.5H20", "";
     "square.and.pencil": "M12.5 4.5H6.5Q4 4.5 4 7V17.5Q4 20 6.5 20H17Q19.5 20 19.5 17.5V11.5M9.8 14.2L10.6 11.4L18.8 3.2L20.8 5.2L12.6 13.4Z", "";
-    "music.note": "M9.2 18V4.8L18.2 3V15.8", "M9.9 18A3.1 2.6 0 1 1 3.7 18A3.1 2.6 0 1 1 9.9 18ZM18.9 15.8A3.1 2.6 0 1 1 12.7 15.8A3.1 2.6 0 1 1 18.9 15.8Z";
+    "music.note": "M11.4 18V5.4", "M12.3 18A3.4 2.8 0 1 1 5.5 18A3.4 2.8 0 1 1 12.3 18ZM10.5 5.6C10.5 4.7 11 4.2 11.8 4L17 2.7C17.8 2.5 18.2 2.9 18.2 3.6V6.9C18.2 7.6 17.8 8 17.1 8.2L10.5 9.8Z";
     "person.2.fill": "", "M12 8.2A3.2 3.4 0 1 1 5.6 8.2A3.2 3.4 0 1 1 12 8.2ZM1.6 19C1.6 15.6 4.6 13.4 8.8 13.4C10.3 13.4 11.6 13.7 12.7 14.2C11 15.4 10.1 17.1 10.1 19ZM19.9 7.6A3.4 3.7 0 1 1 13.1 7.6A3.4 3.7 0 1 1 19.9 7.6ZM11.3 19C11.3 15.4 13.6 13 16.8 13C20 13 22.6 15.4 22.6 19Z";
     "calendar": "M4 5.5H20V20H4ZM4 10H20M8 3.5V7M16 3.5V7", "";
     "clock": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 6.8V12L15.5 14", "";
@@ -660,7 +758,7 @@ primitive!([T: View] LabelView<T>, |this, cx| {
         // Rows of a list have a column for icons too.
         _ if cx.env.in_list => {
             let color = cx.env.foreground.clone().unwrap_or(cx.env.tint.into());
-            HStack((icon.foreground_style(color).frame(Frame::new().width(24)), this.title)).spacing(16.0).build(cx)
+            HStack((icon.image_scale(ImageScale::Large).foreground_style(color).frame(Frame::new().width(24).height(0)), this.title)).spacing(16.0).build(cx)
         }
         _ => HStack((icon, this.title)).spacing(8.0).build(cx),
     }
@@ -670,6 +768,18 @@ primitive!([T: View] LabelView<T>, |this, cx| {
 mod tests {
     use super::*;
 
+    #[test]
+    fn icons_are_as_large_as_those_of_ios() {
+        for name in ICON_NAMES {
+            let size = symbol_size(name).unwrap_or_else(|| panic!("no size for {name}"));
+            for scale in [1.0, ImageScale::Large.factor()] {
+                let b = icon(name).unwrap().outline(size, 400, scale).bounding_box();
+                let (x, y, w, h) = size.ink;
+                let off = [b.x0 - x * scale, b.y0 - y * scale, b.width() - w * scale, b.height() - h * scale];
+                assert!(off.iter().all(|o| o.abs() < 4.0), "{name}: {off:?}");
+            }
+        }
+    }
     #[test]
     fn every_icon_parses_and_stays_on_its_grid() {
         for name in ICON_NAMES {

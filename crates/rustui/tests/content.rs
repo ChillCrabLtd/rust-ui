@@ -95,9 +95,13 @@ fn near(a: f64, b: f64) -> bool {
 
 #[test]
 fn lines_and_letters_have_the_space_they_are_given() {
-    // The same sums as on iOS 27.3: each line, and the space between them.
+    // The same sums as on iOS 27.3: each line, and the space between them. What the
+    // app asks for takes the place of the space that is there anyway.
     let one = size_of(|| Text("A")).height;
-    assert!(near(size_of(|| ui! { Text("A\nB\nC").lineSpacing(10) }).height, 3.0 * one + 20.0));
+    assert!(near(one, 22.333) && near(size_of(|| Text("A\nB\nC")).height, 70.333));
+    for (spacing, height) in [(1, 70.333), (2, 71.0), (5, 77.0), (10, 87.0)] {
+        assert!(near(size_of(move || ui! { Text("A\nB\nC").lineSpacing(spacing) }).height, height), "{spacing}");
+    }
     assert!(near(size_of(|| ui! { Text("A").lineSpacing(10) }).height, one));
     let word = || Text("Hamburg".to_string());
     let plain = size_of(word);
@@ -109,7 +113,7 @@ fn lines_and_letters_have_the_space_they_are_given() {
         assert!(near(size_of(move || word() + word().baseline_offset(offset)).height, plain.height + 10.0), "{offset}");
     }
     let reserved = size_of(|| ui! { Text("A").lineLimit(3, reservesSpace: true) });
-    assert!(near(reserved.height, 3.0 * one));
+    assert!(near(reserved.height, 70.333));
 }
 
 #[test]
@@ -794,7 +798,7 @@ fn groups_stand_alone_too() {
     });
     let closed = app.frame_of("Open me");
     app.press("Open me");
-    assert!(app.has("Inside") && near(app.frame_of("Inside").y0, app.frame_of("Open me").y1) && near(closed.height(), 30.0));
+    assert!(app.has("Inside") && near(app.frame_of("Inside").y0, app.frame_of("Open me").y1) && near(closed.height(), 30.333));
 }
 
 const CUPS: [(&str, f64); 3] = [("Mon", 3.0), ("Tue", 5.0), ("Wed", 2.0)];

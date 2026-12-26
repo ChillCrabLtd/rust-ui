@@ -17,6 +17,7 @@ use crate::keys::KeyboardShortcut;
 use crate::scene::{DrawOp, Effect, Scene};
 use crate::state::{self, Mark, Scope, SlotId};
 use crate::text::TextSystem;
+use crate::type_metrics::Lines;
 use crate::views::text::{Change, Wording};
 use peniko::Brush;
 use std::any::{Any, TypeId};
@@ -723,6 +724,16 @@ impl Node {
         self.el.guide(Some(a), None, size).or_else(|| self.el.deep_guide(self, a, size, p, cx))
     }
 
+    pub(crate) fn dialog_part(&self) -> DialogPart {
+        match (self.el.dialog_part(), &self.children[..]) {
+            (DialogPart::Other, [first, ..]) if self.el.is_modifier() => first.dialog_part(),
+            (part, _) => part,
+        }
+    }
+    pub(crate) fn rim(&self, top: bool) -> Rim {
+        self.el.rim(self, top)
+    }
+
     pub(crate) fn bar_slot(&self) -> Option<crate::views::Slot> {
         self.el.bar_slot()
     }
@@ -789,7 +800,7 @@ impl Node {
         }
         let to_window = to_window * Affine::translate(self.frame.origin().to_vec2());
         let local = p - self.frame.origin().to_vec2();
-        let inside = self.el.hit_area(self).contains(local);
+        let inside = self.el.reaches(self, local);
         let shaped = if inside { self.touch_shape(local) } else { None };
         if !inside && (self.children.is_empty() || self.el.clips_hits()) || shaped == Some(false) {
             return false;
@@ -980,6 +991,80 @@ pub(crate) struct Gesture {
     pub attached: Vec<crate::gesture::Attached>,
 }
 
+/// What is at the top or the bottom of a view, which decides how far a stack
+/// puts its neighbour from it. Several views beside each other have several.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Rim {
+    pub text: Option<Lines>,
+    /// The size of the font of an icon.
+    pub icon: Option<f64>,
+    /// Anything else.
+    pub plain: bool,
+}
+impl Rim {
+    pub const PLAIN: Self = Rim { text: None, icon: None, plain: true };
+    pub fn of_text(fonts: impl Iterator<Item = Lines>) -> Self {
+        Rim { text: fonts.reduce(|a, b| if a.above >= b.above { a } else { b }), ..Rim::default() }
+    }
+    /// Of views that are beside each other.
+    pub fn or(self, o: Rim) -> Rim {
+        let text = match (self.text, o.text) {
+            (Some(a), Some(b)) => Some(if a.above >= b.above { a } else { b }),
+            (a, b) => a.or(b),
+        };
+        Rim { text, icon: if self.icon > o.icon { self.icon } else { o.icon }, plain: self.plain || o.plain }
+    }
+    /// How far a stack puts a view with the rim `below` from the one with this rim
+    /// above it, as measured in SwiftUI.
+    pub fn space_to(self, below: Rim) -> f64 {
+        let mut most = f64::NEG_INFINITY;
+        let mut at_least = |space: f64| most = most.max(space);
+        // Texts keep the distance that lines of one text have. Icons have their
+        // space inside.
+        if let Some(b) = below.text {
+            if self.text.is_some() {
+                at_least(b.above_text());
+            }
+            if self.icon.is_some() {
+                at_least(0.0);
+            }
+            if self.plain {
+                at_least(b.above);
+            }
+        }
+        if let Some(size) = below.icon {
+            if self.text.is_some() || self.icon.is_some() {
+                at_least(0.0);
+            }
+            if self.plain {
+                at_least(0.1165 * size);
+            }
+        }
+        if below.plain {
+            if let Some(a) = self.text {
+                at_least(a.below);
+            }
+            if let Some(size) = self.icon {
+                at_least(1.0 + 0.1165 * size);
+            }
+            if self.plain {
+                at_least(crate::views::DEFAULT_SPACING);
+            }
+        }
+        if most.is_finite() { most } else { crate::views::DEFAULT_SPACING }
+    }
+}
+
+/// What an alert or a confirmation dialog arranges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DialogPart {
+    #[default]
+    Other,
+    /// The button that changes nothing.
+    Cancel,
+    Field,
+}
+
 /// Behaviour of a node. Every method has the default a wrapper around a single
 /// child wants.
 #[allow(unused_variables)]
@@ -1028,9 +1113,9 @@ pub(crate) trait Element: 'static {
     fn child_takes_hits_at(&self, n: &Node, index: usize, at: Point) -> bool {
         true
     }
-    /// Where touches are for the view and what is in it.
-    fn hit_area(&self, n: &Node) -> Rect {
-        Rect::from_origin_size(Point::ZERO, n.frame.size())
+    /// Whether a touch at a place is for the view and what is in it.
+    fn reaches(&self, n: &Node, at: Point) -> bool {
+        n.frame.size().to_rect().contains(at)
     }
     fn first_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
         match n.children.first() {
@@ -1057,6 +1142,13 @@ pub(crate) trait Element: 'static {
         match &n.children[..] {
             [only] if self.is_modifier() => only.deep_guide(a, size, p, cx),
             _ => None,
+        }
+    }
+    /// What is at its top, or else at its bottom, for the space between views.
+    fn rim(&self, n: &Node, top: bool) -> Rim {
+        match n.children.first() {
+            Some(first) if self.is_modifier() => first.rim(top),
+            _ => Rim::PLAIN,
         }
     }
     /// Whether it is a row of a [`Grid`](crate::views::Grid), and how its cells
@@ -1161,6 +1253,19 @@ pub(crate) trait Element: 'static {
     /// How far a swipe action reaches beyond its frame, for the row to set.
     fn stretch(&self) -> Option<&Cell<f64>> {
         None
+    }
+    /// Whether the line below a row of a list starts where this does, and not at
+    /// the text that is in it.
+    fn starts_line(&self) -> bool {
+        false
+    }
+    /// Whether it is only there for those who cannot see.
+    fn is_unseen(&self) -> bool {
+        false
+    }
+    /// What it is among the views of an alert or a dialog.
+    fn dialog_part(&self) -> DialogPart {
+        DialogPart::Other
     }
     fn is_swipe_label(&self) -> bool {
         false

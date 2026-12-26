@@ -13,10 +13,13 @@ use crate::view::{View, primitive};
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// How a view shows that a pointer is above it, for `.hoverEffect(..)`.
+/// How a view shows that a pointer is above it, for `.hoverEffect(..)`. What each
+/// does is what Apple's documentation says. How large and how dark it is has not
+/// been compared, as that takes an iPad with a pointer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HoverEffect {
-    /// The same as `Highlight`.
+    /// `Lift` for a view that fills its frame with a background, and `Highlight`
+    /// for one that lets the page through.
     #[default]
     Automatic,
     /// Something grey appears behind the view.
@@ -52,12 +55,12 @@ primitive!([V: View] Hovered<V>, |this, cx| {
     let near = (*cx.local(|| Rc::new(Cell::new(Tween::at(0.0))))).clone();
     let color = Color::TERTIARY_SYSTEM_FILL.resolve(cx.env.look());
     let moves = !cx.env.settings.reduce_motion;
-    this.0.element(HoverEffectEl { near, lifts: this.1 == HoverEffect::Lift, moves, color }).build(cx);
+    this.0.element(HoverEffectEl { near, effect: this.1, moves, color }).build(cx);
 });
 struct HoverEffectEl {
     /// Goes to 1 while a pointer is there.
     near: Rc<Cell<Tween>>,
-    lifts: bool,
+    effect: HoverEffect,
     moves: bool,
     color: [f32; 4],
 }
@@ -79,7 +82,11 @@ impl Element for HoverEffectEl {
             return n.paint_children(cx);
         }
         let own = n.children[0].el.silhouette(&n.children[0], n.frame.size());
-        if self.lifts {
+        let lifts = match self.effect {
+            HoverEffect::Automatic => own.is_some(),
+            effect => effect == HoverEffect::Lift,
+        };
+        if lifts {
             let corner = own.unwrap_or(CORNER);
             let middle = cx.bounds().center().to_vec2();
             let grown = if self.moves { 1.0 + 0.05 * near } else { 1.0 };

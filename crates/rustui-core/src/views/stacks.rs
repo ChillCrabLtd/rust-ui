@@ -173,8 +173,12 @@ impl StackEl {
         }
     }
     fn gap(&self, a: &Node, b: &Node) -> f64 {
-        // Spacers bring their own minimum length instead of default spacing.
-        self.spacing.unwrap_or(if a.el.is_spacer() || b.el.is_spacer() { 0.0 } else { DEFAULT_SPACING })
+        self.spacing.unwrap_or_else(|| match self.axis {
+            // Spacers bring their own minimum length instead of default spacing.
+            _ if a.el.is_spacer() || b.el.is_spacer() => 0.0,
+            Axis::Horizontal => DEFAULT_SPACING,
+            Axis::Vertical => a.rim(false).space_to(b.rim(true)),
+        })
     }
 
     /// The proposal for each child. The least flexible children choose first,
@@ -322,15 +326,30 @@ impl Element for StackEl {
         };
         top + c.first_baseline(s, cx)
     }
+    fn rim(&self, n: &Node, top: bool) -> Rim {
+        let views = || n.children.iter().filter(|c| !c.el.is_spacer());
+        match (self.axis, top) {
+            (Axis::Horizontal, _) => beside(views(), top),
+            (_, true) => beside(views().take(1), top),
+            (_, false) => beside(views().rev().take(1), top),
+        }
+    }
     fn takes_any_number(&self) -> bool {
         true
     }
+}
+/// The rim of views that are beside or in front of each other.
+pub(crate) fn beside<'a>(views: impl Iterator<Item = &'a Node>, top: bool) -> Rim {
+    views.map(|c| c.rim(top)).reduce(Rim::or).unwrap_or(Rim::PLAIN)
 }
 
 struct ZStackEl {
     alignment: Alignment,
 }
 impl Element for ZStackEl {
+    fn rim(&self, n: &Node, top: bool) -> Rim {
+        beside(n.children.iter(), top)
+    }
     fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
         for c in &mut n.children {
             let s = c.measure(p, cx);
@@ -398,7 +417,8 @@ primitive!([] Divider, |_this, cx| {
         return super::popups::MenuGap().build(cx);
     }
     let vertical = cx.env.stack == Some(Axis::Horizontal);
-    let color = Color::SEPARATOR.resolve(cx.env.look());
+    // Darker than the lines of lists.
+    let color = Color::light_dark(Color::hex(0x3C3C43).opacity(0.29), Color::hex(0x545458).opacity(0.6)).resolve(cx.env.look());
     cx.push(DividerEl { vertical, color }, vec![]);
 });
 pub(crate) const HAIRLINE: f64 = 1.0 / 3.0;

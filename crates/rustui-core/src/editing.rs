@@ -777,7 +777,13 @@ impl Editor {
         };
         // Lines that do not wrap are placed by the field.
         let align = if wrap.is_some() { align } else { TextAlignment::Leading };
-        system.layout(&[ShapedSpan::new(self.shown(text), font)], wrap, &Paragraph { line_spacing, ..Paragraph::new(usize::MAX, align) })
+        let mut span = ShapedSpan::new(self.shown(text), font);
+        if self.traits().secure {
+            // The bullets of iOS are larger than those of the font here.
+            span.font.size *= 1.29;
+            span.spacing = -0.115 * font.size;
+        }
+        system.layout(&[span], wrap, &Paragraph { line_spacing, ..Paragraph::new(usize::MAX, align) })
     }
     fn with_layout<R>(&self, text: &str, f: impl FnOnce(&TextLayout) -> R) -> R {
         let layout = self.layout(text, self.placement.get().wrap, &mut crate::host::measuring_text());

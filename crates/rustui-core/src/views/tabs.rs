@@ -317,12 +317,7 @@ component!([C: View] TabView<C>, |this, cx| {
             for (i, item) in items.iter().enumerate() {
                 let (color, weight) = if selected { (tint, FontWeight::SEMIBOLD) } else { (Color::PRIMARY, FontWeight::MEDIUM) };
                 let title = titled.then(|| Text(&item.title).font(Font::system(10).weight(weight)).line_limit(1));
-                let icon = Image::symbol(super::image::filled(&item.icon)).font(Font::system(23.7));
-                let badge = item.badge.clone().map(|b| {
-                    let text = Text(b.clone()).font(Font::system(13)).foreground_style(Color::WHITE).line_limit(1).padding((Edge::HORIZONTAL, 6.0));
-                    text.frame(Frame::new().min_width(20).height(20)).background(Capsule().fill(Color::RED)).fixed_size().offset(25, -5).accessibility_label("").accessibility_value(b)
-                });
-                let icon = icon.overlay_aligned(Alignment::TOP_LEADING, badge);
+                let icon = tab_icon(item);
                 let label = VStack((icon, title)).spacing(1.0).foreground_style(color);
                 cx.scope(i, |cx| label.build(cx));
             }
@@ -687,6 +682,35 @@ impl Element for TabEl {
     }
 }
 
+/// The icon of a tab with its badge.
+pub(super) fn tab_icon(item: &TabItem) -> impl View + use<> {
+    let icon = Image::symbol(super::image::filled(&item.icon)).font(Font::system(18).weight(FontWeight::MEDIUM)).image_scale(ImageScale::Large);
+    let badge = item.badge.clone().map(|b| {
+        let text = Text(b.clone()).font(Font::system(13)).foreground_style(Color::WHITE).line_limit(1).padding((Edge::HORIZONTAL, 6.0));
+        let pill = text.frame(Frame::new().min_width(20.33).height(20.33)).background(Capsule().fill(Color::RED)).fixed_size();
+        // It starts a little before the icon ends.
+        let start = pill.offset(-4.5, -4.7).frame(Frame::new().width(0).alignment(Alignment::LEADING));
+        start.accessibility_label("").accessibility_value(b)
+    });
+    icon.overlay_aligned(Alignment::TOP_TRAILING, badge).element(OnLine)
+}
+/// Puts icons on one line, however high they are.
+struct OnLine;
+impl OnLine {
+    const HEIGHT: f64 = 28.0;
+    const BASELINE: f64 = 20.0;
+}
+impl Element for OnLine {
+    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
+        Size::new(n.children[0].measure(p, cx).width, Self::HEIGHT)
+    }
+    fn place(&self, n: &mut Node, _: Size, p: Proposal, cx: &mut LayoutCx) {
+        let s = n.children[0].measure(p, cx);
+        let y = Self::BASELINE - n.children[0].first_baseline(s, cx);
+        n.children[0].place(Point::new(0.0, y), p, cx);
+    }
+}
+
 /// Children: every item in its ordinary colour, then as selected, then both
 /// again as icons only.
 struct BarEl {
@@ -743,6 +767,7 @@ impl BarEl {
         let shapes = shapes.into_iter().map(|r| crate::scene::GlassShape {
             rect: r,
             radius: r.height() / 2.0,
+            corners: None,
             transform: cx.transform,
             tint: [0.0; 4],
             glow: 0.0,

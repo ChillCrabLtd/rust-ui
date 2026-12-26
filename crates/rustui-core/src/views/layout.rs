@@ -105,6 +105,9 @@ impl<L: Layout> Element for LayoutEl<L> {
             c.place(at, q, cx);
         }
     }
+    fn rim(&self, n: &Node, top: bool) -> Rim {
+        super::stacks::beside(n.children.iter(), top)
+    }
     fn takes_any_number(&self) -> bool {
         true
     }
@@ -227,6 +230,9 @@ impl Element for FitsEl {
             c.place(Point::ZERO, p, cx);
         }
     }
+    fn rim(&self, n: &Node, top: bool) -> Rim {
+        n.children.get(self.chosen.get()).map_or(Rim::PLAIN, |c| c.rim(top))
+    }
     fn child_visible(&self, _: &Node, index: usize) -> bool {
         index == self.chosen.get()
     }
@@ -239,13 +245,12 @@ impl Element for FitsEl {
 pub struct Grid<C> {
     content: C,
     alignment: Alignment,
-    spacing: (f64, f64),
+    spacing: (f64, Option<f64>),
 }
 /// `content` are [`struct@GridRow`]s, and views that span all columns.
 #[allow(non_snake_case)]
 pub fn Grid<C: View>(content: C) -> Grid<C> {
-    let spacing = super::stacks::DEFAULT_SPACING;
-    Grid { content, alignment: Alignment::CENTER, spacing: (spacing, spacing) }
+    Grid { content, alignment: Alignment::CENTER, spacing: (super::stacks::DEFAULT_SPACING, None) }
 }
 impl<C> Grid<C> {
     /// Where cells go that are smaller than their place.
@@ -260,7 +265,7 @@ impl<C> Grid<C> {
     }
     /// Space between rows.
     pub fn vertical_spacing(mut self, spacing: impl Into<f64>) -> Self {
-        self.spacing.1 = spacing.into();
+        self.spacing.1 = Some(spacing.into());
         self
     }
 }
@@ -319,6 +324,9 @@ impl Element for GridRowEl {
             c.place(*at, *p, cx);
         }
     }
+    fn rim(&self, n: &Node, top: bool) -> Rim {
+        super::stacks::beside(n.children.iter(), top)
+    }
     fn grid_row(&self) -> Option<Option<f64>> {
         Some(self.down)
     }
@@ -328,7 +336,8 @@ impl Element for GridRowEl {
 }
 struct GridLayoutEl {
     alignment: Alignment,
-    spacing: (f64, f64),
+    /// Between columns, and between rows if it is not up to what they are.
+    spacing: (f64, Option<f64>),
 }
 /// Shares `total` among items that need at least and can use at most so much:
 /// the least flexible ones choose first. `ask` tells what an item takes.
@@ -344,6 +353,10 @@ fn share(total: f64, limits: &[(f64, f64)], mut ask: impl FnMut(usize, f64) -> f
     out
 }
 impl GridLayoutEl {
+    /// The space below each row.
+    fn gaps(&self, n: &Node) -> Vec<f64> {
+        n.children.windows(2).map(|w| self.spacing.1.unwrap_or_else(|| w[0].rim(false).space_to(w[1].rim(true)))).collect()
+    }
     fn span(c: &Node) -> usize {
         given::<usize>(c, TypeId::of::<CellColumns>()).unwrap_or(1).max(1)
     }
@@ -403,17 +416,21 @@ impl GridLayoutEl {
             None => (0..rows.len()).map(|i| tall(i, None)).collect(),
             Some(height) => {
                 let limits: Vec<_> = (0..rows.len()).map(|i| (tall(i, Some(0.0)), tall(i, Some(f64::INFINITY)))).collect();
-                share(height - self.spacing.1 * rows.len().saturating_sub(1) as f64, &limits, |i, h| tall(i, Some(h)))
+                share(height - self.gaps(n).iter().sum::<f64>(), &limits, |i, h| tall(i, Some(h)))
             }
         };
         (columns, heights)
     }
 }
 impl Element for GridLayoutEl {
+    fn rim(&self, n: &Node, top: bool) -> Rim {
+        let row = if top { n.children.first() } else { n.children.last() };
+        super::stacks::beside(row.into_iter(), top)
+    }
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let (columns, rows) = self.solve(n, p, cx);
-        let sum = |v: &[f64], gap: f64| v.iter().sum::<f64>() + gap * v.len().saturating_sub(1) as f64;
-        Size::new(sum(&columns, self.spacing.0), sum(&rows, self.spacing.1))
+        let across = columns.iter().sum::<f64>() + self.spacing.0 * columns.len().saturating_sub(1) as f64;
+        Size::new(across, rows.iter().chain(&self.gaps(n)).sum())
     }
     fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
         let (columns, rows) = self.solve(n, p, cx);
@@ -432,7 +449,8 @@ impl Element for GridLayoutEl {
             })
             .collect();
         let mut y = 0.0;
-        for (row, height) in n.children.iter_mut().zip(rows) {
+        let gaps = self.gaps(n).into_iter().chain([0.0]);
+        for ((row, height), gap) in n.children.iter_mut().zip(rows).zip(gaps) {
             let area = Proposal::exact(Size::new(size.width, height));
             match row.el.grid_row() {
                 Some(down) => {
@@ -455,7 +473,7 @@ impl Element for GridLayoutEl {
                     row.place(Point::new((size.width - s.width) * self.alignment.0, y), area, cx);
                 }
             }
-            y += height + self.spacing.1;
+            y += height + gap;
         }
     }
 }

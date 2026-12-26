@@ -138,6 +138,7 @@ pub struct Button<L> {
     label: L,
     action: Rc<dyn Fn()>,
     destructive: bool,
+    cancels: bool,
     /// Whether a row of a menu has a checkmark, if it can have one.
     mark: Option<bool>,
     /// Leaves the menu it is in open.
@@ -147,12 +148,18 @@ pub struct Button<L> {
 /// .destructive` for red. For any label: `Button { .. } label: { .. }`.
 #[allow(non_snake_case)]
 pub fn Button(label: impl IntoLabel, action: impl FnMut() + 'static) -> Button<impl View> {
-    Button { label: label.into_label(), action: super::modifiers::shared(action), destructive: false, mark: None, stays_open: false }
+    Button { label: label.into_label(), action: super::modifiers::shared(action), destructive: false, cancels: false, mark: None, stays_open: false }
 }
 impl<L> Button<L> {
     /// Marks the action as one that deletes something.
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
+        self
+    }
+    /// Marks the action as the one that changes nothing, which alerts and dialogs
+    /// put in its usual place: `role: .cancel` in `ui!`.
+    pub fn cancel(mut self) -> Self {
+        self.cancels = true;
         self
     }
     pub(crate) fn mark(mut self, on: bool) -> Self {
@@ -183,7 +190,12 @@ component!([L: View] Button<L>, |this, cx| {
             (_, true) => Color::RED,
             _ => Color::PRIMARY,
         };
-        let color = if let Rows::Swipe(_) = env.rows { prominent } else { color };
+        let color = match env.rows {
+            Rows::Swipe(_) => prominent,
+            // On the glass of an alert red stands out more.
+            Rows::Dialog(_) if this.destructive && !env.disabled => Color::light_dark(Color::hex(0xEE2D30), Color::hex(0xFF686B)),
+            _ => color,
+        };
         let (rows, stays, destructive) = (env.rows.clone(), this.stays_open, this.destructive);
         let tap = move |_| match &rows {
             Rows::Swipe(row) => {
@@ -205,7 +217,7 @@ component!([L: View] Button<L>, |this, cx| {
         // The checkmark says that a row is selected.
         let chosen = if this.mark == Some(true) { AccessibilityTraits::IS_SELECTED } else { AccessibilityTraits::default() };
         let row = super::popups::row(AnyView::new(this.label), &env.rows, is_pressed, color, this.mark, &env);
-        return row.element(ButtonEl { gesture, disabled: env.disabled }).accessibility_add_traits(chosen).build(cx);
+        return row.element(ButtonEl { gesture, disabled: env.disabled, cancels: this.cancels }).accessibility_add_traits(chosen).build(cx);
     }
     let repeater = cx.local(Repeater::default);
     let repeats = env.button_repeat_behavior == ButtonRepeatBehavior::Enabled && !env.disabled;
@@ -230,15 +242,16 @@ component!([L: View] Button<L>, |this, cx| {
     let press = if is_pressed { 0.75 } else { 1.0 };
     let (across, down, height) = match env.control_size {
         _ if env.in_bar => (16.0, 7.0, 44.0),
-        ControlSize::Small => (10.0, 5.0, 30.0),
+        ControlSize::Mini | ControlSize::Small => (10.0, 5.0, 30.0),
         ControlSize::Regular => (12.0, 7.0, 36.0),
-        ControlSize::Large => (20.0, 15.0, 52.0),
+        ControlSize::Large | ControlSize::ExtraLarge => (20.0, 15.0, 52.0),
     };
+    let is_small = matches!(env.control_size, ControlSize::Mini | ControlSize::Small);
     let mut font = env.font;
-    if env.control_size == ControlSize::Small && font == Font::BODY {
+    if is_small && font == Font::BODY {
         font = Font::SUBHEADLINE;
     }
-    let shape = env.button_border_shape;
+    let (shape, in_bar) = (env.button_border_shape, env.in_bar);
     let padded = move |v: AnyView| {
         if shape == ButtonBorderShape::Circle {
             let side = match height {
@@ -249,14 +262,15 @@ component!([L: View] Button<L>, |this, cx| {
             };
             return AnyView::new(v.font(font).padding(4).frame(Frame::new().min_width(side).min_height(side)));
         }
-        let v = v.font(font).padding((Edge::HORIZONTAL, across)).padding((Edge::VERTICAL, down)).frame(Frame::new().min_width(height).min_height(height));
-        AnyView::new(v)
+        let v = v.font(font).padding((Edge::HORIZONTAL, across)).padding((Edge::VERTICAL, down));
+        // Outside of bars icons make buttons that are not as high as texts do.
+        let least = Frame::new().min_width(height);
+        AnyView::new(v.frame(if in_bar { least.min_height(height) } else { least }))
     };
     let outline = match (shape, env.control_size) {
         (ButtonBorderShape::RoundedRectangle(Some(radius)), _) => GlassOutline::Rect(radius),
-        (ButtonBorderShape::RoundedRectangle(None), ControlSize::Small) => GlassOutline::Rect(6.0),
         (ButtonBorderShape::RoundedRectangle(None), ControlSize::Regular) => GlassOutline::Rect(7.0),
-        (ButtonBorderShape::RoundedRectangle(None), ControlSize::Large) => GlassOutline::Rect(10.0),
+        (ButtonBorderShape::RoundedRectangle(None), _) => GlassOutline::Rect(if is_small { 6.0 } else { 10.0 }),
         _ => GlassOutline::Capsule,
     };
     let label = AnyView::new(this.label);
@@ -270,16 +284,20 @@ component!([L: View] Button<L>, |this, cx| {
         ButtonStyle::Automatic => AnyView::new(label.colored(tint).opacity(dim)),
         ButtonStyle::Plain => AnyView::new(label.opacity(dim)),
         ButtonStyle::Bordered => {
-            let back = if is_pressed { Color::SYSTEM_FILL } else { Color::TERTIARY_SYSTEM_FILL };
-            AnyView::new(in_color(padded(label), tint).background(outline.fill(back)))
+            let back = if is_pressed { Color::SYSTEM_FILL } else { Color::SECONDARY_SYSTEM_FILL };
+            AnyView::new(in_color(padded(label), tint.opacity(faded)).background(outline.fill(back)))
         }
         ButtonStyle::BorderedProminent => {
-            let (front, back) = if env.disabled { (Color::TERTIARY, Color::TERTIARY_SYSTEM_FILL) } else { (Color::WHITE, prominent) };
+            let (front, back) = if env.disabled { (Color::TERTIARY.opacity(faded), Color::SECONDARY_SYSTEM_FILL) } else { (Color::WHITE, prominent) };
             let grey = if env.tinted || env.disabled || this.destructive { None } else { Some(INACTIVE_FILL) };
             AnyView::new(in_color(padded(label), front).background(AccentFill(back.opacity(press), grey, outline)))
         }
         ButtonStyle::Glass => {
-            let front = if env.disabled || this.destructive { tint } else { env.foreground_color().unwrap_or(Color::PRIMARY) };
+            let front = match env.disabled {
+                true => Color::PRIMARY.opacity(0.31),
+                _ if this.destructive => tint,
+                _ => env.foreground_color().unwrap_or(Color::PRIMARY),
+            };
             AnyView::new(in_color(padded(label), front).glass_effect(Glass::REGULAR.interactive(), outline))
         }
         ButtonStyle::GlassProminent if env.disabled => {
@@ -295,7 +313,7 @@ component!([L: View] Button<L>, |this, cx| {
     // Dims at once and fades back, without animating anything else on screen.
     let was_pressed = cx.shown(is_pressed);
     let fade = (was_pressed == Some(true) && !is_pressed).then_some(Animation::ease_out(0.25));
-    body.element(TransactionEl::new(fade)).element(ButtonEl { gesture, disabled: env.disabled }).build(cx);
+    body.element(TransactionEl::new(fade)).element(ButtonEl { gesture, disabled: env.disabled, cancels: this.cancels }).build(cx);
 });
 
 /// What the default accent colour becomes behind a sheet, an alert or a
@@ -391,12 +409,31 @@ component!([L: View] Toggle<L>, |this, cx| {
         ToggleStyle::Custom(make) => make.0(ToggleStyleConfiguration { label: AnyView::new(this.label), is_on }).build(cx),
         ToggleStyle::Button => {
             let on = is_on.get();
-            let style = if on { ButtonStyle::BorderedProminent } else { ButtonStyle::Bordered };
+            let (tint, disabled) = (cx.env.tint, cx.env.disabled);
+            // As large as a button with a border, in the tint, on a hint of it when on.
+            let style = ButtonStyle::custom(move |c| {
+                let color = if disabled { Color::TERTIARY } else { tint };
+                let back = if on { tint.opacity(if disabled { 0.09 } else { 0.18 }) } else { Color::CLEAR };
+                BorderlessPadding(AnyView::new(c.label.colored(color).opacity(if c.is_pressed { 0.3 } else { 1.0 })), back)
+            });
             let button = Button(this.label, move || is_on.set(!on)).button_style(style);
             button.accessibility_value(if on { "1" } else { "0" }.to_string()).accessibility_add_traits(AccessibilityTraits::IS_TOGGLE).build(cx);
         }
         _ => LabeledRow { overhang: 3.0, stacks: false, ..LabeledRow::new(this.label, Switch(is_on)) }.build(cx),
     }
+});
+
+/// A label with the space that a button with a border has around it, in front of
+/// a colour.
+#[derive(Clone)]
+struct BorderlessPadding(AnyView, Color);
+primitive!([] BorderlessPadding, |this, cx| {
+    let (across, down, font) = match cx.env.control_size {
+        ControlSize::Mini | ControlSize::Small => (10.0, 5.0, Font::SUBHEADLINE),
+        ControlSize::Regular => (12.0, 7.0, cx.env.font),
+        ControlSize::Large | ControlSize::ExtraLarge => (20.0, 15.0, cx.env.font),
+    };
+    this.0.font(font).padding((Edge::HORIZONTAL, across)).padding((Edge::VERTICAL, down)).background(Capsule().fill(this.1)).build(cx);
 });
 
 /// A control at the end of a row, after what it is for.
@@ -491,10 +528,15 @@ impl Element for SwitchEl {
             let (off, on) = (self.tracks[0][i], self.tracks[1][i]);
             *c = off + (on - off) * at.clamp(0.0, 1.0) as f32;
         }
-        color[3] *= if self.faded { 0.5 } else { 1.0 };
+        if self.faded {
+            cx.push_opacity(0.5);
+        }
         let (start, at) = if n.rtl { (cx.size.width - TRACK.width, 1.0 - at) } else { (0.0, at) };
-        cx.fill(Rect::from_origin_size((start, 0.0), TRACK).to_rounded_rect(14.0).to_path(0.05), solid(color));
-        knob(cx, Rect::from_origin_size((start + 2.0 + TRAVEL * at, 2.0), KNOB), lift);
+        cx.fill(super::shapes::capsule(Rect::from_origin_size((start, 0.0), TRACK)), solid(color));
+        knob(cx, Rect::from_origin_size((start + 2.0 + TRAVEL * at, 2.0), KNOB), lift, 0.0);
+        if self.faded {
+            cx.pop();
+        }
     }
     fn access(&self, n: &Node, cx: &mut AccessCx) {
         let mut e = cx.element(n);
@@ -663,9 +705,15 @@ impl Element for SliderEl {
         let turn = |r: Rect| if n.rtl { Rect::new(w - r.x1, r.y0, w - r.x0, r.y1) } else { r };
         let bar = |end: f64| turn(Rect::new(0.0, 12.5, end, 18.5)).to_rounded_rect(3.0).to_path(0.05);
         let lift = self.touch.step(cx);
+        if self.disabled {
+            cx.push_opacity(0.5);
+        }
         cx.fill(bar(w), solid(self.track));
         cx.fill(bar(x + KNOB.width / 2.0), solid(blend(self.tint, self.grey, cx.behind)));
-        knob(cx, turn(Rect::from_origin_size((x, 3.5), KNOB)), lift);
+        knob(cx, turn(Rect::from_origin_size((x, 3.5), KNOB)), lift, 0.125);
+        if self.disabled {
+            cx.pop();
+        }
     }
     fn access(&self, n: &Node, cx: &mut AccessCx) {
         let mut e = cx.element(n);
@@ -786,7 +834,7 @@ component!([] StepperButtons, |this, cx| {
     let [less, more] = (this.actions)(this.step);
     let locale = cx.env.locale.clone();
     let half = |icon: &'static str, name: &'static str, action: Option<StepAction>| {
-        let label = Image::system(icon).font(Font::system(15)).font_weight(FontWeight::MEDIUM).frame(Frame::new().width(46).height(32));
+        let label = Image::system(icon).font(Font::system(16)).font_weight(FontWeight::SEMIBOLD).frame(Frame::new().width(46).height(32));
         let label = label.accessibility_label(spoken(name, &locale, &[])).accessibility_identifier(name);
         let (possible, editing) = (action.is_some(), this.editing.clone());
         let run = move || {
@@ -800,13 +848,13 @@ component!([] StepperButtons, |this, cx| {
         ButtonRepeatBehavior::Automatic => ButtonRepeatBehavior::Enabled,
         asked => asked,
     };
-    let divider = Color::TERTIARY.frame(Frame::new().width(1).height(18));
+    let divider = Color::TERTIARY.frame(Frame::new().width(1).height(24));
     HStack((half("minus", "Decrement", less), divider, half("plus", "Increment", more)))
         .spacing(0.0)
         .tint(Color::PRIMARY)
         .button_style(ButtonStyle::Automatic)
         .button_repeat_behavior(repeat)
-        .background(Capsule().fill(Color::TERTIARY_SYSTEM_FILL))
+        .background(Capsule().fill(Color::light_dark(Color::TERTIARY_SYSTEM_FILL, Color::hex(0x767680).opacity(0.15))))
         .build(cx);
 });
 
@@ -879,7 +927,14 @@ primitive!([] Progress, |this, cx| {
             let grey = if cx.env.tinted { tint } else { INACTIVE_FILL.resolve(scheme) };
             cx.push(BarEl { locale: cx.env.locale.clone(), value: v.clamp(0.0, 1.0), tint, grey, track: Color::SYSTEM_FILL.resolve(scheme) }, vec![]);
         }
-        None => cx.push(SpinnerEl(Color::GRAY.resolve(scheme), cx.env.locale.clone()), vec![]),
+        None => {
+            let radius = match cx.env.control_size {
+                ControlSize::Mini | ControlSize::Small => 7.0,
+                ControlSize::Regular => 10.0,
+                ControlSize::Large | ControlSize::ExtraLarge => 17.5,
+            };
+            cx.push(SpinnerEl(Color::SECONDARY.resolve(scheme), radius, cx.env.locale.clone()), vec![]);
+        }
     }
 });
 primitive!([] ProgressView, |this, cx| {
@@ -898,18 +953,18 @@ primitive!([] ProgressView, |this, cx| {
             let v = v.clamp(0.0, 1.0);
             ZStack((Circle().stroke(Color::SYSTEM_FILL, 3), Circle().trim(0.0, v).stroke(cx.env.tint, 3).rotation_effect(-90))).frame(Frame::new().width(24).height(24))
         });
-        let label = this.label.map(|l| l.font(Font::SUBHEADLINE).colored(Color::SECONDARY));
+        let label = this.label.map(|l| l.colored(Color::SECONDARY));
         // A label says better what is in progress.
         let spinner = value.is_none().then(|| Progress(None).accessibility_hidden(label.is_some()));
         let text = value.map(|v| crate::format::percent(v.clamp(0.0, 1.0), &cx.env.locale)).unwrap_or_default();
-        let all = VStack((spinner, ring, label, current)).spacing(6).accessibility_element(AccessibilityChildBehavior::COMBINE);
+        let all = VStack((spinner, ring, label, current)).spacing(8).accessibility_element(AccessibilityChildBehavior::COMBINE);
         return all.accessibility_value(text).accessibility_add_traits(AccessibilityTraits::UPDATES_FREQUENTLY).build(cx);
     }
     let bar = Progress(Some(value.unwrap_or(0.0)));
     match (&this.label, &current) {
         (None, None) => bar.build(cx),
         _ => {
-            let all = VStack((this.label, bar, current)).alignment(HorizontalAlignment::LEADING).spacing(6);
+            let all = VStack((this.label, bar, current)).alignment(HorizontalAlignment::LEADING).spacing(4);
             all.accessibility_element(AccessibilityChildBehavior::COMBINE).build(cx);
         }
     }
@@ -944,17 +999,21 @@ impl Element for BarEl {
         cx.push(e);
     }
 }
-struct SpinnerEl([f32; 4], Locale);
+/// Its colour and how far it reaches from its middle.
+struct SpinnerEl([f32; 4], f64, Locale);
 impl Element for SpinnerEl {
     fn measure(&self, _: &Node, _: Proposal, _: &mut LayoutCx) -> Size {
-        Size::new(20.0, 20.0)
+        // The large one has a little space around it.
+        let side = (2.0 * self.1 / 0.95).round().min(2.0 * self.1 + 2.0);
+        let side = if self.1 > 10.0 { side } else { 2.0 * self.1 };
+        Size::new(side, side)
     }
     fn paint(&self, _: &Node, cx: &mut PaintCx) {
-        spinner(cx, Point::new(10.0, 10.0), 9.5, self.0);
+        spinner(cx, Point::new(self.1, self.1), self.1, self.0);
     }
     fn access(&self, n: &Node, cx: &mut AccessCx) {
         let mut e = cx.element(n);
-        e.label = spoken("In progress", &self.1, &[]);
+        e.label = spoken("In progress", &self.2, &[]);
         e.traits.insert(AccessibilityTraits::UPDATES_FREQUENTLY);
         cx.push(e);
     }
@@ -962,11 +1021,11 @@ impl Element for SpinnerEl {
 /// Eight blades that take turns.
 pub(crate) fn spinner(cx: &mut PaintCx, center: Point, radius: f64, color: [f32; 4]) {
     let step = (now() * 8.0) as usize % 8;
-    blades(cx, center, radius, color, |i| 1.0 - ((step + 8 - i) % 8) as f64 * 0.11);
+    blades(cx, center, radius, color, |i| (0.847 - ((step + 8 - i) % 8) as f64 * 0.143).max(0.273));
     cx.wake_at(((now() * 8.0).floor() + 1.0) / 8.0 + 0.001);
 }
 pub(crate) fn blades(cx: &mut PaintCx, center: Point, radius: f64, color: [f32; 4], strength: impl Fn(usize) -> f64) {
-    let (inner, half) = (radius * 0.474, radius * 0.1316);
+    let (inner, half) = (radius * 0.333, radius * 0.13);
     for i in 0..8 {
         let mut c = color;
         c[3] *= strength(i) as f32;

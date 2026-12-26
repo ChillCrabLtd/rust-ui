@@ -1,6 +1,7 @@
 //! Hierarchical navigation with iOS's floating bar items, push animation and
 //! edge swipe.
 
+use super::shapes::Paint;
 use super::*;
 use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::animation::Animation;
@@ -23,15 +24,24 @@ pub(crate) fn page_margin(width: f64) -> f64 {
     if width >= 414.0 { 20.0 } else { 16.0 }
 }
 /// Space above the bar's items in a sheet.
-const SHEET_LEAD: f64 = 16.0;
+const SHEET_LEAD: f64 = 20.0;
 /// Space around the bar's items on an iPad.
 const PAD_RIM: f64 = 10.0;
 const LARGE: f64 = 52.0;
+/// What a subtitle adds to that.
+const SUBTITLE: f64 = 21.33;
 /// The same where bars are beside the page: the space above the bar, and its
 /// height with a large title in it, which starts this far down.
 const SIDE_LEAD: f64 = 24.0;
 const SIDE_BAR: f64 = 58.0;
-const SIDE_TITLE: f64 = 5.0;
+/// In a sheet, which has space around it.
+const SIDE_SHEET_RIM: f64 = 16.0;
+/// The iPhone Duo is folded when its window is narrower.
+const UNFOLDED: f64 = 600.0;
+/// Items of those bars are higher.
+const SIDE_ITEM: f64 = 48.0;
+/// From one piece of glass in the column to the next.
+const SIDE_GAP: f64 = 12.0;
 /// Between bars beside the page and the edges of the screen.
 const SIDE_RIM: f64 = 24.0;
 /// Height of the scopes of a search.
@@ -62,6 +72,13 @@ pub(crate) struct NavInfo {
     /// Height of the large title, which scrolling collapses.
     pub large: Cell<f64>,
     pub title: RefCell<String>,
+    pub subtitle: RefCell<String>,
+    /// What the small title opens.
+    pub title_menu: RefCell<Option<AnyView>>,
+    /// What is behind the bar instead of a blur, when, and in which colours the bar is.
+    pub background: RefCell<Option<Fill>>,
+    pub background_visibility: Cell<Visibility>,
+    pub scheme: Cell<Option<ColorScheme>>,
     pub inline: Cell<bool>,
     pub toolbar: RefCell<Option<AnyView>>,
     pub search: RefCell<Option<Search>>,
@@ -69,6 +86,8 @@ pub(crate) struct NavInfo {
     pub suggestions: RefCell<Option<AnyView>>,
     /// Whether the page wants no bar at the top, or no button in it to go back.
     pub hides_bar: Cell<bool>,
+    /// Somebody is searching.
+    pub asked_search: Cell<bool>,
     pub hides_back: Cell<bool>,
     /// A stack that fills the page has the bars instead.
     covered: Cell<bool>,
@@ -571,8 +590,14 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth
     let back = depth > 0;
     let info: Rc<NavInfo> = (*cx.local(|| Rc::new(NavInfo::default()))).clone();
     info.title.take();
+    info.subtitle.take();
+    info.title_menu.take();
+    info.background.take();
+    info.background_visibility.set(Visibility::Automatic);
+    info.scheme.set(None);
     info.toolbar.take();
     info.search.take();
+    info.asked_search.set(false);
     info.scopes.take();
     info.suggestions.take();
     info.hides_bar.set(false);
@@ -602,31 +627,66 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth
     let own = cx.scope("searching", |cx| cx.state(false));
     let searching = search.as_ref().and_then(|s| s.presented.clone()).unwrap_or_else(|| own.binding());
     let is_searching = search.is_some() && searching.get();
+    info.asked_search.set(is_searching);
     let hidden = is_searching || info.hides_bar.get() || info.covered.get();
     let large = !info.inline.get() && !title.is_empty() && !hidden;
-    let beside = cx.env.side_bars.filter(|_| !cx.env.in_sheet);
+    let beside = cx.env.side_bars;
+    let item = if beside.is_some() { SIDE_ITEM } else { ITEM };
+    let outer = cx.env.clone();
+    if let Some(own) = info.scheme.get() {
+        let mut env = (*outer).clone();
+        env.scheme = own;
+        cx.env = Rc::new(env);
+    }
     let mut part = |cx: &mut BuildCx, key: &str, v: AnyView| children.append(&mut cx.collect(key, |cx| v.build(cx)));
     let untitled = title.is_empty();
-    let heading = |v: Text| {
-        let v = v.line_limit(1).foreground_style(Color::PRIMARY).allows_hit_testing(false);
-        AnyView::new(v.accessibility_add_traits(AccessibilityTraits::IS_HEADER).accessibility_hidden(untitled).dynamic_type_size(..=DynamicTypeSize::XxxLarge))
+    let dressed = |v: AnyView| AnyView::new(v.accessibility_hidden(untitled).dynamic_type_size(..=DynamicTypeSize::XxxLarge));
+    let text = |v: Text| {
+        let v = v.line_limit(1).foreground_style(Color::PRIMARY);
+        AnyView::new(v.accessibility_add_traits(AccessibilityTraits::IS_HEADER))
     };
-    part(cx, "title", heading(Text(&title).font(Font::HEADLINE)));
-    part(
-        cx,
-        "large",
-        heading(Text(if large { title } else { String::new() }).font(if beside.is_some() { Font::TITLE.bold() } else { Font::LARGE_TITLE.bold() })),
-    );
+    let subtitle = info.subtitle.borrow().clone();
+    let below = |font: Font| (!subtitle.is_empty()).then(|| Text(&subtitle).font(font).foreground_style(Color::SECONDARY).line_limit(1));
+    // Two lines are smaller, to fit into the bar.
+    let font = if subtitle.is_empty() { Font::HEADLINE } else { Font::SUBHEADLINE.weight(FontWeight::SEMIBOLD) };
+    let small = text(Text(&title).font(font));
+    let small = match info.title_menu.take() {
+        Some(items) => {
+            let arrow =
+                Image::system("chevron.down").font(Font::system(9).weight(FontWeight::BOLD)).image_scale(ImageScale::Medium).foreground_style(Color::SECONDARY);
+            let arrow = arrow.frame(Frame::new().width(17.33).height(17.33)).background(Circle().fill(Color::SECONDARY_SYSTEM_FILL)).accessibility_hidden(true);
+            let label = HStack((small, arrow)).spacing(7.3);
+            // Its rows are not items of the bar.
+            AnyView::new(Menu(label, items).menu_order(MenuOrder::Fixed).button_style(ButtonStyle::Plain))
+        }
+        None => AnyView::new(small.allows_hit_testing(false)),
+    };
+    let side = if beside.is_some() { HorizontalAlignment::LEADING } else { HorizontalAlignment::CENTER };
+    // As measured, two lines are a little below the middle.
+    let lower = if subtitle.is_empty() { 0.0 } else { 1.2 };
+    let small = VStack((small, below(Font::CAPTION.weight(FontWeight::MEDIUM)))).alignment(side).offset(0.0, lower);
+    part(cx, "title", dressed(AnyView::new(small)));
+    let shown = if large { title } else { String::new() };
+    let below = below(Font::CAPTION).filter(|_| large);
+    let (font, spacing) = match (beside.is_some(), below.is_some()) {
+        (true, false) => (Font::TITLE, 0.0),
+        (true, true) => (Font::TITLE2, -1.0),
+        (false, _) => (Font::LARGE_TITLE, -5.8),
+    };
+    let more = if below.is_some() && beside.is_none() { SUBTITLE } else { 0.0 };
+    let big = VStack((text(Text(shown).font(font.bold())), below)).alignment(HorizontalAlignment::LEADING).spacing(spacing);
+    part(cx, "large", dressed(AnyView::new(big.allows_hit_testing(false))));
     let pop: Option<Rc<dyn Fn()>> = if back {
         let controller = controller.clone();
         Some(Rc::new(move || controller.pop()))
     } else {
         place.as_ref().and_then(|p| p.back())
     };
-    let button =
-        pop.filter(|_| !info.hides_back.get()).map(|pop| round_button("chevron.backward", FontWeight::MEDIUM, pop).accessibility_identifier("BackButton"));
+    let button = pop
+        .filter(|_| !info.hides_back.get())
+        .map(|pop| round_button("chevron.backward", FontWeight::MEDIUM, item, pop).accessibility_identifier("BackButton"));
     // At the far end of the sidebar itself, or else where that comes from.
-    let toggle = toggle.map(|t| round_button("sidebar.leading", FontWeight::REGULAR, t).accessibility_identifier("ToggleSidebar"));
+    let toggle = toggle.map(|t| round_button("sidebar.leading", FontWeight::REGULAR, item, t).accessibility_identifier("ToggleSidebar"));
     let is_sidebar = cx.env.split.as_ref().is_some_and(|p| p.column == NavigationSplitViewColumn::Sidebar);
     let (hide, show) = if is_sidebar { (toggle, None) } else { (None, toggle) };
     part(cx, "back", AnyView::new(HStack((show, button)).spacing(12.0)));
@@ -634,7 +694,8 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth
     let scheme = cx.env.look();
     let items = cx.with_env(
         |e| {
-            (e.nav, e.in_bar, e.stack, e.font, e.edit_mode) = (Some(context), true, Some(Axis::Horizontal), Font::BODY, Some(editing));
+            (e.nav, e.in_bar, e.stack, e.font, e.edit_mode) =
+                (Some(context), true, Some(Axis::Horizontal), Font::BODY.weight(FontWeight::MEDIUM), Some(editing));
             (e.foreground, e.foreground_given) = (None, false);
             e.limit_type_size();
         },
@@ -643,7 +704,7 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth
     let (mut leading, mut trailing, mut bottom, mut principal, mut keyboard) = (vec![], vec![], vec![], vec![], vec![]);
     for item in items {
         let to = match item.bar_slot().unwrap_or_default().placement {
-            ToolbarItemPlacement::TopBarLeading => &mut leading,
+            ToolbarItemPlacement::TopBarLeading | ToolbarItemPlacement::CancellationAction => &mut leading,
             ToolbarItemPlacement::BottomBar => &mut bottom,
             ToolbarItemPlacement::Principal => &mut principal,
             ToolbarItemPlacement::Keyboard => &mut keyboard,
@@ -652,34 +713,44 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth
         to.push(item);
     }
     trailing.append(&mut cx.collect("hide sidebar", |cx| hide.build(cx)));
-    if let Some(search) = search.clone() {
+    if let Some(search) = search.clone().filter(|_| beside.is_some() && !is_searching) {
+        // A button beside the page opens the field.
+        let button = super::toolbar::search_button(search.prompt, searching);
+        let button = cx.with_env(
+            |e| (e.in_bar, e.stack, e.font, e.foreground_given) = (true, Some(Axis::Horizontal), Font::BODY.weight(FontWeight::MEDIUM), false),
+            |cx| cx.collect("search button", |cx| button.build(cx)),
+        );
+        if !bottom.is_empty() {
+            bottom.append(&mut cx.collect("before search", |cx| super::ToolbarSpacer(SpacerSizing::Fixed).build(cx)));
+        }
+        bottom.extend(button);
+    } else if let Some(search) = search.clone() {
         let field = super::toolbar::search_field(search, searching).dynamic_type_size(..=DynamicTypeSize::XxxLarge);
         let mut field = cx.collect("search", |cx| field.build(cx));
         if is_searching { bottom = field } else { bottom.append(&mut field) }
     }
     info.searching.set(hidden);
     // A large title beside buttons stays, and scrolls away by itself.
-    let fixed = beside.is_some() && (back || !leading.is_empty() || place.as_ref().is_some_and(|p| p.back().is_some() || p.toggle().is_some()));
+    let fixed = beside.is_some() && place.as_ref().is_some_and(|p| p.toggle().is_some());
     let (bar, tall) = match (beside, fixed || !large) {
-        (None, _) => (BAR, LARGE),
+        (None, _) => (BAR, LARGE + more),
         (_, true) => (SIDE_BAR, 0.0),
         _ => (0.0, SIDE_BAR),
     };
     info.large.set(if large { tall } else { 0.0 });
-    let columns: [Rc<Cell<bool>>; 2] = Default::default();
     let (has_bottom, has_keyboard) = (!bottom.is_empty(), !keyboard.is_empty());
     if let Some(node) = principal.into_iter().next() {
         children[1] = node;
     }
-    for (key, items, height) in [("toolbar", trailing, ITEM), ("leading", leading, ITEM), ("bottom", bottom, BOTTOM), ("keyboard", keyboard, BOTTOM)] {
+    let mut bars: Vec<Rc<ToolbarEl>> = Vec::with_capacity(4);
+    for (key, items, height) in [("toolbar", trailing, item), ("leading", leading, item), ("bottom", bottom, BOTTOM), ("keyboard", keyboard, BOTTOM)] {
         let touch = cx.scope(key, |cx| (*cx.local(|| Rc::new(Touch::default()))).clone());
-        let column = match key {
-            "toolbar" => columns[0].clone(),
-            "bottom" => columns[1].clone(),
-            _ => Rc::default(),
-        };
-        children.push(Node::new(cx.id.child(key), ToolbarEl { look: Look::new(Glass::REGULAR, scheme), touch, height, column }, items));
+        let el: Rc<ToolbarEl> = Rc::new(ToolbarEl::new(Look::new(Glass::REGULAR, scheme), touch, height));
+        bars.push(el.clone());
+        children.push(Node::shared(cx.id.child(key), el, items));
     }
+    let own_back = info.background.borrow().as_ref().map(|f| Paint::new(f, scheme));
+    cx.env = outer;
     let (mut scopes, mut suggested) = (false, Vec::new());
     if let Some(search) = search.filter(|_| is_searching) {
         let query = search.text.get();
@@ -703,6 +774,7 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth
     let covered = !suggested.is_empty();
     suggested.insert(0, children.remove(0));
     children.insert(0, Node::new(cx.id.child("covered"), CoveredEl(covered), suggested));
+    let scheme = cx.env.look();
     let backdrop = cx.env.backdrop.resolve(scheme);
     info.backdrop.set(backdrop);
     let el = PageEl {
@@ -718,9 +790,10 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth
         fixed,
         bar,
         tall,
-        columns,
+        bars,
+        hidden_bottom: Cell::default(),
         lead: if beside.is_some() {
-            SIDE_LEAD
+            if cx.env.in_sheet { SIDE_SHEET_RIM } else { SIDE_LEAD }
         } else if !cx.env.in_sheet {
             0.0
         } else if cx.env.pad {
@@ -728,6 +801,8 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth
         } else {
             SHEET_LEAD
         },
+        own_back,
+        in_sheet: cx.env.in_sheet,
         pad: cx.env.pad,
         no_title: cx.env.tab_bar_above,
         background: backdrop,
@@ -740,9 +815,9 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth
 }
 
 /// A button on glass of its own, for a bar.
-fn round_button(icon: &'static str, weight: FontWeight, action: Rc<dyn Fn()>) -> impl View {
+fn round_button(icon: &'static str, weight: FontWeight, side: f64, action: Rc<dyn Fn()>) -> impl View {
     let icon = Image::system(icon).font(Font::system(20).weight(weight)).foreground_style(Color::PRIMARY);
-    let label = icon.frame(Frame::new().width(ITEM).height(ITEM)).glass_effect(Glass::REGULAR.interactive(), Circle());
+    let label = icon.frame(Frame::new().width(side).height(side)).glass_effect(Glass::REGULAR.interactive(), Circle());
     Button(label, move || action()).button_style(ButtonStyle::custom(|c| c.label))
 }
 
@@ -796,10 +871,16 @@ struct PageEl {
     /// Height of the bar, and of the large title below it.
     bar: f64,
     tall: f64,
-    /// Whether the items of the bars at the top and at the bottom are there.
-    columns: [Rc<Cell<bool>>; 2],
+    /// The items at the trailing and at the leading end, at the bottom and on the
+    /// keyboard.
+    bars: Vec<Rc<ToolbarEl>>,
+    /// All items for the bottom are beside the page.
+    hidden_bottom: Cell<bool>,
     /// Space above the bar's items.
     lead: f64,
+    /// What the app wants behind the bar.
+    own_back: Option<Paint>,
+    in_sheet: bool,
     /// On an iPad, whose bars are closer to the edges.
     pad: bool,
     /// A tab bar is where the small title would be.
@@ -822,23 +903,32 @@ impl Element for PageEl {
         let bar = if self.scopes {
             SCOPES
         } else if self.hidden {
-            0.0
+            // Beside the bars what is searched stays where it is under a title.
+            if self.beside.is_some() && self.info.asked_search.get() { 58.67 } else { 0.0 }
         } else {
             top + self.bar + if self.large { self.tall } else { 0.0 }
         };
         let [content, inline, large, back, toolbar, leading, bottom, keyboard, scopes @ ..] = &mut n.children[..] else { return };
-        let margin = page_margin(size.width);
+        let margin = match self.beside {
+            Some(_) if self.in_sheet => SIDE_SHEET_RIM,
+            Some(_) => 20.0,
+            None => page_margin(size.width),
+        };
         let rim = if self.pad { PAD_RIM } else { margin };
+        let item = if self.beside.is_some() { SIDE_ITEM } else { ITEM };
         // Icons go beside the page, where there is room at the edge of the screen.
         let o = self.bleed.get();
         let column = match self.beside {
-            Some(_) if o.x1 >= 60.0 => Some(size.width + o.x1 - SIDE_RIM - COLUMN),
-            Some(_) if o.x0 >= 60.0 => Some(SIDE_RIM - o.x0),
+            Some(_) if o.x1 >= 60.0 => Some(size.width + 12.0),
+            Some(_) if o.x0 >= 60.0 => Some(-12.0 - COLUMN),
             _ => None,
         };
-        self.columns[0].set(column.is_some() && ToolbarEl::is_narrow(toolbar, cx));
-        self.columns[1].set(column.is_some() && ToolbarEl::is_narrow(bottom, cx));
-        let has_bottom = self.has_bottom && !self.columns[1].get();
+        // Text goes up to it.
+        let rim_after = if column.is_some() { 0.0 } else { rim };
+        self.bars.iter().for_each(|b| b.column.set(column.map(|_| Point::ZERO)));
+        let beside = column.is_some();
+        let has_bottom = self.has_bottom && !(beside && ToolbarEl::leaves_row_empty(bottom, cx));
+        self.hidden_bottom.set(!has_bottom);
         // Below: at the edge of the screen, on the keyboard, or on a tab bar.
         let inset = if self.in_tabs { 0.0 } else { self.bleed.get().y1 - cx.keyboard };
         let typing = cx.keyboard > 0.0;
@@ -846,14 +936,14 @@ impl Element for PageEl {
         self.typing.set(on_keyboard);
         let (side, low) = if typing || inset <= 20.0 { (if typing { 8.0 } else { margin }, size.height - 8.0) } else { (28.0, size.height + inset - 28.0) };
         let end = if has_bottom { (low - BOTTOM - 8.0).min(size.height) } else { size.height };
-        let p = Proposal::new(size.width - 2.0 * side, BOTTOM);
-        match column.filter(|_| self.columns[1].get()) {
-            Some(x) => {
-                let height = bottom.measure(Proposal::UNSPECIFIED, cx).height;
-                bottom.place(Point::new(x, size.height + inset - SIDE_RIM - height), Proposal::UNSPECIFIED, cx);
-            }
-            None => bottom.place(Point::new(side, low - BOTTOM), p, cx),
+        // Beside the page a search field goes on under the column.
+        let (side, wide) = if beside { (margin, size.width + 12.0 + COLUMN - margin) } else { (side, size.width - 2.0 * side) };
+        if let Some(x) = column {
+            let height = ToolbarEl::column_height(bottom, cx);
+            self.bars[2].column.set(Some(Point::new(x - side, size.height + inset - SIDE_RIM - height - (low - BOTTOM))));
+            bottom.forget_layout();
         }
+        bottom.place(Point::new(side, low - BOTTOM), Proposal::new(wide, BOTTOM), cx);
         // Its bar takes the place of the one at the bottom.
         let end = if on_keyboard { size.height - BOTTOM } else { end };
         // Without a keyboard it waits below the screen, to come up with the next.
@@ -869,30 +959,69 @@ impl Element for PageEl {
         for c in scopes {
             c.place(Point::new(margin, 0.0), Proposal::exact(Size::new(size.width - 2.0 * margin, SCOPES)), cx);
         }
-        let p = Proposal::new(None, ITEM);
-        let tools = toolbar.measure(p, cx);
-        let at = column.zip(self.beside).filter(|_| self.columns[0].get());
-        toolbar.place(at.map_or(Point::new(size.width - rim - tools.width, top), |(x, y)| Point::new(x, y - o.y0)), p, cx);
-        let tools = if at.is_some() { Size::ZERO } else { tools };
+        let p = Proposal::new(None, item);
+        // The column starts below the clock, and in a sheet not above its bar.
+        let mut next = self.beside.map_or(0.0, |y| (y - cx.origin.y).max(top));
         let button = back.measure(p, cx);
-        back.place(Point::new(rim, top), p, cx);
+        // It is in the column of the folded iPhone Duo. Unfolded it was not measured,
+        // and stays beside the title.
+        let button = match column.filter(|_| button.width > 0.0 && size.width < UNFOLDED) {
+            Some(x) => {
+                back.place(Point::new(x, next), p, cx);
+                next += COLUMN + SIDE_GAP;
+                Size::ZERO
+            }
+            None => {
+                back.place(Point::new(rim, top), p, cx);
+                button
+            }
+        };
         let lead = rim + if button.width > 0.0 { button.width + 12.0 } else { 0.0 };
-        let leads = leading.measure(p, cx);
-        leading.place(Point::new(lead, top), p, cx);
+        // Their places in the column depend on where the row is, and its width does not.
+        let mut place = |n: &mut Node, bar: usize, x: &dyn Fn(f64) -> f64, cx: &mut LayoutCx| {
+            n.forget_layout();
+            let s = n.measure(p, cx);
+            let x = x(s.width);
+            if let Some(at) = column {
+                self.bars[bar].column.set(Some(Point::new(at - x, next - top)));
+                n.forget_layout();
+                let height = ToolbarEl::column_height(n, cx);
+                next += if height > 0.0 { height + SIDE_GAP } else { 0.0 };
+            }
+            n.place(Point::new(x, top), p, cx);
+            s
+        };
+        // Beside a large title there is no room before it.
+        let ends = beside && self.large;
+        let leads = place(leading, 1, &|w| if ends { size.width - rim_after - w } else { lead }, cx);
+        let taken = if ends && leads.width > 0.0 { leads.width + 8.0 } else { 0.0 };
+        let tools = place(toolbar, 0, &|w| size.width - rim_after - taken - w, cx);
+        let after = if tools.width + taken > 0.0 { tools.width + taken + rim_after + 8.0 } else { rim };
+        let leads = if ends { Size::ZERO } else { leads };
         // Centred, unless the items leave no room for that.
-        let (before, after) = (if lead + leads.width > rim { lead + leads.width + 8.0 } else { margin }, tools.width + rim + 8.0);
+        let before = if lead + leads.width > rim { lead + leads.width + 8.0 } else { margin };
+        if beside {
+            // Beside the bars titles are at the start.
+            let x = if lead + leads.width > rim { lead + leads.width + 12.0 } else { margin };
+            let q = Proposal::new((size.width - x - after).max(size.width * 0.3), None);
+            for title in [inline, large] {
+                let s = title.measure(q, cx);
+                title.place(Point::new(x, top + (item - s.height) / 2.0), q, cx);
+            }
+            return;
+        }
+        let after = tools.width + rim + 8.0;
         let q = Proposal::new((size.width - 2.0 * before.max(after)).max(size.width * 0.3).max(if self.pad { size.width - before - after } else { 0.0 }), None);
         let s = inline.measure(q, cx);
         let x = (size.width - s.width) / 2.0;
         // On an iPad it moves over instead of getting shorter.
         let x = if self.pad && (x < before || x + s.width > size.width - after) { before } else { x };
-        inline.place(Point::new(x, top + (ITEM - s.height) / 2.0), q, cx);
+        inline.place(Point::new(x, top + (item - s.height) / 2.0), q, cx);
         let q = Proposal::new(size.width - 2.0 * margin, None);
         let s = large.measure(q, cx);
-        let at = match self.beside {
-            None => Point::new(margin, top + self.bar + (self.tall - s.height) / 2.0),
-            Some(_) => Point::new(if self.fixed { before } else { margin }.max(margin), top + SIDE_TITLE),
-        };
+        // As measured, two lines are a little above the middle.
+        let up = if self.tall > LARGE { 1.5 } else { 0.0 };
+        let at = Point::new(margin, top + self.bar + (self.tall - s.height) / 2.0 - up);
         large.place(at, q, cx);
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
@@ -921,13 +1050,33 @@ impl Element for PageEl {
             }
             _ => {}
         };
+        // Content under the bar blurs, once there is some.
+        let covered = if self.hidden { 0.0 } else { ((scroll - room) / 8.0).clamp(0.0, 1.0) };
+        let covered = match self.info.background_visibility.get() {
+            Visibility::Hidden => 0.0,
+            Visibility::Visible if !self.hidden => 1.0,
+            _ => covered,
+        };
+        let own_back = self.own_back.as_ref().filter(|_| covered > 0.0);
+        if let Some(back) = own_back {
+            // A colour goes on behind a large title.
+            let end = self.lead + self.bar + (room - scroll.max(0.0)).max(0.0);
+            let rect = Rect::new(-o.x0, -o.y0, cx.size.width + o.x1, end);
+            let mut numbers = Vec::new();
+            back.animatable(&mut numbers);
+            cx.push_opacity(covered);
+            back.fill(cx, rect.to_path(0.1), rect, &numbers);
+            cx.pop();
+        }
+        if self.beside.is_some() {
+            // Words beside a large title scroll away with it.
+            self.bars[..2].iter().for_each(|b| b.gone.set(if self.large && !self.fixed { scroll } else { 0.0 }));
+        }
         if self.large {
             let gone = if self.fixed { 0.0 } else { scroll };
             cx.with_transform(Affine::translate((0.0, -gone)), |cx| faded(cx, large, 1.0 - shown));
         }
-        // Content under the bar blurs, once there is some.
-        let covered = if self.hidden { 0.0 } else { ((scroll - room) / 8.0).clamp(0.0, 1.0) };
-        if covered > 0.0 && self.bar > 0.0 && !self.info.edge_done.get() {
+        if own_back.is_none() && covered > 0.0 && self.bar > 0.0 && !self.info.edge_done.get() {
             let rect = Rect::new(-o.x0, -o.y0, cx.size.width + o.x1, self.lead + self.bar);
             cx.push_opacity(covered);
             screen_edge(cx, rect, (self.info.edge_styles.get().0, false), self.info.backdrop.get(), self.edge);
@@ -937,7 +1086,7 @@ impl Element for PageEl {
         let style = self.info.edge_styles.get().1;
         let more = (self.info.below.get() / 8.0).clamp(0.0, 1.0);
         if style != ScrollEdgeEffectStyle::Automatic && more > 0.0 {
-            let top = if self.has_bottom { bottom.frame.y0 } else { cx.size.height } - 10.0;
+            let top = if self.has_bottom && !self.hidden_bottom.get() { bottom.frame.y0 } else { cx.size.height } - 10.0;
             cx.push_opacity(more);
             let rect = Rect::new(-o.x0, top, cx.size.width + o.x1, cx.size.height + o.y1);
             screen_edge(cx, rect, (style, true), self.info.backdrop.get(), self.edge);

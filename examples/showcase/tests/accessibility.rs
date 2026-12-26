@@ -85,11 +85,11 @@ const PALE: [&str; 12] = [
     "Write once, beautiful on both",
 ];
 
-/// Buttons that are only a line of text, and as high as that on iOS too, and a link
-/// in the middle of a text.
-const SMALL: [&str; 4] = ["springs", "More", "Open a web page", "Share…"];
+/// Buttons that are only a line of text, and as high as that on iOS too, such as a
+/// title with a menu, and a link in the middle of a text.
+const SMALL: [&str; 5] = ["The trip", "springs", "More", "Open a web page", "Share…"];
 /// The pages about lists, pickers and other parts of apps.
-const PARTS: [&str; 24] = [
+const PARTS: [&str; 25] = [
     "Swipe, refresh, edit",
     "Select rows",
     "Headers that stay",
@@ -100,6 +100,7 @@ const PARTS: [&str; 24] = [
     "Menus in menus",
     "Pages from values",
     "Tabs with badges",
+    "Dressed bars",
     "Dates and times",
     "Pickers",
     "Numbers and gauges",

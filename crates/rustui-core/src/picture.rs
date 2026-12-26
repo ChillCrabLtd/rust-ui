@@ -366,9 +366,13 @@ pub(crate) fn outlines(image: &'static VectorImage, weight: Option<u16>) -> Rc<V
     };
     KNOWN.with_borrow_mut(|k| k.entry((std::ptr::from_ref(image), weight)).or_insert_with(make).clone())
 }
-/// The lines of built-in icons on their grid of 24.
+/// The lines of built-in icons on their grid of 24, as thick as those of Apple's
+/// symbols.
 pub(crate) fn line_width(weight: u16) -> f64 {
-    1.0 + f64::from(weight) / 500.0
+    const WIDTHS: [f64; 9] = [0.51, 0.81, 1.32, 1.79, 2.14, 2.44, 2.85, 3.4, 3.86];
+    let at = (f64::from(weight) / 100.0 - 1.0).clamp(0.0, 8.0);
+    let (low, high) = (WIDTHS[at.floor() as usize], WIDTHS[at.ceil() as usize]);
+    low + (high - low) * at.fract()
 }
 
 #[cfg(test)]

@@ -712,16 +712,17 @@ fn headers_and_footers_stay_in_sight() {
     let mut app = App::new(PHONE, Pinned);
     let (top, bottom) = (62.0, 840.0);
     // A section is 22 + 10 + 12 × 50 + 22 + 10 high, so the first footer waits below.
-    assert_eq!(app.frame_of("Header 0 0").y0, top);
-    assert_eq!(app.frame_of("Footer 0").y1, 716.0);
-    app.drag((200.0, 600.0), (0.0, -300.0));
-    assert_eq!((app.frame_of("Header 0 0").y0, app.frame_of("Footer 1").y1), (top, bottom));
+    assert_eq!(app.frame_of("Header 0 0").y0.round(), top);
+    assert_eq!(app.frame_of("Footer 0").y1.round(), 716.0);
+    // The first ten points of a drag do not scroll.
+    app.drag((200.0, 600.0), (0.0, -310.0));
+    assert_eq!((app.frame_of("Header 0 0").y0.round(), app.frame_of("Footer 1").y1.round()), (top, bottom));
     app.press("Header 0 0");
     assert!(app.has("Header 0 1"), "it can be touched where it is");
     // Its footer pushes it out, one spacing ahead.
-    app.drag((200.0, 600.0), (0.0, -312.0));
+    app.drag((200.0, 600.0), (0.0, -322.0));
     let (header, footer) = (app.frame_of("Header 0 1"), app.frame_of("Footer 0"));
-    assert!(header.y0 < top && (footer.y0 - header.y1 - 10.0).abs() < 0.01, "{header:?} {footer:?}");
+    assert!(header.y0 < top && (footer.y0 - header.y1 - 10.0).abs() < 0.4, "{header:?} {footer:?}");
 }
 
 #[view]
@@ -837,7 +838,7 @@ fn a_folding_iphone_has_its_bars_beside_the_page() {
     assert_eq!((add.x0, add.y0, add.x1, add.y1), (879.0, 124.0, 927.0, 172.0));
     let (first, last) = (app.host.accessibility().elements().iter().find(|e| e.label == "Home" && e.frame.x0 > 850.0).unwrap().frame, app.frame_of("Files"));
     assert_eq!((first.x0, first.y0, last.y1), (879.0, 439.0, 639.0));
-    assert_eq!((app.frame_of("Row 0").x0, app.frame_of("Row 0").y0, app.frame_of("Row 0").x1), (20.0, 82.0, 847.0));
+    assert_eq!((app.frame_of("Row 0").x0, app.frame_of("Row 0").y0, app.frame_of("Row 0").x1), (20.0, 82.0, 867.0));
     app.press("Radio");
     assert!(app.has("Stations"));
     app.press("Files");
@@ -856,6 +857,9 @@ fn a_folding_iphone_has_its_bars_beside_the_page() {
     assert_eq!(app.frame_of("Files"), bar, "the keyboard covers it");
     app.host.set_keyboard_height(0.0);
     app.settle();
+    // Folded it is where buttons are.
+    let back = app.frame_of("BackButton");
+    assert_eq!((back.x0, back.y0, back.width()), (394.0, 174.0, 48.0));
     app.press("BackButton");
     assert_eq!((app.frame_of("Add").x0, app.frame_of("Add").y0, app.frame_of("Files").y1), (394.0, 174.0, 648.0));
     // UIKit says that this is no iPad, though it is as large.

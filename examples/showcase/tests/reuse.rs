@@ -239,6 +239,17 @@ fn nor_for_columns_side_by_side() {
     compare(Screen::Wide);
 }
 
+/// Whether two operations are the same but for how sums of heights were rounded,
+/// which depends on the order in which they were added.
+fn looks_same(a: &str, b: &str) -> bool {
+    let in_number = |c: char| c.is_ascii_digit() || ".-e".contains(c);
+    let equal = |(a, b): (&str, &str)| a == b || a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).is_some_and(|(a, b)| (a - b).abs() < 1e-6);
+    // What is between the numbers has to be the same.
+    a == b || {
+        a.chars().filter(|c| !in_number(*c)).eq(b.chars().filter(|c| !in_number(*c))) && a.split(|c| !in_number(c)).zip(b.split(|c| !in_number(c))).all(equal)
+    }
+}
+
 fn compare(screen: Screen) {
     let number = |name: &str, default: u64| std::env::var(name).map_or(default, |n| n.parse().expect("a number"));
     let first = number("FIRST", 1);
@@ -247,7 +258,7 @@ fn compare(screen: Screen) {
         let inputs: Vec<Input> = (0..40).map(|_| random.input()).collect();
         let (a, b) = (play(inputs.clone(), screen, true), play(inputs.clone(), screen, false));
         for (i, (a, b)) in a.iter().zip(&b).enumerate() {
-            if let Some(at) = (0..a.len().max(b.len())).find(|k| a.get(*k) != b.get(*k)) {
+            if let Some(at) = (0..a.len().max(b.len())).find(|k| !a.get(*k).zip(b.get(*k)).is_some_and(|(a, b)| looks_same(a, b))) {
                 // Around the first difference, as paths are long.
                 let same = a.get(at).zip(b.get(at)).map_or(0, |(a, b)| a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count());
                 let show = |ops: &[String]| {

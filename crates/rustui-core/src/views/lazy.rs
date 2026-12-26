@@ -723,7 +723,9 @@ impl Element for LazyEl {
             line += 1;
         }
         if lazy.estimate.get().is_none() && !lengths.is_empty() {
-            lazy.estimate.set(Some((lengths.iter().sum::<f64>() / lengths.len() as f64).max(1.0)));
+            // The first one of a list has space above it that others do not have.
+            let usual = if first == 0 && lengths.len() > 1 { &lengths[1..] } else { &lengths[..] };
+            lazy.estimate.set(Some((usual.iter().sum::<f64>() / usual.len() as f64).max(1.0)));
         }
         for (i, length) in lengths.iter().enumerate() {
             lazy.learn(first + i, line_id(first + i), *length);

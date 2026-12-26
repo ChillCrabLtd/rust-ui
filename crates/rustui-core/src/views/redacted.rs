@@ -77,8 +77,8 @@ impl Bars {
     fn lines(&self, p: Proposal, cx: &mut TextSystem) -> Vec<Line> {
         let width = p.width.filter(|w| w.is_finite()).unwrap_or(f64::INFINITY);
         let most = p.height.filter(|h| h.is_finite()).map_or(usize::MAX, |h| {
-            let line = self.line_height(cx) + self.line_spacing;
-            (((h + self.line_spacing) / line + 0.01) as usize).max(1)
+            let (line, more) = self.steps(cx);
+            1 + ((h - line) / more + 0.01).max(0.0) as usize
         });
         let most = most.min(self.lines.1);
         let mut lines: Vec<Line> = vec![(Vec::new(), 0.0)];
@@ -107,15 +107,18 @@ impl Bars {
         }
         lines
     }
-    fn line_height(&self, cx: &mut TextSystem) -> f64 {
-        self.pieces.iter().map(|p| cx.line_height(p.1)).fold(1.0, f64::max)
+    /// The height of one line, and what every other line adds to it.
+    fn steps(&self, cx: &mut TextSystem) -> (f64, f64) {
+        let steps = self.pieces.iter().map(|p| cx.line_steps(p.1, self.line_spacing));
+        steps.fold((1.0, 1.0), |a, b| (a.0.max(b.0), a.1.max(b.1)))
     }
     /// From the top of a line.
     fn baseline(&self, cx: &mut TextSystem) -> f64 {
         self.pieces.iter().map(|p| cx.baseline(p.1)).fold(0.0, f64::max)
     }
     fn height(&self, lines: usize, cx: &mut TextSystem) -> f64 {
-        lines as f64 * self.line_height(cx) + (lines as f64 - 1.0) * self.line_spacing
+        let (line, more) = self.steps(cx);
+        line + (lines as f64 - 1.0) * more
     }
 }
 impl Element for Bars {
@@ -128,10 +131,13 @@ impl Element for Bars {
         self.baseline(cx.text)
     }
     fn last_baseline(&self, _: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
-        size.height - self.line_height(cx.text) + self.baseline(cx.text)
+        size.height - self.steps(cx.text).0 + self.baseline(cx.text)
     }
     fn is_text(&self) -> bool {
         true
+    }
+    fn rim(&self, _: &Node, _: bool) -> Rim {
+        Rim::of_text(self.pieces.iter().map(|p| p.1.lines))
     }
     fn animatable(&self, out: &mut Vec<f64>) {
         out.extend(self.pieces.iter().flat_map(|p| p.2).map(f64::from));
@@ -139,7 +145,7 @@ impl Element for Bars {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let colors: Vec<[f32; 4]> = cx.data.as_chunks::<4>().0.iter().map(|c| c.map(|v| v as f32)).collect();
         let lines = self.lines(Proposal::exact(n.frame.size()), cx.text);
-        let (line, baseline) = (self.line_height(cx.text) + self.line_spacing, self.baseline(cx.text));
+        let (line, baseline) = (self.steps(cx.text).1, self.baseline(cx.text));
         for (row, (pieces, length)) in lines.iter().enumerate() {
             let shift = (cx.size.width - length) * self.align.share();
             for (i, x0, x1) in pieces {

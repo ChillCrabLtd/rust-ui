@@ -58,12 +58,12 @@ const KNOWN: &[&str] = &[
     ".dynamicTypeSize(_:)", ".fileExporter(isPresented:item:contentType:defaultFilename:)", ".fileImporter(isPresented:allowedContentTypes:allowsMultipleSelection:)", ".fixedSize(horizontal:vertical:)", ".focused(_:equals:)", ".fontWeight(_:)",
     ".foregroundStyle(_:by:)", ".font(_:)", ".fontDesign(_:)", ".fontWidth(_:)", ".frame(minWidth:idealWidth:maxWidth:width:minHeight:idealHeight:maxHeight:height:alignment:)", ".fullScreenCover(isPresented:item:onDismiss:)",
     ".gesture(_:)", ".glassEffect(_:in:)", ".glassEffectID(_:in:)", ".grayscale(_:)", ".gridCellAnchor(_:)", ".gridCellColumns(_:)",
-    ".gridColumnAlignment(_:)", ".highPriorityGesture(_:)", ".hoverEffect(_:)", ".hueRotation(_:)", ".id(_:)", ".ignoresSafeArea(_:edges:)", ".interactiveDismissDisabled(_:)",
+    ".gridColumnAlignment(_:)", ".highPriorityGesture(_:)", ".hoverEffect(_:)", ".hueRotation(_:)", ".id(_:)", ".ignoresSafeArea(_:edges:)", ".imageScale(_:)", ".interactiveDismissDisabled(_:)",
     ".interpolation(_:)", ".italic()", ".keyboardShortcut(_:modifiers:)", ".keyboardType(_:)", ".keyframeAnimator(initialValue:trigger:repeating:)", ".labelStyle(_:)", ".layoutPriority(_:)", ".lineLimit(_:reservesSpace:)",
     ".listRowBackground(_:)", ".listRowInsets(_:)", ".listRowSeparator(_:edges:)", ".listRowSpacing(_:)", ".listSectionSpacing(_:)", ".listStyle(_:)", ".mapStyle(_:)", ".mask(_:alignment:)",
     ".matchedGeometryEffect(id:in:properties:anchor:isSource:)", ".matchedTransitionSource(id:in:)", ".menuOrder(_:)", ".multilineTextAlignment(_:)",
     ".navigationBarTitleDisplayMode(_:)", ".navigationDestination(for:isPresented:item:)", ".navigationSplitViewColumnWidth(_:min:ideal:max:)",
-    ".navigationSplitViewStyle(_:)", ".navigationTitle(_:)", ".navigationTransition(_:)",
+    ".navigationSplitViewStyle(_:)", ".navigationSubtitle(_:)", ".navigationTitle(_:)", ".navigationTransition(_:)",
     ".offset(x:y:)", ".onAppear()", ".onGeometryChange(for:of:)", ".onHover()", ".onNotificationResponse()", ".onScrollGeometryChange(for:of:)", ".onScrollPhaseChange()", ".onChange(_:of:)", ".onDisappear()", ".onOpenURL()", ".onLongPressGesture(minimumDuration:maximumDistance:)", ".onSubmit()", ".onTapGesture(count:)",
     ".opacity(_:)", ".overlay(_:alignment:)", ".padding(_:_:)", ".phaseAnimator(_:trigger:)", ".photosPicker(isPresented:selection:maxSelectionCount:matching:)", ".pickerStyle(_:)", ".popover(isPresented:)",
     ".position(x:y:by:)", ".preferredColorScheme(_:)", ".presentationBackground(_:)", ".presentationCornerRadius(_:)", ".presentationDetents(_:selection:)", ".presentationDragIndicator(_:)",
@@ -72,7 +72,7 @@ const KNOWN: &[&str] = &[
     ".scrollTargetBehavior(_:)", ".searchScopes(_:activation:)", ".searchable(text:isPresented:prompt:)", ".sensoryFeedback(_:trigger:)", ".shadow(color:radius:x:y:)",
     ".sheet(isPresented:item:onDismiss:)", ".simultaneousGesture(_:)", ".strikethrough(_:pattern:color:)", ".submitLabel(_:)", ".swipeActions(edge:allowsFullSwipe:)",
     ".tabItem(_:systemImage:)", ".tabViewStyle(_:)", ".tag(_:)", ".task(id:)", ".textContentType(_:)", ".textFieldStyle(_:)",
-    ".textInputAutocapitalization(_:)", ".tint(_:)", ".toggleStyle(_:)", ".transition(_:)", ".underline(_:pattern:color:)", ".unredacted()", ".zIndex(_:)",
+    ".textInputAutocapitalization(_:)", ".tint(_:)", ".toggleStyle(_:)", ".toolbarBackground(_:for:)", ".toolbarBackgroundVisibility(_:for:)", ".toolbarColorScheme(_:for:)", ".toolbarTitleMenu()", ".transition(_:)", ".underline(_:pattern:color:)", ".unredacted()", ".zIndex(_:)",
 ];
 
 /// Those that do nothing without braces.
@@ -191,6 +191,10 @@ pub fn arguments(callee: &str, args: Vec<Arg>) -> Vec<Arg> {
         call.add(a, &mut out);
     }
     for (i, a) in out.iter().enumerate() {
+        // `for: .navigationBar, .tabBar` names several bars.
+        if name.starts_with(".toolbar") && a.label.is_none() && i > 1 {
+            continue;
+        }
         let at = call.place(a);
         if let Some(after) = out[..i].iter().find(|b| call.place(b) > at) {
             let what = a.label.as_ref().map_or("the value without a label".into(), |l| format!("`{l}:`"));

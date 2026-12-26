@@ -12,6 +12,8 @@ struct Shape {
     glow_at: vec2f,
     unused: vec2f,
     tint: vec4f,
+    // Reach of the corners at the top left, top right, bottom right, bottom left.
+    reaches: vec4f,
 }
 
 struct Layer {
@@ -56,15 +58,16 @@ struct Field {
 
 fn shape_distance(s: Shape, p_px: vec2f) -> f32 {
     let p = s.inverse.xy * p_px.x + s.inverse.zw * p_px.y + s.offset;
-    let q = abs(p) - s.half_size + s.corner.x;
+    let r = select(select(s.reaches.w, s.reaches.x, p.y < 0.0), select(s.reaches.z, s.reaches.y, p.y < 0.0), p.x >= 0.0);
+    let q = abs(p) - s.half_size + r;
     let outside = max(q, vec2f(0.0));
     let n = s.corner.y;
     // Exponents above 2 give iOS's continuous corners.
     let reach = pow(pow(outside.x, n) + pow(outside.y, n), 1.0 / n);
     // A capsule's straight edges start to curve a little before its ends.
-    let bend = (abs(p.x) - s.half_size.x + s.corner.x) / (0.35 * s.corner.x);
-    let eased = select(0.0, 0.011 * s.corner.x * exp(-bend * bend), n < 2.01 && s.half_size.x > 1.4 * s.half_size.y);
-    return reach + min(max(q.x, q.y), 0.0) - s.corner.x + eased;
+    let bend = (abs(p.x) - s.half_size.x + r) / (0.35 * r);
+    let eased = select(0.0, 0.011 * r * exp(-bend * bend), n < 2.01 && s.half_size.x > 1.4 * s.half_size.y);
+    return reach + min(max(q.x, q.y), 0.0) - r + eased;
 }
 
 fn merged_distance(p_px: vec2f) -> f32 {
@@ -112,10 +115,10 @@ fn toned(c: vec3f) -> vec3f {
     // Large panes are more opaque.
     let large = max(layer.more.z - 0.8, 0.0) / 1.2;
     if tone < 0.5 {
-        return 0.5216 + 0.04 * large + 0.475 * y + 0.931 * chroma;
+        return 0.5216 + 0.028 * large * clamp((y - 0.5) / 0.3, 0.0, 1.0) + 0.475 * y + 0.931 * chroma;
     }
     if tone < 1.5 {
-        return (0.1255 + y - 0.4 * y * y + (1.3 - 0.4 * y) * chroma) * (1.0 - 0.145 * large);
+        return (0.1255 + y - 0.4 * y * y + (1.3 - 0.4 * y) * chroma) * (1.0 - 0.19 * y * large);
     }
     return 0.1255 + 0.953 * y + 1.058 * chroma;
 }
@@ -150,19 +153,23 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let cover = clamp(0.5 - d_px, 0.0, 1.0);
     let dark = layer.more.y > 0.5 && layer.more.y < 1.5;
 
-    // Beneath the glass: a soft shadow and a hairline where it meets the page.
+    // Beneath the glass: a soft shadow and a thin line where it meets the page,
+    // which is at its darkest right at the edge.
     let below = merged_distance(p - vec2f(0.0, 5.0 * px));
     let spread = clamp(f.thickness * 0.3, 8.0, 28.0);
     let fall = clamp(1.0 - below / spread, 0.0, 1.0);
     var shade = layer.look.w * fall * fall * (3.0 - 2.0 * fall) * 0.5;
-    let hairline = clamp(1.0 - abs(d_px - 0.5), 0.0, 1.0);
+    let hairline = clamp(min(d_px + 0.5, 1.0 - 0.53 * (d_px - 0.5)), 0.0, 1.0);
     let side = normal.x * normal.x;
     // It takes away the same amount of light from any page.
     let page = luminance(textureSampleLevel(full_picture, smooth_sampler, at.xy / layer.target_size, 0.0).rgb);
-    let line = min(0.13 / max(page, 0.1), 0.4);
-    shade = max(shade, hairline * mix(select(line, 0.0, dark), 0.4, side * sqrt(side)) * min(layer.look.w * 100.0, 1.0));
+    let line = select(vec2f(0.105, 0.31), vec2f(0.0, 0.31), dark) / max(page, 0.1);
+    shade = max(shade, hairline * min(mix(line.x, line.y, side * sqrt(side)), 0.6) * min(layer.look.w * 100.0, 1.0));
     if cover <= 0.0 {
-        return vec4f(0.0, 0.0, 0.0, shade * layer.more.x);
+        // Around stained glass the line has its colour.
+        let stain = 0.95 * hairline * f.tint.a;
+        let alpha = mix(shade, 1.0, stain);
+        return vec4f(0.87 * f.tint.rgb / max(f.tint.a, 0.001) * stain, alpha) * layer.more.x;
     }
 
     // The rim pulls the picture in from towards the middle.
@@ -194,7 +201,8 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
     if layer.mark_opacity > 0.0 {
         let s = layer.shapes[0];
         let q = s.inverse.xy * p.x + s.inverse.zw * p.y + s.offset - layer.mark.xy;
-        let past = length(vec2f(max(abs(q.x) - layer.mark.z + layer.mark.w, 0.0), q.y)) - layer.mark.w;
+        let round = min(layer.mark.z, layer.mark.w);
+        let past = length(max(abs(q) - layer.mark.zw + round, vec2f(0.0))) - round;
         let marked = select(1.133 * color - 0.203, 0.84 * color - 0.063, dark);
         color = mix(color, max(marked, vec3f(0.0)), clamp(0.5 - past * px, 0.0, 1.0) * layer.mark_opacity);
     }

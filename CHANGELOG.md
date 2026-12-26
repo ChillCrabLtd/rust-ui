@@ -24,9 +24,20 @@ What changes for people who write apps with RustUI. [CONTRIBUTING.md](CONTRIBUTI
 - `Color(red: 1, green: 0.5, blue: 0)`, `GridItem(.flexible())`, `Color.quaternary`, `Color.background`.
 - `Task` is part of the prelude.
 - Views of your own take actions with parameters in braces: `Composer { |text| self.send(text) }`.
+- Bars: `.navigationSubtitle`, `.toolbarTitleMenu { .. }`, `.toolbarBackground(.orange, for: .navigationBar)`, `.toolbarBackgroundVisibility` and `.toolbarColorScheme`.
+- `ToolbarItem(placement: .primaryAction)`, `.cancellationAction` and `.confirmationAction`, and `Button("Cancel", role: .cancel) { .. }`, which has its place in alerts and is not shown in dialogs.
+- `.imageScale(.small)`, `.controlSize(.mini)` and `.controlSize(.extraLarge)`.
+- `ui!` takes views in parentheses: `(Text("a") + Text("b")).bold()`.
 
 ### Changed
 
+- **Sizes and distances are those of iOS 27.3, measured again.** Lines of text, icons, buttons, fields, pickers, gauges, sheets, alerts, menus and bars have moved by up to some points; pictures that tests compare have to be made again.
+- **Stacks without a `spacing:` look at what they hold:** texts are closer to each other than other views, as in SwiftUI. Give a number where it has to be 8.
+- **A shadow is one for everything that is drawn,** so text throws one on its own background. `.compositingGroup()` before `.shadow` makes it one for all.
+- `.imageScale`, not only the font, decides how large icons in a `Label` are; those in lists are large.
+- Scrolling starts after the first ten points of a drag, which are lost, as on iOS.
+- Buttons and the search field of pages on the iPhone Duo are in the column beside the page, and lists end where it begins.
+- Menus of buttons in the lower half of the screen open upwards.
 - **A colour or a gradient as a view ends where the safe area does,** as in SwiftUI. Give it `.ignoresSafeArea()` where it is to fill the screen. `.background(.red)` still reaches the edges by itself, but views in braces do not: `.background { Color.red }`.
 - **`.foregroundStyle` decides the colour of buttons, links and menus too,** on them and around them. They kept their tint before.
 - `.safeAreaInset` makes a view only as large as it is with its bar. It took all the space before.
@@ -41,6 +52,9 @@ What changes for people who write apps with RustUI. [CONTRIBUTING.md](CONTRIBUTI
 
 ### Fixed
 
+- Sheets with a height are where they are on iOS, and dark ones are lighter than the page.
+- Pages scroll where they are seen between the buttons of a toolbar.
+- The indicator of a scroll view is as long as on iOS, and at the edge of the screen on the iPhone Duo.
 - Content of a horizontal scroll view goes on to the edge of the screen, and what is seen past the frame of a scroll view can be touched.
 - A bar of `.safeAreaInset` in the middle of a screen no longer lets the content go on over what is below it.
 - Gradients blend their colours as SwiftUI does, without getting darker in between.

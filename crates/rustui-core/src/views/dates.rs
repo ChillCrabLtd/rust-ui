@@ -95,8 +95,8 @@ component!([] DatePicker, |this, cx| {
     match cx.env.date_picker_style {
         DatePickerStyle::Automatic | DatePickerStyle::Compact => {
             let (day, time) = (selection.clone(), selection.clone());
-            let day = components.date.then(|| Pill { selection: day, limits, is_time: false });
-            let time = components.time.then(|| Pill { selection: time, limits, is_time: true });
+            let day = components.date.then(|| Pill { selection: day, limits, is_time: false, beside_time: components.time });
+            let time = components.time.then(|| Pill { selection: time, limits, is_time: true, beside_time: false });
             let pills = if cx.env.settings.dynamic_type_size.is_accessibility_size() {
                 AnyView::new(VStack((day, time)).alignment(HorizontalAlignment::TRAILING).spacing(4.0))
             } else {
@@ -106,17 +106,19 @@ component!([] DatePicker, |this, cx| {
         }
         DatePickerStyle::Graphical => {
             let time = components.time.then(|| {
-                let pill = Pill { selection: selection.clone(), limits, is_time: true };
+                let pill = Pill { selection: selection.clone(), limits, is_time: true, beside_time: false };
                 HStack((Text("Time").font(Font::HEADLINE), Spacer(), pill)).padding((Edge::HORIZONTAL, 8.0)).padding((Edge::BOTTOM, 31.0))
             });
             let calendar = components.date.then(|| Calendar { selection, limits, arrows: cx.env.tint, step: None });
-            let all = VStack((calendar, time)).spacing(4.0).accessibility_element(AccessibilityChildBehavior::CONTAIN).accessibility_label(title);
+            // By itself it has the space before it that a label would need.
+            let before = if cx.env.in_list || cx.env.labels_hidden { 0.0 } else { 8.0 };
+            let all = VStack((calendar, time)).spacing(4.0).padding((Edge::LEADING, before)).accessibility_element(AccessibilityChildBehavior::CONTAIN).accessibility_label(title);
             cx.with_env(Env::fix_type_size, |cx| all.build(cx));
         }
         DatePickerStyle::Wheel => {
             let title = (!cx.env.labels_hidden).then(|| Text(title));
             let wheels = DateWheels { selection, limits, components, month_only: false };
-            VStack((title, wheels.frame(Frame::new().max_width(f64::INFINITY)))).alignment(HorizontalAlignment::LEADING).spacing(8.0).build(cx);
+            VStack((title, wheels.frame(Frame::new().max_width(320)))).alignment(HorizontalAlignment::LEADING).spacing(8.0).build(cx);
         }
     }
 });
@@ -127,6 +129,7 @@ struct Pill {
     selection: Binding<Date>,
     limits: (Date, Date),
     is_time: bool,
+    beside_time: bool,
 }
 component!([] Pill, |this, cx| {
     let open = cx.state(false);
@@ -139,7 +142,9 @@ component!([] Pill, |this, cx| {
         _ => Color::PRIMARY,
     };
     let label = Text(text).font(Font::BODY).foreground_style(color).line_limit(1).padding((Edge::HORIZONTAL, 12.0));
-    let label = label.frame(Frame::new().height(cx.env.scaled(Font::BODY).line_height.round() + 16.0)).background(Capsule().fill(Color::TERTIARY_SYSTEM_FILL));
+    // Times are a little higher, and a day beside one is as high.
+    let around = if this.is_time || this.beside_time { 15.667 } else { 14.0 };
+    let label = label.frame(Frame::new().height(cx.env.scaled(Font::BODY).lines.height + around)).background(Capsule().fill(Color::TERTIARY_SYSTEM_FILL));
     let button = Button(label, move || open.set(true)).button_style(ButtonStyle::custom(|c| c.label.opacity(if c.is_pressed { 0.5 } else { 1.0 })));
     let (selection, limits, is_time) = (this.selection, this.limits, this.is_time);
     let content = PaneContent { selection, limits, is_time };
@@ -372,10 +377,11 @@ primitive!([] DateWheels, |this, cx| {
                     let names = locale.clone();
                     Wheel {
                         name: "Month",
-                        index: i64::from(now.month()),
-                        range: 1..13,
-                        text: Rc::new(move |i| Date(2024, i as u8, 1).month_name(&names)),
-                        choose: set(Rc::new(|d, i| d.on(d.year(), i as u8, d.day()))),
+                        // Goes round and round.
+                        index: i64::from(now.month()) - 1,
+                        range: -1200..1200,
+                        text: Rc::new(move |i| Date(2024, i.rem_euclid(12) as u8 + 1, 1).month_name(&names)),
+                        choose: set(Rc::new(|d, i| d.on(d.year(), i.rem_euclid(12) as u8 + 1, d.day()))),
                         width: 140.0,
                         alignment: Alignment::LEADING,
                     }
@@ -435,6 +441,6 @@ primitive!([] DateWheels, |this, cx| {
     }
     let row = HStack(wheels).spacing(if components.date && components.time { 0.0 } else { 8.0 });
     let kids = cx.collect("wheels", |cx| row.frame(Frame::new().max_width(f64::INFINITY).max_height(WHEEL)).build(cx));
-    let band = BandEl(band_color(cx));
+    let band = BandEl(band_color(cx), super::pickers::BAND);
     cx.push(band, kids);
 });

@@ -85,10 +85,15 @@ fn a_spacer_pushes_siblings_apart_without_extra_spacing() {
     expect(l[1], 250.0, 290.0, 50.0, 20.0);
 }
 
+/// In pixels of a screen with three to a point, which is what was measured.
+fn pixels(points: f64) -> f64 {
+    (points * 3.0 * 100.0).round() / 100.0
+}
+
 #[test]
 fn text_beside_a_spacer_uses_the_whole_row_before_wrapping() {
     let l = layout(|| HStack((Text("Parents propose, children choose"), Spacer())));
-    assert_eq!(l[0].height(), 22.0);
+    assert_eq!(pixels(l[0].height()), 67.0);
 }
 
 #[test]
@@ -170,11 +175,11 @@ fn backgrounds_extend_under_the_system_bars_but_views_do_not() {
 fn text_wraps_truncates_and_keeps_its_line_height() {
     let long = "The quick brown fox jumps over the lazy dog and keeps running";
     let one = layout(|| Text("Short"))[0];
-    assert_eq!(one.height(), 22.0);
+    assert_eq!(pixels(one.height()), 67.0);
     let wrapped = layout(move || Text(long))[0];
     assert!(wrapped.height() >= 44.0 && wrapped.width() <= W);
     let limited = layout(move || Text(long).line_limit(1))[0];
-    assert_eq!(limited.height(), 22.0);
+    assert_eq!(pixels(limited.height()), 67.0);
     assert!(limited.width() <= W);
 }
 
@@ -182,7 +187,7 @@ fn text_wraps_truncates_and_keeps_its_line_height() {
 fn text_reproposed_its_own_size_does_not_rewrap() {
     for s in ["Xin chào", "Tiếng Việt có dấu", "iiiiWWWW", "a b c d e f g"] {
         let l = layout(move || HStack((Text(s), fixed(1.0, 1.0))));
-        assert_eq!(l[0].height(), 22.0, "{s}");
+        assert_eq!(pixels(l[0].height()), 67.0, "{s}");
     }
 }
 
@@ -452,7 +457,7 @@ fn dragging_a_scroll_view_scrolls_instead_of_tapping() {
     h.frame(1.2);
     assert_eq!(hits.get(), 0);
     let moved = top - leaves(&h)[0].y0;
-    assert!(moved >= 199.0, "scrolled by {moved}");
+    assert!((189.0..=191.0).contains(&moved), "scrolled by {moved}");
     let mut t = 1.2;
     while h.frame(t).1 == NextFrame::Now {
         t += 1.0 / 60.0;
@@ -786,9 +791,11 @@ fn vertical_fields_grow_up_to_their_limit() {
         h.frame(1.0);
         leaves(&h).iter().map(|r| r.height()).fold(0.0, f64::max)
     };
-    assert_eq!(height(""), 44.0);
-    assert_eq!(height("1\n2\n3"), 66.0);
-    assert_eq!(leaves(&h)[0].height(), 66.0);
+    // Every line is as high as from one line to the next.
+    assert_eq!(height(""), 48.0);
+    assert_eq!(height("1\n2\n3"), 72.0);
+    // The space above the first line is not part of the text.
+    assert_eq!(pixels(leaves(&h)[0].height()), 211.0);
 }
 
 #[test]
@@ -1176,7 +1183,7 @@ fn a_menu_opens_from_its_button_and_runs_what_is_chosen() {
     h.frame(1.5);
     assert_eq!(glass(&mut h, 1.5).len(), 1);
     let pane = glass(&mut h, 1.5)[0].shapes[0].rect;
-    assert_eq!((pane.width(), pane.height()), (250.0, 10.0 + 42.0 + 22.0 + 42.0 + 10.0));
+    assert_eq!((pane.width(), pane.height()), (250.0, 10.0 + 42.0 + 21.0 + 42.0 + 10.0));
     tap(&mut h, pane.center().x, pane.y1 - 30.0, 2.0);
     assert_eq!(chosen.get(), 2);
     h.frame(2.1);

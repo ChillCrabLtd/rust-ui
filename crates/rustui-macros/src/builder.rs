@@ -300,6 +300,18 @@ fn match_view(p: &mut Parser) -> Result<TokenStream> {
 /// The head of a view expression: a constructor, a path, or a call.
 fn primary(p: &mut Parser) -> Result<TokenStream> {
     let span = p.span();
+    // `(Text("a") + Text("b")).bold()`.
+    if let Some(g) = p.group(Delimiter::Parenthesis) {
+        let mut inside = Parser::new(g.stream());
+        if inside.done() {
+            return Err(Error::new(g.span(), "expected a view in these parentheses"));
+        }
+        let view = view(&mut inside)?;
+        if !inside.done() {
+            return Err(Error::new(inside.span(), "only one view goes in parentheses; `Group { .. }` takes several"));
+        }
+        return Ok(quote_spanned!(g.span()=> (#view)));
+    }
     let Some(first) = ident(p.peek()).cloned() else {
         return Err(match p.peek() {
             Some(T::Literal(l)) if l.to_string().starts_with('"') => Error::new(span, format!("text is shown with a view: `Text({l})`")),
@@ -636,9 +648,10 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
             "",
         ) => TEXT,
         ("LabeledContent", "value") | ("ContentUnavailableView", "description") | (_, "header") | ("badge", _) => TEXT,
-        ("navigation_title" | "tab_item" | "alert" | "confirmation_dialog" | TEXT, "") | ("alert", "message") | ("searchable", "prompt") | (_, "footer") => {
-            TEXT
-        }
+        ("navigation_title" | "navigation_subtitle" | "tab_item" | "alert" | "confirmation_dialog" | TEXT, "")
+        | ("alert", "message")
+        | ("searchable", "prompt")
+        | (_, "footer") => TEXT,
         ("Image", "") => "ImageResource",
         ("Color", "") => "Color",
         ("GridItem", "") => "GridItem",
@@ -685,7 +698,10 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         (_, "relative_to") => "Font",
         ("text_case", _) => "TextCase",
         ("toolbar" | "toolbar_visibility", "") => "Visibility",
-        ("toolbar" | "toolbar_visibility", "for") => "ToolbarPlacement",
+        ("toolbar_background_visibility", "") => "Visibility",
+        ("toolbar_color_scheme", "") => "ColorScheme",
+        ("toolbar" | "toolbar_visibility" | "toolbar_background" | "toolbar_background_visibility" | "toolbar_color_scheme", "for") => "ToolbarPlacement",
+        ("image_scale", _) => "ImageScale",
         ("search_scopes", "activation") => "SearchScopeActivation",
         ("truncation_mode", _) => "TruncationMode",
         ("text_selection", _) => "TextSelectability",
@@ -708,6 +724,7 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("dynamic_type_size", _) => "DynamicTypeSize",
         (
             "foreground_style"
+            | "toolbar_background"
             | "tint"
             | "fill"
             | "stroke"
@@ -818,6 +835,8 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             ("Button", "role") => {
                 if a.value.to_string().contains("destructive") {
                     setters.extend(quote!(.destructive()));
+                } else if a.value.to_string().contains("cancel") {
+                    setters.extend(quote!(.cancel()));
                 }
             }
             ("ScrollView", "") => {
@@ -1486,6 +1505,16 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let bars = args[1..].iter().map(|a| a.value(&name, "for")).collect::<Result<Vec<_>>>()?;
             let shown = args[0].value(&name, "")?;
             quote!(#out #(.toolbar_visibility(#shown, #bars))*)
+        }
+        "toolbar_background" | "toolbar_background_visibility" | "toolbar_color_scheme" if args.len() > 1 => {
+            let bars = args[1..].iter().map(|a| a.value(&name, "for")).collect::<Result<Vec<_>>>()?;
+            // `.toolbarBackground(.visible, for: ..)` is the older way to say the other.
+            if name == "toolbar_background" && ["visible", "hidden", "automatic"].contains(&args[0].value.to_string().trim_start_matches(['.', ' '])) {
+                let shown = args[0].value("toolbar_background_visibility", "")?;
+                return Ok(quote!(#out #(.toolbar_background_visibility(#shown, #bars))*));
+            }
+            let value = args[0].value(&name, "")?;
+            quote!(#out #(.#f(#value, #bars))*)
         }
         "navigation_bar_back_button_hidden" if args.is_empty() => quote!(#out.#f(true)),
         "search_scopes" if args.len() == 2 => {

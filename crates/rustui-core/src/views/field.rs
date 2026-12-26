@@ -208,7 +208,8 @@ component!([] TextField, |this, cx| {
         focused,
         placeholder: ShapedSpan::new(this.placeholder.plain(&env.locale), font),
         color: color.resolve(env.look()),
-        faint: Color::TERTIARY.resolve(env.look()),
+        // Searches are on glass.
+        faint: if this.height.is_some() { super::presentation::ON_GLASS } else { Color::TERTIARY }.resolve(env.look()),
         colors,
         align,
         wraps: this.kind != Kind::Line,
@@ -220,12 +221,23 @@ component!([] TextField, |this, cx| {
         _ => Node::new(id.child("scroll"), ScrollEl::for_text(scroll, env.scheme), vec![text]),
     };
     // Building can go on during layout, when text cannot be measured here.
-    let line = if font.line_height > 0.0 { Some(font.line_height) } else { None };
+    let line = if font.lines.height > 0.0 { Some(font.lines.height.ceil()) } else { None };
     let bordered = env.text_field_style == TextFieldStyle::RoundedBorder;
+    // In an alert it is as large as a button, and the first one is ready for typing.
+    let in_dialog = matches!(env.rows, crate::env::Rows::Dialog(_)) && this.kind == Kind::Line;
+    if in_dialog && !cx.local(|| Cell::new(false)).replace(true) {
+        cx.store.callbacks.push(Rc::new(move || {
+            if focus().is_none() {
+                set_focus(Some(scope));
+            }
+        }));
+    }
     let inset = match this.height {
+        _ if in_dialog => (15.0, (48.0 - line.unwrap_or(font.size * 1.2)) / 2.0),
         Some(h) => (0.0, (h - line.unwrap_or(font.size * 1.2)) / 2.0),
         None if this.kind == Kind::Page => (5.0, 8.0),
-        None if bordered => (8.0, 6.0),
+        None if bordered && this.kind == Kind::Growing => (7.0, 3.5),
+        None if bordered => (7.0, 5.5),
         None => (0.0, 0.0),
     };
     let el = FieldEl {
@@ -240,7 +252,8 @@ component!([] TextField, |this, cx| {
         on_focus: this.on_focus,
         // Forms have their own behind it.
         back: (this.kind == Kind::Page && !env.in_list && !env.scroll_background_hidden).then(|| Color::SYSTEM_BACKGROUND.resolve(env.look())),
-        border: bordered.then(|| (Color::SEPARATOR.resolve(env.look()), Color::SYSTEM_BACKGROUND.resolve(env.look()))),
+        pill: in_dialog.then(|| super::popups::dialog_fill().resolve(env.look())),
+        border: bordered.then(|| (Color::PRIMARY.opacity(0.2).resolve(env.look()), Color::SYSTEM_BACKGROUND.resolve(env.look()))),
     };
     cx.push(el, vec![inside]);
     if focused {
@@ -289,6 +302,8 @@ struct FieldEl {
     border: Option<([f32; 4], [f32; 4])>,
     /// What a page of text is written on.
     back: Option<[f32; 4]>,
+    /// The colour behind a field in an alert.
+    pill: Option<[f32; 4]>,
 }
 impl FieldEl {
     /// The text reaches a point further on both sides, where the caret stands
@@ -298,37 +313,49 @@ impl FieldEl {
     }
 }
 impl Element for FieldEl {
+    fn dialog_part(&self) -> DialogPart {
+        DialogPart::Field
+    }
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let width = p.width.unwrap_or(200.0);
         let around = 2.0 * self.inset.1;
-        let line = cx.text.line_height(self.font);
-        let lines = |n: usize| n as f64 * line + (n as f64 - 1.0) * self.spacing;
+        let (line, more) = cx.text.line_steps(self.font, self.spacing);
+        // Text on several lines has the space between lines above it too.
+        let lines = |n: usize| n as f64 * more;
+        let above = more - line;
         let tall = |cx: &mut LayoutCx| n.children[0].measure(Proposal::new(self.room(Size::new(width, 0.0)).width, None), cx).height;
         let height = match self.kind {
-            Kind::Line => line + around,
+            Kind::Line => line.ceil() + around,
             Kind::Growing => {
                 let most = self.lines.1.map_or(f64::INFINITY, |n| lines(n.max(1)));
-                tall(cx).max(lines(self.lines.0)).min(most) + around
+                (tall(cx) + above).max(lines(self.lines.0)).min(most) + around
             }
             Kind::Page => p.height.unwrap_or_else(|| tall(cx) + around),
         };
         Size::new(width, height)
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
-        n.children[0].place(Point::new(self.inset.0 - 1.0, self.inset.1), Proposal::exact(self.room(size)), cx);
+        let (line, more) = cx.text.line_steps(self.font, self.spacing);
+        let above = if self.kind == Kind::Growing { more - line } else { 0.0 };
+        let room = self.room(size);
+        n.children[0].place(Point::new(self.inset.0 - 1.0, self.inset.1 + above), Proposal::exact(Size::new(room.width, (room.height - above).max(0.0))), cx);
     }
     fn first_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
-        let room = self.room(size);
-        self.inset.1 + n.children[0].first_baseline(room, cx)
+        let (line, more) = cx.text.line_steps(self.font, self.spacing);
+        let above = if self.kind == Kind::Growing { more - line } else { 0.0 };
+        self.inset.1 + above + n.children[0].first_baseline(self.room(size), cx)
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         if let Some(back) = self.back.filter(|_| self.border.is_none()) {
             cx.fill_rect(cx.bounds(), back);
         }
+        if let Some(pill) = self.pill {
+            cx.fill(super::shapes::capsule(cx.bounds()), solid(pill));
+        }
         if let Some((line, back)) = self.border {
-            let path = smooth_rect(cx.bounds().inset(-super::stacks::HAIRLINE / 2.0), [6.0; 4]);
+            let path = smooth_rect(cx.bounds().inset(-super::stacks::HAIRLINE / 2.0), [5.0; 4]);
             cx.fill(path.clone(), solid(back));
-            cx.stroke(path, 0.5, solid(line));
+            cx.stroke(path, super::stacks::HAIRLINE, solid(line));
         }
         self.editor.frame.set(cx.transform);
         n.paint_children(cx);

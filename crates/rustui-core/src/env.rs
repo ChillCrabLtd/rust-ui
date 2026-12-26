@@ -91,6 +91,8 @@ pub struct Env {
     pub(crate) indent: f64,
     /// Inside a navigation bar, whose items are larger and not tinted.
     pub(crate) in_bar: bool,
+    /// Among the rows of a section.
+    pub(crate) in_section: bool,
     /// Above a tab bar, which leaves no screen edge below.
     pub(crate) in_tabs: bool,
     /// Inside a sheet, whose bars leave room for the grabber.
@@ -100,6 +102,7 @@ pub struct Env {
     /// Set inside menus and dialogs, whose buttons are rows.
     pub(crate) rows: Rows,
     pub(crate) control_size: ControlSize,
+    pub(crate) image_scale: crate::views::ImageScale,
     pub(crate) button_border_shape: crate::views::ButtonBorderShape,
     pub(crate) button_repeat_behavior: crate::views::ButtonRepeatBehavior,
     pub(crate) button_style: crate::views::ButtonStyle,
@@ -212,11 +215,13 @@ impl Default for Env {
             in_list: false,
             indent: 0.0,
             in_bar: false,
+            in_section: false,
             in_tabs: false,
             in_sheet: false,
             backdrop: Color::SYSTEM_BACKGROUND,
             rows: Rows::None,
             control_size: ControlSize::Regular,
+            image_scale: Default::default(),
             button_border_shape: Default::default(),
             button_repeat_behavior: Default::default(),
             button_style: Default::default(),
@@ -365,7 +370,7 @@ impl Env {
     pub(crate) fn look(&self) -> Appearance {
         let contrast = if self.settings.increase_contrast { ColorSchemeContrast::Increased } else { ColorSchemeContrast::Standard };
         let AccessibilitySettings { reduce_transparency, reduce_motion, .. } = self.settings;
-        Appearance { scheme: self.scheme, contrast, reduce_transparency, reduce_motion, direction: self.direction }
+        Appearance { scheme: self.scheme, contrast, reduce_transparency, reduce_motion, direction: self.direction, elevated: self.in_sheet }
     }
     /// The colour of text here, or the first one of a gradient.
     pub(crate) fn foreground_color(&self) -> Option<Color> {
@@ -468,11 +473,13 @@ impl PartialEq for Env {
             in_list,
             indent,
             in_bar,
+            in_section,
             in_tabs,
             in_sheet,
             backdrop,
             rows,
             control_size,
+            image_scale,
             button_border_shape,
             button_repeat_behavior,
             button_style,
@@ -537,7 +544,8 @@ impl PartialEq for Env {
             && same(split.as_ref(), other.split.as_ref())
             && (disabled, line_limit, text_alignment, stack, in_list)
                 == (&other.disabled, &other.line_limit, &other.text_alignment, &other.stack, &other.in_list)
-            && (in_bar, in_tabs, in_sheet, backdrop, control_size) == (&other.in_bar, &other.in_tabs, &other.in_sheet, &other.backdrop, &other.control_size)
+            && (in_bar, in_section, in_tabs, in_sheet, backdrop) == (&other.in_bar, &other.in_section, &other.in_tabs, &other.in_sheet, &other.backdrop)
+            && (control_size, image_scale) == (&other.control_size, &other.image_scale)
             && (min_lines, input, focus_links) == (&other.min_lines, &other.input, &other.focus_links)
             && (text_field_style, scroll_dismisses) == (&other.text_field_style, &other.scroll_dismisses)
             && submit.len() == other.submit.len()

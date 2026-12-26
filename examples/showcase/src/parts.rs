@@ -27,6 +27,7 @@ impl View for PartsTour {
                     NavigationLink("Menus in menus") { Menus() }
                     NavigationLink("Pages from values") { Destinations() }
                     NavigationLink("Tabs with badges") { Badges() }
+                    NavigationLink("Dressed bars") { details::DressedBar() }
                 }
                 Section("Controls") {
                     NavigationLink("Dates and times") { Dates() }
@@ -734,7 +735,7 @@ impl View for Styles {
             Form {
                 Section("Toggles") {
                     Toggle("The usual switch", isOn: $on)
-                    Toggle("A button", isOn: $on).toggleStyle(.button)
+                    Toggle("A button", isOn: $on).toggleStyle(.button).tint(.indigo)
                     Toggle("A checkbox", isOn: $on).toggle_style(checkbox)
                 }
                 Section("Labels") {

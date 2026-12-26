@@ -301,6 +301,7 @@ fn pickers_of_every_style() {
           "Size, Medium" [IS_BUTTON]
           "Link, Medium" [IS_BUTTON]
           "Wheel" [] value="Medium"
+          "Inline" [IS_HEADER IS_STATIC_TEXT]
           "Small" [IS_BUTTON]
           "Medium" [IS_BUTTON IS_SELECTED]
         "#,
@@ -625,15 +626,15 @@ fn text_follows_the_size_the_user_wants() {
             Text("At least").dynamic_type_size(DynamicTypeSize::Accessibility1..),
         ))
     };
-    for (size, heights) in [(DynamicTypeSize::Large, [22.0, 20.0, 22.0, 20.0, 34.0]), (DynamicTypeSize::Accessibility5, [62.0, 20.0, 24.0, 20.0, 62.0])] {
+    for (size, heights) in [(DynamicTypeSize::Large, [67.0, 61.0, 67.0, 60.0, 110.0]), (DynamicTypeSize::Accessibility5, [207.0, 61.0, 75.0, 60.0, 207.0])] {
         let mut h = sized(size, view);
-        assert_eq!(["Body", "Fixed", "Limited", "Set", "At least"].map(|n| height(&mut h, n)), heights, "{size:?}");
+        assert_eq!(["Body", "Fixed", "Limited", "Set", "At least"].map(|n| (height(&mut h, n) * 3.0).round()), heights, "{size:?}");
     }
     // It can change while the app runs.
     let mut h = host(view);
     h.set_accessibility_settings(AccessibilitySettings { dynamic_type_size: DynamicTypeSize::XxxLarge, ..Default::default() });
     h.frame(1.0);
-    assert_eq!(height(&mut h, "Body"), 29.0);
+    assert_eq!((height(&mut h, "Body") * 3.0).round(), 91.0);
 }
 
 #[test]
@@ -644,13 +645,13 @@ fn rows_grow_with_their_text_but_bars_do_not() {
         TabView(NavigationStack(list).tab_item("Home", "house"))
     };
     let (mut usual, mut large) = (host(view), sized(DynamicTypeSize::Accessibility5, view));
-    assert_eq!([&mut usual, &mut large].map(|h| height(h, "Row").round()), [54.0, 92.0]);
+    assert_eq!([&mut usual, &mut large].map(|h| height(h, "Row").round()), [54.0, 99.0]);
     assert!(height(&mut large, "A longer row that has to wrap") > 150.0);
     for name in ["Edit", "Home"] {
         assert_eq!(height(&mut usual, name), height(&mut large, name), "{name}");
     }
     // Large titles stop growing before they leave the bar.
-    assert_eq!([&mut usual, &mut large].map(|h| height(h, "Title")), [41.0, 48.0]);
+    assert_eq!([&mut usual, &mut large].map(|h| (height(h, "Title") * 3.0).round()), [128.0, 151.0]);
 }
 
 #[test]
@@ -663,7 +664,7 @@ fn alerts_and_menus_fit_the_screen_with_the_largest_text() {
     let scroll = tree.nodes[0].children[0].frame;
     assert!(scroll.y0 >= 0.0 && scroll.y1 <= 800.0, "{tree:?}");
     let (a, b) = (tree.element("Cancel").unwrap().frame, tree.element("Delete").unwrap().frame);
-    assert!(b.y0 > a.y1 && a.width() > 300.0, "each button has a line of its own");
+    assert!(a.y0 > b.y1 && a.width() > 300.0, "each button has a line of its own, and the one that cancels is last");
 }
 
 #[test]

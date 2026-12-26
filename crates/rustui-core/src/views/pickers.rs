@@ -154,7 +154,15 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
     let options_env = |e: &mut crate::env::Env| e.picker_style = PickerStyle::Automatic;
     match style {
         PickerStyle::Inline if in_menu => options.menu_rows().build(cx),
-        PickerStyle::Inline => cx.with_env(options_env, |cx| options.rows(tint, Rc::new(|| {})).build(cx)),
+        PickerStyle::Inline => {
+            let rows = options.rows(tint, Rc::new(|| {}));
+            // By itself in a list it is a section with its title above.
+            let titled = cx.env.in_list && !cx.env.in_section && !cx.env.labels_hidden;
+            match title.filter(|_| titled) {
+                Some(title) => cx.with_env(options_env, |cx| Section(title, rows).build(cx)),
+                None => cx.with_env(options_env, |cx| rows.build(cx)),
+            }
+        }
         PickerStyle::Menu if in_menu => Menu(Text(this.title), options.menu_rows()).build(cx),
         PickerStyle::Automatic | PickerStyle::Menu => {
             let in_list = cx.env.in_list;
@@ -162,7 +170,8 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
             let arrows = Image::system("chevron.up.chevron.down").font(Font::FOOTNOTE.weight(FontWeight::MEDIUM));
             // The menu starts a little above the text.
             let label = HStack((options.current(), arrows)).spacing(4.0).foreground_style(color).line_limit(1).padding((Edge::VERTICAL, 8.0));
-            let menu = Menu(label, options.menu_rows()).tint(color).button_style(ButtonStyle::Automatic);
+            let label = label.padding((Edge::HORIZONTAL, if in_list { 0.0 } else { 12.0 }));
+            let menu = Menu(label, options.menu_rows()).menu_order(MenuOrder::Fixed).tint(color).button_style(ButtonStyle::Automatic);
             // Outside of lists the title is only spoken.
             let hidden = cx.env.labels_hidden || !in_list || title.is_none();
             cx.with_env(|e| e.labels_hidden = hidden, |cx| LabeledRow { overhang: 8.0, ..LabeledRow::new(title, menu) }.build(cx));
@@ -174,7 +183,7 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
             NavigationLink(label, move || rows.clone().navigation_title(name.clone()).navigation_bar_title_display_mode(TitleDisplayMode::Inline)).build(cx);
         }
         PickerStyle::Wheel => {
-            let kids = cx.with_env(|e| (e.font, e.stack) = (Font::system(WHEEL_FONT), None), |cx| {
+            let kids = cx.with_env(|e| (e.font, e.stack) = (Font::system(20), None), |cx| {
                 cx.collect("wheel", |cx| {
                     for (i, v) in options.views.iter().enumerate() {
                         cx.scope(i, |cx| super::HStack(v.clone()).build(cx));
@@ -184,12 +193,12 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
             let state = (*cx.local(|| Rc::new(WheelState::default()))).clone();
             let count = options.views.len() as i64;
             let choose = options.choose;
-            state.show(options.selected.unwrap_or(0) as i64, 0, count);
+            state.show(options.selected.unwrap_or(0) as i64, 0, count, VIEW_TURN);
             let color = Color::PRIMARY.resolve(cx.env.look());
             let look = WheelLook { color, width: None, alignment: Alignment::CENTER };
             let el = WheelEl { state, name, disabled: cx.env.disabled, content: WheelContent::Views, choose: Rc::new(move |i| choose(i as usize)), look };
             let wheel = Node::new(cx.id.child("wheel el"), el, kids);
-            let band = BandEl(band_color(cx));
+            let band = BandEl(band_color(cx), VIEW_BAND);
             cx.push(band, vec![wheel]);
         }
         PickerStyle::Segmented | PickerStyle::Scopes => {
@@ -209,12 +218,12 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
             let scheme = cx.env.look();
             let (pill, track) = match style {
                 PickerStyle::Scopes => (Color::TERTIARY_SYSTEM_FILL, Color::CLEAR),
-                _ => (Color::light_dark(Color::WHITE, Color::hex(0x69696F)), Color::TERTIARY_SYSTEM_FILL),
+                _ => (Color::light_dark(Color::WHITE, Color::hex(0x5A5A5F)), Color::TERTIARY_SYSTEM_FILL),
             };
             let (pill, track) = (pill.resolve(scheme), track.resolve(scheme));
             let choice = Choice { count, choose: options.choose, tap: None };
             let (still, disabled) = (scheme.reduce_motion, cx.env.disabled);
-            cx.push(SegmentsEl { name, still, disabled, selected: options.selected, choice, slide, pill, track }, titles);
+            cx.push(SegmentsEl { height: if style == PickerStyle::Scopes { SEGMENTS } else { SEGMENTS - 1.0 }, name, still, disabled, selected: options.selected, choice, slide, pill, track }, titles);
         }
     }
 });
@@ -233,7 +242,11 @@ component!([] OptionsPage, |this, cx| {
     List(options.rows(cx.env.tint, back)).picker_style(PickerStyle::Automatic).build(cx);
 });
 
+/// How high segments are drawn.
+const SEGMENTS: f64 = 32.0;
 struct SegmentsEl {
+    /// The room they take, which is a point less by themselves.
+    height: f64,
     name: String,
     still: bool,
     disabled: bool,
@@ -249,10 +262,13 @@ impl SegmentsEl {
     }
 }
 impl Element for SegmentsEl {
+    fn starts_line(&self) -> bool {
+        true
+    }
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let widest = n.children.iter().map(|c| c.measure(Proposal::UNSPECIFIED, cx).width).fold(0.0, f64::max);
         let natural = (widest + 24.0) * self.choice.count as f64;
-        Size::new(p.width.map_or(natural, |w| if w.is_finite() { w } else { natural.max(w) }), 32.0)
+        Size::new(p.width.map_or(natural, |w| if w.is_finite() { w } else { natural.max(w) }), self.height)
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
         let w = self.cell(size.width);
@@ -264,7 +280,7 @@ impl Element for SegmentsEl {
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let w = self.cell(cx.size.width);
-        cx.fill(cx.bounds().to_rounded_rect(16.0).to_path(0.05), solid(self.track));
+        cx.fill(super::shapes::capsule(Rect::new(0.0, 0.0, cx.size.width, SEGMENTS)), solid(self.track));
         if self.selected.is_none() {
             return n.paint_children(cx);
         }
@@ -298,24 +314,26 @@ impl Element for SegmentsEl {
 /// Height of a wheel and of each of its rows.
 pub(crate) const WHEEL: f64 = 216.0;
 const TURN: f64 = 32.0;
-/// The size of the cylinder: its radius, and the angle between two rows.
-const RADIUS: f64 = 86.0;
+/// The angle between two rows on the cylinder.
 const ANGLE: f64 = 0.3726;
 const WHEEL_FONT: f64 = 21.0;
 /// How much larger the row in the middle is.
 const MAGNIFIED: f64 = 23.5 / WHEEL_FONT;
-const BAND: f64 = 34.0;
+pub(crate) const BAND: f64 = 34.0;
+/// The same for pickers of the app's own views, which are the same size all over.
+const VIEW_TURN: f64 = 31.0;
+const VIEW_BAND: f64 = 32.0;
 
 /// A band across the middle of one or several wheels.
-pub(crate) struct BandEl(pub [f32; 4]);
+pub(crate) struct BandEl(pub [f32; 4], pub f64);
 pub(crate) fn band_color(cx: &BuildCx) -> [f32; 4] {
-    Color::light_dark(Color::BLACK.opacity(0.05), Color::WHITE.opacity(0.1)).resolve(cx.env.look())
+    Color::light_dark(Color::BLACK.opacity(0.043), Color::WHITE.opacity(0.1)).resolve(cx.env.look())
 }
 impl Element for BandEl {
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let middle = cx.size.height / 2.0;
-        let band = Rect::new(9.0, middle - BAND / 2.0, cx.size.width - 9.0, middle + BAND / 2.0);
-        cx.fill(band.to_rounded_rect(BAND / 2.0).to_path(0.05), solid(self.0));
+        let band = Rect::new(9.0, middle - self.1 / 2.0, cx.size.width - 9.0, middle + self.1 / 2.0);
+        cx.fill(super::shapes::capsule(band), solid(self.0));
         n.paint_children(cx);
     }
 }
@@ -327,6 +345,8 @@ pub(crate) struct WheelState {
     /// The number of the row at offset 0, and how many rows there are.
     first: Cell<i64>,
     count: Cell<i64>,
+    /// How far apart the rows are.
+    turn: Cell<f64>,
     /// What was selected when it was built last.
     selected: Cell<Option<i64>>,
     /// A finger turned it, and the selection is still to be told.
@@ -336,15 +356,16 @@ pub(crate) struct WheelState {
 }
 impl WheelState {
     /// Turns to a row, at once the first time.
-    pub fn show(&self, index: i64, first: i64, count: i64) {
+    pub fn show(&self, index: i64, first: i64, count: i64, turn: f64) {
+        self.turn.set(turn);
         let moved = self.first.replace(first) != first;
         self.count.set(count);
-        self.scroll.max.set((count - 1).max(0) as f64 * TURN);
+        self.scroll.max.set((count - 1).max(0) as f64 * turn);
         self.scroll.viewport.set(WHEEL);
         if self.selected.replace(Some(index)) == Some(index) && !moved {
             return;
         }
-        let to = (index - first) as f64 * TURN;
+        let to = (index - first) as f64 * turn;
         if !self.scroll.painted.get() {
             self.scroll.offset.set(to);
         } else if (self.scroll.offset.get() - to).abs() > 0.5 && !self.turned.get() {
@@ -368,7 +389,7 @@ pub(crate) struct Wheel {
 }
 component!([] Wheel, |this, cx| {
     let state = (*cx.local(|| Rc::new(WheelState::default()))).clone();
-    state.show(this.index, this.range.start, this.range.end - this.range.start);
+    state.show(this.index, this.range.start, this.range.end - this.range.start, TURN);
     let look = WheelLook { color: Color::PRIMARY.resolve(cx.env.look()), width: Some(this.width), alignment: this.alignment };
     let name = spoken(this.name, &cx.env.locale, &[]);
     cx.push(WheelEl { state, name, disabled: cx.env.disabled, content: WheelContent::Text(this.text), choose: this.choose, look }, vec![]);
@@ -397,9 +418,8 @@ impl WheelEl {
         match &self.content {
             WheelContent::Views => {
                 let Some(c) = n.children.get(row as usize) else { return };
-                let scale = if magnified { MAGNIFIED } else { 1.0 };
                 cx.push_opacity(alpha);
-                cx.with_transform(Affine::scale(scale) * Affine::translate(-c.frame.center().to_vec2()), |cx| c.paint(cx));
+                cx.with_transform(Affine::translate(-c.frame.center().to_vec2()), |cx| c.paint(cx));
                 cx.pop();
             }
             WheelContent::Text(text) => {
@@ -418,10 +438,13 @@ impl WheelEl {
     }
 }
 impl WheelEl {
+    fn band(&self) -> f64 {
+        if matches!(self.content, WheelContent::Views) { VIEW_BAND } else { BAND }
+    }
     /// The row in the middle, once it rests.
     fn row(&self) -> i64 {
         let scroll = &self.state.scroll;
-        self.state.selected.get().map_or((scroll.offset.get() / TURN).round() as i64, |s| s - self.state.first.get())
+        self.state.selected.get().map_or((scroll.offset.get() / self.state.turn.get()).round() as i64, |s| s - self.state.first.get())
     }
 }
 impl Element for WheelEl {
@@ -452,18 +475,18 @@ impl Element for WheelEl {
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
         for c in &mut n.children {
-            let p = Proposal::new(size.width - 24.0, TURN);
+            let p = Proposal::new(size.width - 24.0, self.state.turn.get());
             let s = c.measure(p, cx);
             c.place(Alignment::CENTER.offset(size, s), p, cx);
         }
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let (state, scroll) = (&self.state, &self.state.scroll);
-        scroll.land_on_multiples(TURN);
+        scroll.land_on_multiples(self.state.turn.get());
         scroll.painted.set(true);
         let moving = scroll.step();
         cx.animating |= moving;
-        let at = scroll.offset.get() / TURN;
+        let at = scroll.offset.get() / self.state.turn.get();
         if !moving && !scroll.is_held() && state.turned.replace(false) {
             let row = state.first.get() + at.round() as i64;
             if state.selected.replace(Some(row)) != Some(row) {
@@ -480,7 +503,7 @@ impl Element for WheelEl {
         }
         let rows = (near - 4).max(0)..=(near + 4).min(last);
         cx.push_clip(cx.bounds().to_path(0.1));
-        let band = Rect::new(0.0, middle.y - BAND / 2.0, size.width, middle.y + BAND / 2.0);
+        let band = Rect::new(0.0, middle.y - self.band() / 2.0, size.width, middle.y + self.band() / 2.0);
         // Around the band, rows lie on a cylinder and fade towards its edges.
         let mut around = cx.bounds().to_path(0.1);
         around.extend(band.to_path(0.1).reverse_subpaths());
@@ -488,15 +511,16 @@ impl Element for WheelEl {
         for row in rows.clone() {
             let turn = (row as f64 - at) * ANGLE;
             if turn.abs() < std::f64::consts::FRAC_PI_2 {
-                let place = Affine::translate(middle + Vec2::new(0.0, RADIUS * turn.sin())) * Affine::scale_non_uniform(1.0 - 0.03 * turn.abs(), turn.cos());
+                let place = Affine::translate(middle + Vec2::new(0.0, self.state.turn.get() / ANGLE * turn.sin()))
+                    * Affine::scale_non_uniform(1.0 - 0.03 * turn.abs(), turn.cos());
                 cx.with_transform(place, |cx| self.paint_row(n, row, false, 0.12 + 0.26 * turn.cos(), cx));
             }
         }
         cx.pop();
         cx.push_clip(band.to_path(0.1));
         for row in rows {
-            let y = (row as f64 - at) * TURN;
-            if y.abs() < TURN {
+            let y = (row as f64 - at) * self.state.turn.get();
+            if y.abs() < self.state.turn.get() {
                 cx.with_transform(Affine::translate(middle + Vec2::new(0.0, y)), |cx| self.paint_row(n, row, true, 1.0, cx));
             }
         }
@@ -518,10 +542,10 @@ impl Element for WheelEl {
         let middle = n.frame.height() / 2.0;
         Some(Gesture {
             tap: Some(Rc::new(move |p| {
-                let rows = (((p.y - middle) / RADIUS).clamp(-1.0, 1.0).asin() / ANGLE).round();
-                let to = (d.scroll.offset.get() / TURN).round() + rows;
+                let rows = (((p.y - middle) / (d.turn.get() / ANGLE)).clamp(-1.0, 1.0).asin() / ANGLE).round();
+                let to = (d.scroll.offset.get() / d.turn.get()).round() + rows;
                 d.turned.set(true);
-                d.scroll.glide_to(to.clamp(0.0, (d.count.get() - 1).max(0) as f64) * TURN);
+                d.scroll.glide_to(to.clamp(0.0, (d.count.get() - 1).max(0) as f64) * d.turn.get());
             })),
             tap_count: 1,
             drag: Some(Drag {

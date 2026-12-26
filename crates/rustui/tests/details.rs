@@ -102,7 +102,7 @@ fn padding_of_the_safe_area_is_space_that_scrolling_uses() {
     // The last one in sight goes on to the edge, and can be touched there.
     app.tap_at(Point::new(290.0, 50.0));
     assert_eq!(*touched.borrow(), ["2"]);
-    app.drag(Point::new(200.0, 50.0), Point::new(140.0, 50.0));
+    app.drag(Point::new(200.0, 50.0), Point::new(130.0, 50.0));
     near(filled(&mut app, Color::RED)[0], -20.0, 30.0, 100.0, 40.0);
 }
 
@@ -247,9 +247,9 @@ fn sections() -> impl View {
 }
 #[test]
 fn rows_and_sections_are_as_far_apart_as_asked() {
-    let (row, foot, head) = (54.0, 9.0 + 18.0 + 6.0, 42.33);
-    apart(&mut TestApp::new(|| List(sections())), &[row, row + 35.0, row + foot + 17.67, row + 17.67 + head]);
-    apart(&mut TestApp::new(|| List(sections()).list_row_spacing(10)), &[row + 10.0, row + 35.0, row + foot + 17.67, row + 17.67 + head]);
+    let (row, foot, head) = (54.0, 17.67 + 16.0, 42.33);
+    apart(&mut TestApp::new(|| List(sections())), &[row, row + 35.0, row + foot + 17.33, row + 17.33 + head]);
+    apart(&mut TestApp::new(|| List(sections()).list_row_spacing(10)), &[row + 10.0, row + 35.0, row + foot + 17.33, row + 17.33 + head]);
     let compact = || List(sections()).list_section_spacing(ListSectionSpacing::Compact);
     apart(&mut TestApp::new(compact), &[row, row + 12.0, row + foot + 6.0, row + 6.0 + head]);
     apart(&mut TestApp::new(|| List(sections()).list_section_spacing(50)), &[row, row + 50.0, row + foot + 50.0, row + 50.0 + head]);
@@ -556,7 +556,8 @@ fn a_sheet_can_have_a_background_of_its_own() {
         ui! { Text("Page").sheet(isPresented: .constant(true)) { Text("Sheet").presentationDetents([.medium]).presentationBackground(.yellow).presentationCornerRadius(5) } }
     });
     let yellow = filled(&mut app, Color::YELLOW);
-    near(yellow[0], 8.0, 380.0, 384.0, 412.0);
+    // It is laid out as wide as the screen, and drawn 16 points narrower.
+    near(yellow[0], 8.0, 363.9, 384.0, 428.1);
 }
 
 #[view]

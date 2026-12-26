@@ -572,8 +572,8 @@ impl RowEl {
     }
     /// Space around the content for a row of this width.
     fn insets(&self, width: Option<f64>) -> Insets {
-        let side = self.look.padding(width.unwrap_or(0.0));
-        let mut i = self.insets.unwrap_or(Insets::new(side, BESIDE, side, BESIDE));
+        let (before, after) = self.look.padding(width.unwrap_or(0.0));
+        let mut i = self.insets.unwrap_or(Insets::new(before, BESIDE, after, BESIDE));
         i.x0 += self.indent;
         let before = self.accessory() * f64::from(u8::from(self.parts.minus) + u8::from(self.parts.mark));
         Insets::new(i.x0 + before, i.y0, i.x1 + if self.parts.handle { ACCESSORY } else { 0.0 }, i.y1)
@@ -679,7 +679,7 @@ fn set_stretch(n: &Node, by: f64) {
 /// How far from the leading edge the text of a row starts, for the line below to
 /// start there too.
 fn text_start(n: &Node) -> Option<f64> {
-    if n.el.is_text() {
+    if n.el.is_text() || n.el.starts_line() {
         return Some(0.0);
     }
     let children = n.children.iter().enumerate().filter(|(i, _)| n.el.child_visible(n, *i));
@@ -768,7 +768,7 @@ impl Element for RowEl {
         }
         self.state.open.set(open);
         self.state.width.set(size.width);
-        let mut at = self.look.padding(size.width) + 12.0 * self.grow;
+        let mut at = self.look.padding(size.width).0 + 12.0 * self.grow;
         for (k, c) in n.children[self.parts.rest()..].iter_mut().enumerate() {
             let s = c.measure(Proposal::UNSPECIFIED, cx);
             let is_handle = self.parts.handle && k + 1 == usize::from(self.parts.minus) + usize::from(self.parts.mark) + 1;
@@ -949,7 +949,8 @@ impl RowEl {
         if look.pane || self.hides.1 || (last && !look.pins_headers()) || look.state.line_is_hidden(self.index) {
             return;
         }
-        let end = self.insets.map_or(look.padding(w), |i| i.x1.max(look.padding(w)));
+        let after = look.padding(w).1;
+        let end = self.insets.map_or(after, |i| i.x1.max(after));
         let start = leading(n, &n.children[0]) + text_start(&n.children[0]).unwrap_or(0.0);
         let (x0, x1) = if n.rtl { (end, w - start) } else { (start, w - end) };
         cx.fill_rect(Rect::new(x0, h - 1.0, x1, h), color);
@@ -1023,8 +1024,8 @@ impl Element for PillEl {
 /// rows, one above the other. It has them in both forms.
 pub(crate) fn swipe_label(icon: Image, title: impl View, cx: &mut BuildCx) {
     let title = AnyView::new(title);
-    let below = title.clone().font(Font::CAPTION2).foreground_style(Color::SECONDARY);
-    let views = (icon.clone(), title, icon.font(Font::system(17)), below);
+    let below = title.clone().font(Font::FOOTNOTE).foreground_style(Color::SECONDARY);
+    let views = (icon.clone(), title, icon.font(Font::system(19.2)), below);
     let kids = cx.collect("swipe label", |cx| views.build(cx));
     cx.push(SwipeLabelEl { stacked: Cell::new(false) }, kids);
 }

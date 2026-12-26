@@ -529,6 +529,13 @@ pub(crate) fn smooth_rect(r: Rect, radii: [f64; 4]) -> BezPath {
     path
 }
 
+/// A rectangle with round ends, which start to curve early too.
+pub(crate) fn capsule(r: Rect) -> BezPath {
+    let (long, short) = (r.width().max(r.height()), r.width().min(r.height()));
+    // A square one is a circle.
+    if long < short * 1.05 { r.to_rounded_rect(short / 2.0).to_path(0.05) } else { smooth_rect(r, [short / 2.0; 4]) }
+}
+
 /// As large as fits into its frame.
 #[derive(Clone, Copy)]
 pub struct Circle {}
@@ -576,7 +583,7 @@ impl Shape for Capsule {
     }
     /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath {
-        rect.to_rounded_rect(rect.width().min(rect.height()) / 2.0).to_path(0.05)
+        capsule(rect)
     }
 }
 

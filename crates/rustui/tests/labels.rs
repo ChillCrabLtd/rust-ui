@@ -1,5 +1,8 @@
 //! Every view and modifier with every label that `ui!` knows of, so that no
 //! label is known but does not work. The last test looks whether one is missing.
+//!
+//! Each group is an `AnyView`, as the compiler needs many gigabytes for one type
+//! with all of them.
 
 #![allow(clippy::unit_arg)]
 use rustui::TestApp;
@@ -51,7 +54,7 @@ impl View for Views {
         let request = UrlRequest("https://example.com");
         ui! {
             ScrollView(.vertical, showsIndicators: false) {
-                Group {
+                AnyView(ui! { Group {
                     AngularGradient(colors: [.red, .blue], center: .center, startAngle: .degrees(0), endAngle: .degrees(90)).frame(height: 10)
                     AngularGradient(colors: [.red, .blue], center: .center, angle: .degrees(90)).frame(height: 10)
                     AnyLayout(HStackLayout()) { Text("a") }
@@ -70,8 +73,8 @@ impl View for Views {
                     ControlGroup() { Button("a") {} }
                     DatePicker("a", selection: $date, in: Date(2026, 1, 1)..=Date(2026, 2, 1), displayedComponents: [.date])
                     DisclosureGroup("a", isExpanded: $on) { Text("b") }
-                }
-                Group {
+                } })
+                AnyView(ui! { Group {
                     Divider()
                     EditButton()
                     Ellipse().frame(height: 10)
@@ -97,8 +100,8 @@ impl View for Views {
                     Link("a", destination: "https://example.com")
                     List(items.clone(), id: |i| i.name) { |i| Text(i.name) }.frame(height: 50)
                     List(items.clone(), children: |i| i.children.clone(), selection: $one) { |i| Text(i.name) }.frame(height: 50)
-                }
-                Group {
+                } })
+                AnyView(ui! { Group {
                     Menu("a", systemImage: "star") { Button("b") {} }
                     NavigationStack(path: $path) { NavigationLink("a", value: 1) }.frame(height: 100)
                     NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $column) { Text("a") } detail: { Text("b") }.frame(height: 100)
@@ -122,8 +125,8 @@ impl View for Views {
                     Spacer(minLength: 4)
                     Stepper("a", value: $n, in: 0..=5, step: 1, onEditingChanged: |_| {})
                     Stepper("a", onIncrement: { self.n += 1 }, onDecrement: { self.n -= 1 })
-                }
-                Group {
+                } })
+                AnyView(ui! { Group {
                     TabView(selection: $n) { Tab("a", systemImage: "star") { Text("b") }.tag(1); Tab("s", systemImage: "star", value: 2, role: .search) { Text("b") } }.frame(height: 100)
                     TextEditor(text: $text).frame(height: 30)
                     TextField("a", text: $text, prompt: "b", axis: .vertical)
@@ -137,7 +140,7 @@ impl View for Views {
                     ZoomView(in: 1.0..=5.0) { Text("a") }.frame(height: 20)
                     Text(AttributedString(markdown: "**a**"))
                     Rectangle().stroke(.red, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round, miterLimit: 1, dash: [1, 2], dashPhase: 1)).frame(height: 10)
-                }
+                } })
             }
         }
     }
@@ -181,7 +184,7 @@ impl View for Modifiers {
         ui! {
             NavigationStack {
                 ScrollView {
-                    Group {
+                    AnyView(ui! { Group {
                         Text("a").accessibilityAction(named: "b") {}.accessibilityAction(.escape) {}.accessibilityAddTraits(.isButton).accessibilityRemoveTraits(.isButton)
                         Text("a").accessibilityElement(children: .combine).accessibilityFocused($heard).accessibilityFocused($hears, equals: 1)
                         Text("a").accessibilityHidden(true).accessibilityHint("b").accessibilityIdentifier("c").accessibilityLabel("d").accessibilitySortPriority(1).accessibilityValue("e")
@@ -196,8 +199,8 @@ impl View for Modifiers {
                         Text("a").confirmationDialog("b", isPresented: $on, titleVisibility: .visible) { Button("c") {} }
                         Text("a").containerRelativeFrame(.horizontal, count: 3, span: 1, spacing: 8)
                         ScrollView(.horizontal) { Text("a") }.contentMargins(.horizontal, 4).defaultScrollAnchor(.bottom).scrollDisabled(true).scrollDismissesKeyboard(.immediately).scrollIndicators(.hidden).scrollTargetBehavior(.paging)
-                    }
-                    Group {
+                    } })
+                    AnyView(ui! { Group {
                         Text("a").contentTransition(.numericText())
                         Text("a").contextMenu() { Button("b") {} }
                         Text("a").draggable("b").dropDestination(for: String) { |_, _| true }
@@ -220,8 +223,8 @@ impl View for Modifiers {
                             .gesture(SpatialTapGesture(count: 1, coordinateSpace: .local).onEnded { |_| })
                         GlassEffectContainer { Text("a").glassEffect(.regular, in: .capsule).glassEffectID(1, in: self.space) }
                         Grid { GridRow { Text("a").gridCellAnchor(.top).gridCellColumns(2).gridColumnAlignment(.leading) } }
-                    }
-                    Group {
+                    } })
+                    AnyView(ui! { Group {
                         Text("a").id(1).ignoresSafeArea(.keyboard, edges: .bottom).interactiveDismissDisabled(true)
                         Text("a").keyframeAnimator(initialValue: 1.0, trigger: self.n.get(), repeating: false) { |v, x| v.opacity(x) } keyframes: { |_| KeyframeTrack() { LinearKeyframe(1.0, duration: 0.1) } }
                         Label("a", systemImage: "star").labelStyle(.iconOnly).layoutPriority(1).lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
@@ -255,8 +258,8 @@ impl View for Modifiers {
                             .onScrollPhaseChange { |_, _, context| _ = context.velocity }
                         Text("a").foregroundStyle(.linearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)).background(.blue.gradient)
                         Text("a").rotation3DEffect(.degrees(1), axis: (0.0, 1.0, 0.0), anchor: .center, anchorZ: 0, perspective: 1).rotationEffect(.degrees(1), anchor: .top)
-                    }
-                    Group {
+                    } })
+                    AnyView(ui! { Group {
                         ScrollView { Text("a") }.safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 4) { Text("b") }.frame(height: 50)
                         ScrollView { Text("a") }.safeAreaInset(edge: .leading, alignment: .top) { Text("b") }.frame(height: 50)
                         Text("a").scaleEffect(1.1, anchor: .top).scaleEffect(x: 1, y: 2).scaledToFill().scaledToFit()
@@ -268,11 +271,12 @@ impl View for Modifiers {
                         List { Text("a").swipeActions(edge: .leading, allowsFullSwipe: false) { Button("b") {} } }.frame(height: 50)
                         TabView { Text("a").tabItem("b", systemImage: "star").tag(1) }.tabViewStyle(.page).frame(height: 50)
                         Text("a").task(id: self.n.get()) {}
+                        Image(systemName: "star").imageScale(.large)
                         Text("a").tint(.red).transition(.opacity)
                         Toggle("a", isOn: $on).toggleStyle(.button)
                         Text("a").transition(.asymmetric(insertion: .move(edge: .leading), removal: .push(from: .top)))
                         Text("a").transition(.offset(x: 1, y: 1)).transition(.scale(scale: 0.5, anchor: .top))
-                    }
+                    } })
                 }
                 .navigationTitle("a")
                 .navigationBarTitleDisplayMode(.inline)
@@ -300,6 +304,17 @@ impl View for Sunrise {
     }
 }
 
+/// What only the bar of a page shows.
+fn bars() -> impl View {
+    ui! {
+        NavigationStack {
+            Text("a").navigationTitle("a").navigationSubtitle("b").toolbarTitleMenu() { Button("a") {} }
+                .toolbarBackground(.red, for: .navigationBar).toolbarBackgroundVisibility(.visible, for: .navigationBar, .tabBar)
+                .toolbarColorScheme(.dark, for: .navigationBar)
+        }
+    }
+}
+
 /// Values with labels, which are not views.
 fn values() -> impl View {
     ui! {
@@ -320,6 +335,7 @@ fn values() -> impl View {
 fn every_label_works() {
     TestApp::new(Views);
     TestApp::new(Modifiers);
+    TestApp::new(bars);
     TestApp::new(values);
 }
 

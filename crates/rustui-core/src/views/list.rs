@@ -22,6 +22,8 @@ use std::rc::Rc;
 const INSET: f64 = 20.0;
 pub(super) const CORNER: f64 = 26.0;
 const HEADER: f64 = 42.0 + 1.0 / 3.0;
+/// What a footer needs besides its text.
+const BELOW_FOOTER: f64 = 16.0;
 /// The least space above and below a header.
 const HEADER_RIM: f64 = 10.0;
 
@@ -306,7 +308,8 @@ component!([C: View] ListContent<C>, |this, cx| {
     // A large title is margin enough above the first group.
     let large = cx.env.nav.as_ref().is_some_and(|n| !n.info.inline.get() && !n.info.title.borrow().is_empty());
     let state = (*cx.local(|| Rc::new(ListState::default()))).clone();
-    let look = ListLook::new(cx, if large { 0.0 } else { 35.0 }, this.1, state.clone());
+    let near = large || (cx.env.nav.is_some() && cx.env.side_bars.is_some());
+    let look = ListLook::new(cx, if near { 0.0 } else { 35.0 }, this.1, state.clone());
     // The rows depend on it, so it stays the same one unless something changed.
     let last = cx.local(|| RefCell::new(None::<Rc<ListLook>>));
     let same = last.borrow().clone().filter(|l| **l == look);
@@ -342,6 +345,8 @@ pub(crate) struct ListLook {
     pub(super) style: ListStyle,
     /// Space above the first group, unless it has a header.
     top: f64,
+    /// Bars are beside it, and whether that is in a sheet.
+    beside: Option<bool>,
     pub(super) card: [f32; 4],
     /// The same on a sheet of glass.
     pub(super) glass_card: [f32; 4],
@@ -368,7 +373,7 @@ impl PartialEq for ListLook {
             a.as_ref().map(Rc::as_ptr) == b.as_ref().map(Rc::as_ptr)
         }
         (self.style, self.top, self.card, self.page, self.separator, self.edge) == (o.style, o.top, o.card, o.page, o.separator, o.edge)
-            && (self.pane, self.row_spacing, self.section_spacing) == (o.pane, o.row_spacing, o.section_spacing)
+            && (self.pane, self.beside, self.row_spacing, self.section_spacing) == (o.pane, o.beside, o.row_spacing, o.section_spacing)
             && same(&self.place, &o.place)
             && self.selection == o.selection
             && same(&self.sheet, &o.sheet)
@@ -385,9 +390,12 @@ impl ListLook {
         // Without a background the rows of a plain list still have one.
         let bare = plain && cx.env.scroll_background_hidden;
         let gray = |light, dark| Color::light_dark(Color::hex(light), Color::hex(dark)).resolve(scheme);
+        // The bars are at the end of the last column only.
+        let at_the_end = place.as_ref().is_none_or(|p| p.column == NavigationSplitViewColumn::Detail);
         ListLook {
             style,
             top,
+            beside: cx.env.side_bars.filter(|_| at_the_end).map(|_| cx.env.in_sheet),
             card: if bare {
                 Color::SYSTEM_BACKGROUND
             } else if plain || pane {
@@ -396,7 +404,7 @@ impl ListLook {
                 Color::SECONDARY_SYSTEM_GROUPED_BACKGROUND
             }
             .resolve(scheme),
-            glass_card: if plain || pane { Color::CLEAR } else { Color::SECONDARY_SYSTEM_FILL }.resolve(scheme),
+            glass_card: if plain || pane { Color::CLEAR } else { Color::light_dark(Color::BLACK.opacity(0.075), Color::WHITE.opacity(0.075)) }.resolve(scheme),
             separator: Color::SEPARATOR.resolve(scheme),
             edge: super::navigation::edge_line(scheme),
             swiped: gray(0xE5E5EA, 0x2C2C2E),
@@ -423,15 +431,23 @@ impl ListLook {
     pub(super) fn inset(&self) -> bool {
         !matches!(self.style, ListStyle::Plain | ListStyle::Grouped)
     }
-    fn margin(&self, width: f64) -> f64 {
-        if self.inset() { super::navigation::page_margin(width) } else { 0.0 }
+    /// Space at the start and at the end of what is on the page. Next to bars that
+    /// are beside it there is none.
+    fn page_sides(&self, width: f64) -> (f64, f64) {
+        match self.beside {
+            Some(in_sheet) => (if in_sheet { 16.0 } else { 20.0 }, 0.0),
+            None => (super::navigation::page_margin(width), super::navigation::page_margin(width)),
+        }
     }
-    /// Space between the edge of a row and its text.
-    pub(super) fn padding(&self, width: f64) -> f64 {
+    fn margins(&self, width: f64) -> (f64, f64) {
+        if self.inset() { self.page_sides(width) } else { (0.0, 0.0) }
+    }
+    /// Space between the start and the end of a row and its text.
+    pub(super) fn padding(&self, width: f64) -> (f64, f64) {
         match () {
-            _ if self.inset() => INSET,
-            _ if self.place.as_ref().is_some_and(|p| p.is_middle()) => 24.0,
-            _ => super::navigation::page_margin(width),
+            _ if self.inset() => (INSET, INSET),
+            _ if self.place.as_ref().is_some_and(|p| p.is_middle()) => (24.0, 24.0),
+            _ => self.page_sides(width),
         }
     }
     /// Space below the last row.
@@ -450,16 +466,13 @@ impl ListLook {
         match (after_another, has_header) {
             (_, false) if self.pins_headers() => 0.0,
             (_, true) if self.pins_headers() => {
-                if after_another || self.top > 0.0 {
-                    22.0
-                } else {
-                    0.0
-                }
+                // With bars beside it the first one is right below the title.
+                if after_another || (self.top > 0.0 && self.beside.is_none()) { 22.0 } else { 0.0 }
             }
             (false, true) => 0.0,
             (false, false) => self.top,
             (true, _) if spacing == ListSectionSpacing::Compact => shared(12.0, 6.0),
-            (true, _) => shared(35.0, 17.67),
+            (true, _) => shared(35.0, 17.33),
         }
     }
     /// What one of two sections says about the space between them.
@@ -489,10 +502,10 @@ impl ListLook {
             n.place(Point::new(0.0, y), p, cx);
             return n.frame.height();
         }
-        let margin = self.margin(width);
-        let left = margin + self.padding(width);
-        let inner = Proposal::new((width - 2.0 * margin).max(0.0), None);
-        let text = Proposal::new((width - 2.0 * left).max(0.0), None);
+        let ((margin, after), (padding, padding_after)) = (self.margins(width), self.padding(width));
+        let left = margin + padding;
+        let inner = Proposal::new((width - margin - after).max(0.0), None);
+        let text = Proposal::new((width - left - after - padding_after).max(0.0), None);
         match role {
             Role::Row => {
                 let ends = self.row_ends(ends);
@@ -515,7 +528,7 @@ impl ListLook {
             }
             Role::Footer => {
                 n.place(Point::new(left, y + 9.0), text, cx);
-                n.frame.height() + 15.0
+                n.frame.height() + BELOW_FOOTER
             }
         }
     }
@@ -685,7 +698,7 @@ impl<C: View> View for Section<C> {
             to.scope("header", |to| to.with_role(Role::Header, header));
         }
         if self.expanded.is_none_or(|e| e.get()) {
-            to.scope("rows", |to| self.content.rows(to));
+            to.with_env(|e| e.in_section = true, |to| to.scope("rows", |to| self.content.rows(to)));
         }
         if let Some(f) = self.footer {
             if to.has_plain_footers() {
@@ -764,12 +777,12 @@ impl SectionEl {
 impl Element for SectionEl {
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let width = p.width.unwrap_or(320.0);
-        let margin = self.look.margin(width);
-        let row = Proposal::new((width - 2.0 * margin).max(0.0), None);
-        let text = Proposal::new((width - 2.0 * (margin + self.look.padding(width))).max(0.0), None);
+        let ((a, b), (c, d)) = (self.look.margins(width), self.look.padding(width));
+        let row = Proposal::new((width - a - b).max(0.0), None);
+        let text = Proposal::new((width - a - b - c - d).max(0.0), None);
         let heights = n.children.iter().enumerate().map(|(i, c)| match self.role(n, i) {
             Role::Header => header_height(c.measure(text, cx).height),
-            Role::Footer => c.measure(text, cx).height + 15.0,
+            Role::Footer => c.measure(text, cx).height + BELOW_FOOTER,
             Role::Row => c.measure(row, cx).height,
         });
         let rows = n.children.len() - self.headers - self.footers;

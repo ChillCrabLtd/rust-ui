@@ -38,8 +38,10 @@ pub mod scene;
 pub mod state;
 pub mod storage;
 pub mod style;
+mod symbol_metrics;
 pub mod task;
 pub mod text;
+mod type_metrics;
 #[cfg(target_os = "ios")]
 pub mod ui_kit;
 pub mod view;

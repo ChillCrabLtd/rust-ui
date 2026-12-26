@@ -15,7 +15,7 @@ use crate::gesture::{Attached, Gesture as _, LongPressGesture, Priority as Rank,
 use crate::keys::{EventModifiers, KeyEquivalent, KeyboardShortcut};
 use crate::platform::{SensoryFeedback, feedback};
 use crate::resource::LocalizedStringResource;
-use crate::scene::Effect;
+use crate::scene::{DrawOp, Effect};
 use crate::state::{Binding, Observed};
 use crate::style::*;
 use crate::task::{LocalFuture, Task, Tied};
@@ -169,6 +169,11 @@ impl Element for Frame {
         let s = n.children[0].measure(q, cx);
         n.children[0].place(self.alignment.offset(size, s), q, cx);
     }
+    fn rim(&self, n: &Node, top: bool) -> Rim {
+        // With a height of its own it is no longer what is inside.
+        let is_free = self.height.or(self.min.1).or(self.ideal.1).or(self.max.1).is_none();
+        if is_free { n.children[0].rim(top) } else { Rim::PLAIN }
+    }
     fn is_modifier(&self) -> bool {
         true
     }
@@ -176,6 +181,9 @@ impl Element for Frame {
 
 struct Padding(Insets);
 impl Element for Padding {
+    fn rim(&self, n: &Node, top: bool) -> Rim {
+        if (if top { self.0.y0 } else { self.0.y1 }) == 0.0 { n.children[0].rim(top) } else { Rim::PLAIN }
+    }
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let s = n.children[0].measure(p.inset(self.0), cx);
         Size::new((s.width + self.0.x_value()).max(0.0), (s.height + self.0.y_value()).max(0.0))
@@ -513,6 +521,57 @@ impl Shadow {
         self
     }
 }
+/// How many of these belong together from the first on: one, or all from the
+/// beginning of a clip to its end.
+fn unit(ops: &[DrawOp]) -> usize {
+    let mut open = 0;
+    for (i, op) in ops.iter().enumerate() {
+        match op {
+            DrawOp::PushClip { .. } | DrawOp::PushOpacity(_) => open += 1,
+            DrawOp::Pop => open -= 1,
+            _ => {}
+        }
+        if open <= 0 {
+            return i + 1;
+        }
+    }
+    ops.len()
+}
+/// Splits a drawing where something covers what was drawn before, up to a few
+/// times. What only is beside something else can share its picture.
+fn layers(mut ops: Vec<DrawOp>) -> Vec<Vec<DrawOp>> {
+    const MOST: usize = 6;
+    // Glass needs to see everything below it.
+    let whole =
+        |op: &DrawOp| matches!(op, DrawOp::Glass(_) | DrawOp::Lens { .. } | DrawOp::Material { .. } | DrawOp::Native { .. } | DrawOp::ScrollEdge { .. });
+    if ops.iter().any(whole) {
+        return vec![ops];
+    }
+    let area = |ops: &[DrawOp]| match ops {
+        // Lines of one text are close to each other.
+        [DrawOp::Glyphs { run, transform, .. }] => {
+            let ((x, y, w), size) = (run.baseline, f64::from(run.size));
+            transform.transform_rect_bbox(Rect::new(x, y - 0.75 * size, x + w, y + 0.22 * size))
+        }
+        _ => crate::scene::all_bounds(ops),
+    };
+    let (mut out, mut taken) = (vec![Vec::new()], Vec::<Rect>::new());
+    while !ops.is_empty() {
+        let rest = ops.split_off(unit(&ops));
+        let place = area(&ops);
+        if out.len() < MOST && taken.iter().any(|t| t.intersect(place).area() > 0.01) {
+            taken.clear();
+            out.push(Vec::new());
+        }
+        taken.push(place);
+        if let Some(last) = out.last_mut() {
+            last.append(&mut ops);
+        }
+        ops = rest;
+    }
+    out
+}
+
 struct ShadowEl {
     shadow: Shadow,
     color: [f32; 4],
@@ -528,14 +587,27 @@ impl Element for ShadowEl {
         if color[3] <= 0.0 {
             return n.paint_children(cx);
         }
-        // Cards and the like have a simple shadow, which is much cheaper.
-        if let Some(corner) = n.children[0].el.silhouette(&n.children[0], n.frame.size()) {
+        let below = std::mem::take(&mut cx.scene.ops);
+        n.paint_children(cx);
+        let content = std::mem::replace(&mut cx.scene.ops, below);
+        // Everything that is drawn has a shadow of its own, also on what is behind
+        // it in the same view.
+        let mut layers = layers(content);
+        let card = n.children[0].el.silhouette(&n.children[0], n.frame.size());
+        if let Some(corner) = card
+            && let Some(first) = layers.first_mut()
+        {
+            // Cards and the like have a simple shadow, which is much cheaper.
             cx.shadow(cx.bounds() + offset, corner, radius * 2.0, color);
-            return n.paint_children(cx);
+            let rest = first.split_off(unit(first));
+            cx.scene.ops.append(first);
+            *first = rest;
         }
         let scale = scale_of(cx.transform);
         let offset = cx.transform * offset.to_point() - cx.transform * Point::ZERO;
-        cx.group(Effect::Shadow { color, blur: radius * scale, offset }, |cx| n.paint_children(cx));
+        for layer in layers {
+            cx.group(Effect::Shadow { color, blur: radius * scale, offset }, |cx| cx.scene.ops = layer);
+        }
     }
     fn is_modifier(&self) -> bool {
         true
@@ -1212,6 +1284,8 @@ pub trait ViewExt: View {
         picker_style(style: PickerStyle) |e| e.picker_style = style;
         /// How large controls inside are.
         control_size(size: ControlSize) |e| e.control_size = size;
+        /// How large icons inside are next to text: `.imageScale(.large)`.
+        image_scale(scale: super::ImageScale) |e| e.image_scale = scale;
         /// The outline of buttons with a border, or of glass.
         button_border_shape(shape: super::ButtonBorderShape) |e| e.button_border_shape = shape;
         /// Decides whether holding a button runs its action again and again.
@@ -1757,6 +1831,47 @@ pub trait ViewExt: View {
         self.hook(move |cx| {
             let title = title.plain(&cx.env.locale);
             cx.tell_page(Some(hash(&title)), move |nav| title.clone_into(&mut nav.title.borrow_mut()));
+        })
+    }
+    /// A second line under the title of the page.
+    fn navigation_subtitle(self, subtitle: impl Into<LocalizedStringResource>) -> impl View {
+        let subtitle = subtitle.into();
+        self.hook(move |cx| {
+            let subtitle = subtitle.plain(&cx.env.locale);
+            cx.tell_page(Some(hash(&subtitle)), move |nav| subtitle.clone_into(&mut nav.subtitle.borrow_mut()));
+        })
+    }
+    /// Makes the small title of the page a button that opens a menu. In `ui!`:
+    /// `.toolbarTitleMenu { Button("Rename") { .. } }`.
+    fn toolbar_title_menu(self, items: impl View) -> impl View {
+        self.hook(move |cx| cx.tell_page(None, move |nav| *nav.title_menu.borrow_mut() = Some(AnyView::new(items.clone()))))
+    }
+    /// What is behind the navigation bar once content has scrolled under it, instead
+    /// of a blur: `.toolbarBackground(.orange, for: .navigationBar)`. The bar of tabs
+    /// floats, and has none.
+    fn toolbar_background(self, style: impl Into<Fill>, bar: ToolbarPlacement) -> impl View {
+        let style = style.into();
+        self.hook(move |cx| {
+            if bar == ToolbarPlacement::NavigationBar {
+                cx.tell_page(None, move |nav| *nav.background.borrow_mut() = Some(style.clone()));
+            }
+        })
+    }
+    /// Shows what is behind the navigation bar always, or never.
+    fn toolbar_background_visibility(self, visibility: Visibility, bar: ToolbarPlacement) -> impl View {
+        self.hook(move |cx| {
+            if bar == ToolbarPlacement::NavigationBar {
+                cx.tell_page(Some(hash(&visibility)), move |nav| nav.background_visibility.set(visibility));
+            }
+        })
+    }
+    /// Light or dark glass and text in the navigation bar, whatever the page has.
+    fn toolbar_color_scheme(self, scheme: impl Into<Option<ColorScheme>>, bar: ToolbarPlacement) -> impl View {
+        let scheme = scheme.into();
+        self.hook(move |cx| {
+            if bar == ToolbarPlacement::NavigationBar {
+                cx.tell_page(None, move |nav| nav.scheme.set(scheme));
+            }
         })
     }
     /// A large title that shrinks when scrolling, or always a small one.

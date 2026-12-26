@@ -1,5 +1,7 @@
 //! Colours, fonts and other visual vocabulary, with the values of iOS 27.
 
+use crate::type_metrics::{self, Lines, Sizes};
+
 /// Light or dark appearance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ColorScheme {
@@ -38,6 +40,8 @@ pub struct Appearance {
     pub reduce_motion: bool,
     /// Gradients start on the side that text does.
     pub direction: LayoutDirection,
+    /// In a sheet, whose backgrounds are lighter in the dark.
+    pub elevated: bool,
 }
 impl From<ColorScheme> for Appearance {
     fn from(scheme: ColorScheme) -> Self {
@@ -115,6 +119,13 @@ impl Color {
     pub const TERTIARY_SYSTEM_FILL: Color = faded(0x767680, 0.12, 0x767680, 0.24).strong(faded(0x767680, 0.2, 0x767680, 0.32));
     pub const QUATERNARY_SYSTEM_FILL: Color = faded(0x747480, 0.08, 0x767680, 0.18).strong(faded(0x747480, 0.16, 0x767680, 0.26));
 
+    /// What the backgrounds become in a dark sheet.
+    const ELEVATED: [([Color; 2], [f32; 3]); 3] = [
+        ([Self::SYSTEM_BACKGROUND, Self::SYSTEM_GROUPED_BACKGROUND], [28.0, 28.0, 30.0]),
+        ([Self::SECONDARY_SYSTEM_BACKGROUND, Self::SECONDARY_SYSTEM_GROUPED_BACKGROUND], [44.0, 44.0, 46.0]),
+        ([Self::TERTIARY_SYSTEM_BACKGROUND, Self::TERTIARY_SYSTEM_GROUPED_BACKGROUND], [58.0, 58.0, 60.0]),
+    ];
+
     /// Components from 0 to 1, in sRGB.
     pub const fn rgb(red: f32, green: f32, blue: f32) -> Self {
         let c = [red, green, blue, 1.0];
@@ -164,6 +175,15 @@ impl Color {
     /// The concrete RGBA components in the given appearance.
     pub fn resolve(&self, appearance: impl Into<Appearance>) -> [f32; 4] {
         let a = appearance.into();
+        if a.elevated && a.scheme == ColorScheme::Dark {
+            let strong = a.contrast == ColorSchemeContrast::Increased;
+            for (levels, [r, g, b]) in Self::ELEVATED {
+                if levels.contains(self) {
+                    let more = if strong { [8.0, 8.0, 8.0] } else { [0.0; 3] };
+                    return [(r + more[0]) / 255.0, (g + more[1]) / 255.0, (b + more[2]) / 255.0, self.dark[3]];
+                }
+            }
+        }
         match (a.scheme, a.contrast) {
             (ColorScheme::Light, ColorSchemeContrast::Standard) => self.light,
             (ColorScheme::Dark, ColorSchemeContrast::Standard) => self.dark,
@@ -363,8 +383,7 @@ impl TruncationMode {
 pub struct Font {
     /// At the default text size.
     pub(crate) size: f64,
-    /// 0 for what the font itself says.
-    pub(crate) line_height: f64,
+    pub(crate) lines: Lines,
     pub(crate) weight: FontWeight,
     pub(crate) italic: bool,
     pub(crate) monospaced_digit: bool,
@@ -372,12 +391,12 @@ pub struct Font {
     pub(crate) width: FontWidth,
     /// The family or the full name of a font that is not one of the above.
     pub(crate) name: Option<&'static str>,
-    /// The sizes of a text style, from the smallest text size to the largest.
-    sizes: Option<&'static [u8; 12]>,
+    /// Those of a text style, which follow the user's text size.
+    sizes: Option<&'static Sizes>,
 }
-/// The line height that Apple gives to text of a size, in points.
-const fn leading(size: u8) -> f64 {
-    let extra = match size {
+/// What things that grow with text of a size go by, as UIFontMetrics does.
+fn leading(size: f64) -> f64 {
+    let extra = match size as u8 {
         ..=11 => 2,
         12 => 4,
         13..=21 => 5,
@@ -387,34 +406,34 @@ const fn leading(size: u8) -> f64 {
         47..=54 => 9,
         _ => 10,
     };
-    (size + extra) as f64
+    size + f64::from(extra)
 }
 impl Font {
-    pub const LARGE_TITLE: Font = Font::style(&[31, 32, 33, 34, 36, 38, 40, 44, 48, 52, 56, 60], FontWeight::REGULAR);
-    pub const TITLE: Font = Font::style(&[25, 26, 27, 28, 30, 32, 34, 38, 43, 48, 53, 58], FontWeight::REGULAR);
-    pub const TITLE2: Font = Font::style(&[19, 20, 21, 22, 24, 26, 28, 34, 39, 44, 50, 56], FontWeight::REGULAR);
-    pub const TITLE3: Font = Font::style(&[17, 18, 19, 20, 22, 24, 26, 31, 37, 43, 49, 55], FontWeight::REGULAR);
-    pub const HEADLINE: Font = Font::style(&[14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47, 53], FontWeight::SEMIBOLD);
-    pub const BODY: Font = Font::style(&[14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47, 53], FontWeight::REGULAR);
-    pub const CALLOUT: Font = Font::style(&[13, 14, 15, 16, 18, 20, 22, 26, 32, 38, 44, 51], FontWeight::REGULAR);
-    pub const SUBHEADLINE: Font = Font::style(&[12, 13, 14, 15, 17, 19, 21, 25, 30, 36, 42, 49], FontWeight::REGULAR);
-    pub const FOOTNOTE: Font = Font::style(&[12, 12, 12, 13, 15, 17, 19, 23, 27, 33, 38, 44], FontWeight::REGULAR);
-    pub const CAPTION: Font = Font::style(&[11, 11, 11, 12, 14, 16, 18, 22, 26, 32, 37, 43], FontWeight::REGULAR);
-    pub const CAPTION2: Font = Font::style(&[11, 11, 11, 11, 13, 15, 17, 20, 24, 29, 34, 40], FontWeight::REGULAR);
+    pub const LARGE_TITLE: Font = Font::style(&type_metrics::LARGE_TITLE, FontWeight::REGULAR);
+    pub const TITLE: Font = Font::style(&type_metrics::TITLE, FontWeight::REGULAR);
+    pub const TITLE2: Font = Font::style(&type_metrics::TITLE2, FontWeight::REGULAR);
+    pub const TITLE3: Font = Font::style(&type_metrics::TITLE3, FontWeight::REGULAR);
+    pub const HEADLINE: Font = Font::style(&type_metrics::BODY, FontWeight::SEMIBOLD);
+    pub const BODY: Font = Font::style(&type_metrics::BODY, FontWeight::REGULAR);
+    pub const CALLOUT: Font = Font::style(&type_metrics::CALLOUT, FontWeight::REGULAR);
+    pub const SUBHEADLINE: Font = Font::style(&type_metrics::SUBHEADLINE, FontWeight::REGULAR);
+    pub const FOOTNOTE: Font = Font::style(&type_metrics::FOOTNOTE, FontWeight::REGULAR);
+    pub const CAPTION: Font = Font::style(&type_metrics::CAPTION, FontWeight::REGULAR);
+    pub const CAPTION2: Font = Font::style(&type_metrics::CAPTION2, FontWeight::REGULAR);
 
-    const fn style(sizes: &'static [u8; 12], weight: FontWeight) -> Self {
-        let size = sizes[DynamicTypeSize::Large as usize];
-        Font { sizes: Some(sizes), weight, ..Font::plain(size as f64, leading(size)) }
+    const fn style(sizes: &'static Sizes, weight: FontWeight) -> Self {
+        let lines = sizes[DynamicTypeSize::Large as usize];
+        Font { sizes: Some(sizes), weight, ..Font::plain(lines.size, lines) }
     }
-    const fn plain(size: f64, line_height: f64) -> Self {
+    const fn plain(size: f64, lines: Lines) -> Self {
         let (design, width) = (FontDesign::Default, FontWidth::STANDARD);
-        Font { size, line_height, weight: FontWeight::REGULAR, italic: false, monospaced_digit: false, design, width, name: None, sizes: None }
+        Font { size, lines, weight: FontWeight::REGULAR, italic: false, monospaced_digit: false, design, width, name: None, sizes: None }
     }
     /// The usual font in a size of your own, which grows with the text size of the user:
     /// `.system(size: 17, weight: .bold)`.
     pub fn system(size: impl Into<f64>) -> Self {
         let size = size.into();
-        Font::plain(size, (size * 1.2).round())
+        Font::plain(size, Lines::of_system(size))
     }
     /// A font from the app's `resources/fonts`, or one the system has, by the
     /// name of its family or its own. It grows with the user's text size as
@@ -431,11 +450,11 @@ impl Font {
     }
     /// The same at one size only. In `ui!`: `.font(.custom("Pacifico", fixedSize: 24))`.
     pub fn custom_fixed(name: impl AsRef<str>, size: impl Into<f64>) -> Self {
-        Font { name: Some(known(name.as_ref())), ..Font::plain(size.into(), 0.0) }
+        Font { name: Some(known(name.as_ref())), ..Font::plain(size.into(), Lines::OF_THE_FONT) }
     }
     /// How much larger things next to text of this style are at a text size.
     pub(crate) fn growth(&self, size: DynamicTypeSize) -> f64 {
-        self.sizes.map_or(1.0, |sizes| leading(sizes[size as usize]) / leading(sizes[DynamicTypeSize::Large as usize]))
+        self.sizes.map_or(1.0, |sizes| leading(sizes[size as usize].size) / leading(sizes[DynamicTypeSize::Large as usize].size))
     }
     /// The font to draw with for a text size and weight.
     pub(crate) fn scaled(mut self, size: DynamicTypeSize, weight: LegibilityWeight) -> Self {
@@ -443,9 +462,9 @@ impl Font {
             let now = sizes[size as usize];
             if self.name.is_some() {
                 // By as much as lines of the style grow, like UIFontMetrics.
-                self.size *= leading(now) / leading(sizes[DynamicTypeSize::Large as usize]);
+                self.size *= leading(now.size) / leading(sizes[DynamicTypeSize::Large as usize].size);
             } else {
-                (self.size, self.line_height) = (f64::from(now), leading(now));
+                (self.size, self.lines) = (now.size, now);
             }
         }
         if weight == LegibilityWeight::Bold {
@@ -494,7 +513,7 @@ impl Font {
     /// The same font drawn larger or smaller.
     pub(crate) fn resized(mut self, factor: f64) -> Self {
         self.size *= factor;
-        self.line_height *= factor;
+        self.lines = self.lines.resized(factor);
         self
     }
 }
@@ -577,12 +596,18 @@ impl LayoutDirection {
 /// How large buttons and similar controls are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ControlSize {
+    /// The same as `Small` on iOS.
+    Mini,
     Small,
     #[default]
     Regular,
     Large,
+    /// The same as `Large` on iOS.
+    ExtraLarge,
 }
 impl ControlSize {
+    pub const MINI: Self = Self::Mini;
+    pub const EXTRA_LARGE: Self = Self::ExtraLarge;
     pub const SMALL: Self = Self::Small;
     pub const REGULAR: Self = Self::Regular;
     pub const LARGE: Self = Self::Large;
@@ -596,21 +621,22 @@ mod tests {
     fn text_styles_have_the_line_heights_of_ios() {
         let at = |font: Font, size| {
             let f = font.scaled(size, LegibilityWeight::Regular);
-            (f.size, f.line_height)
+            (f.size, (f.lines.height * 3.0).round())
         };
         use DynamicTypeSize::*;
-        // Apple's Human Interface Guidelines.
+        // SwiftUI on iOS 27.3, in pixels of a third of a point.
         for (font, sizes) in [
-            (Font::LARGE_TITLE, [(31., 38.), (34., 41.), (40., 48.), (44., 52.), (60., 70.)]),
-            (Font::TITLE, [(25., 31.), (28., 34.), (34., 41.), (38., 46.), (58., 68.)]),
-            (Font::TITLE2, [(19., 24.), (22., 28.), (28., 34.), (34., 41.), (56., 66.)]),
-            (Font::BODY, [(14., 19.), (17., 22.), (23., 29.), (28., 34.), (53., 62.)]),
-            (Font::SUBHEADLINE, [(12., 16.), (15., 20.), (21., 26.), (25., 31.), (49., 58.)]),
-            (Font::CAPTION2, [(11., 13.), (11., 13.), (17., 22.), (20., 25.), (40., 48.)]),
+            (Font::LARGE_TITLE, [(31., 117.), (34., 128.), (40., 151.), (44., 166.), (60., 226.)]),
+            (Font::TITLE, [(25., 101.), (28., 113.), (34., 137.), (38., 153.), (58., 232.)]),
+            (Font::TITLE2, [(19., 74.), (22., 85.), (28., 108.), (34., 131.), (56., 215.)]),
+            (Font::BODY, [(14., 56.), (17., 67.), (23., 91.), (28., 110.), (53., 207.)]),
+            (Font::SUBHEADLINE, [(12., 48.), (15., 60.), (21., 83.), (25., 99.), (49., 193.)]),
+            (Font::CAPTION2, [(11., 46.), (11., 46.), (17., 72.), (20., 84.), (40., 166.)]),
         ] {
             assert_eq!([XSmall, Large, XxxLarge, Accessibility1, Accessibility5].map(|s| at(font, s)), sizes);
         }
-        assert_eq!(at(Font::system(20), Accessibility5), (20., 24.));
+        assert_eq!(at(Font::system(20), Accessibility5), (20., 72.));
+        assert_eq!(at(Font::system(17), Large), (17., 61.));
         // UIFontMetrics on iOS 27.3, which rounds to pixels.
         for (size, style, expected) in
             [(Accessibility1, Font::BODY, 30.91), (Accessibility5, Font::BODY, 56.36), (Accessibility1, Font::TITLE, 27.06), (XSmall, Font::BODY, 17.27)]

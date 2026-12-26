@@ -208,8 +208,13 @@ impl<V: View> AccessibilityExt for V {}
 pub(crate) struct ButtonEl {
     pub gesture: Gesture,
     pub disabled: bool,
+    /// It changes nothing.
+    pub cancels: bool,
 }
 impl Element for ButtonEl {
+    fn dialog_part(&self) -> DialogPart {
+        if self.cancels { DialogPart::Cancel } else { DialogPart::Other }
+    }
     fn gesture(&self, _: &Node) -> Option<Gesture> {
         Some(self.gesture.clone())
     }
@@ -266,6 +271,9 @@ impl Element for LabeledEl {
 /// Takes no space and shows nothing, but is still read.
 pub(crate) struct Unseen;
 impl Element for Unseen {
+    fn is_unseen(&self) -> bool {
+        true
+    }
     fn measure(&self, _: &Node, _: Proposal, _: &mut LayoutCx) -> Size {
         Size::ZERO
     }

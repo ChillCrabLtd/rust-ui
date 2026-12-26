@@ -333,8 +333,8 @@ impl TextSystem {
 
     /// The height of a line in this font.
     pub(crate) fn line_height(&mut self, font: Font) -> f64 {
-        if font.line_height > 0.0 {
-            return font.line_height;
+        if font.lines.height > 0.0 {
+            return font.lines.height;
         }
         self.layout(&[ShapedSpan::new("x".into(), font)], None, &Paragraph::new(1, TextAlignment::Leading)).size.height
     }
@@ -342,13 +342,16 @@ impl TextSystem {
     pub(crate) fn baseline(&mut self, font: Font) -> f64 {
         self.layout(&[ShapedSpan::new("x".into(), font)], None, &Paragraph::new(1, TextAlignment::Leading)).first_baseline
     }
-    pub(crate) fn tallest_line(&mut self, spans: &[ShapedSpan]) -> f64 {
-        spans.iter().map(|s| self.line_height(s.font)).fold(1.0, f64::max)
+    /// The height of one line, and what every other line adds to it.
+    pub(crate) fn line_steps(&mut self, font: Font, spacing: f64) -> (f64, f64) {
+        let height = self.line_height(font);
+        (height, font.lines.pitch.max(height * f64::from(font.lines.height == 0.0)).max(height + spacing))
     }
     /// The largest number of lines that fit `height`, at least one.
     pub(crate) fn lines_fitting(&mut self, spans: &[ShapedSpan], height: f64, spacing: f64) -> usize {
-        let line = self.tallest_line(spans) + spacing;
-        (((height + spacing) / line + 0.01).floor() as usize).max(1)
+        let steps = spans.iter().map(|s| self.line_steps(s.font, spacing));
+        let (first, more) = steps.fold((1.0, 1.0), |a, b| (f64::max(a.0, b.0), f64::max(a.1, b.1)));
+        1 + ((height - first) / more + 0.01).floor().max(0.0) as usize
     }
 
     fn shape(&mut self, spans: &[ShapedSpan], width: Option<f64>, p: &Paragraph) -> TextLayout {
@@ -358,7 +361,7 @@ impl TextSystem {
         if is_cut {
             layout = self.truncate(spans, &layout, width, p);
         }
-        finish(layout, width, p, is_cut)
+        finish(layout, spans, width, p, is_cut)
     }
 
     /// Apple's italic file does not say that it is one, only that it leans, and
@@ -405,8 +408,9 @@ impl TextSystem {
     fn break_lines(&mut self, spans: &[(usize, ShapedSpan)], width: Option<f64>, p: &Paragraph) -> Layout<usize> {
         let text: String = spans.iter().map(|s| s.1.text.as_str()).collect();
         let families: Vec<_> = spans.iter().map(|s| self.families(&s.1.font)).collect();
-        let line = |f: &Font| match f.line_height + p.line_spacing {
-            _ if f.line_height > 0.0 => LineHeight::Absolute((f.line_height + p.line_spacing) as f32),
+        let line = |f: &Font| match f.lines {
+            // What the app adds is not added to what is there anyway.
+            l if l.height > 0.0 => LineHeight::Absolute(l.pitch.max(l.height + p.line_spacing) as f32),
             _ => LineHeight::FontSizeRelative(0.0),
         };
         // Without lines of their own, custom fonts have to be asked first.
@@ -536,9 +540,35 @@ impl TextSystem {
     }
 }
 
-fn finish(layout: Layout<usize>, width: Option<f64>, p: &Paragraph, is_cut: bool) -> TextLayout {
+/// How far above the baseline of a line its text starts, and how far below it ends,
+/// if the font does not decide that itself.
+fn reach(line: &parley::Line<'_, usize>, spans: &[ShapedSpan]) -> Option<(f64, f64)> {
+    let on_line = line.items().map(|item| match item {
+        PositionedLayoutItem::GlyphRun(run) => run.style().brush,
+        PositionedLayoutItem::InlineBox(b) => b.id as usize,
+    });
+    let on_line: Vec<&ShapedSpan> = on_line.filter_map(|i| spans.get(i)).collect();
+    let on_line = if on_line.is_empty() { spans.iter().take(1).collect() } else { on_line };
+    let tallest = on_line.iter().map(|s| s.font.lines).max_by(|a, b| a.height.total_cmp(&b.height)).filter(|l| l.height > 0.0)?;
+    let (mut above, mut below) = (tallest.base, tallest.height - tallest.base);
+    for s in on_line {
+        let (up, down) = s.picture.map_or((s.font.lines.base, s.font.lines.height - s.font.lines.base), |(size, base)| (base, size.height - base));
+        above = above.max(up + s.raise);
+        below = below.max(down - s.raise);
+    }
+    Some((above, below))
+}
+
+fn finish(layout: Layout<usize>, spans: &[ShapedSpan], width: Option<f64>, p: &Paragraph, is_cut: bool) -> TextLayout {
     let content = layout.width() as f64;
-    let raised = p.line_spacing / 2.0;
+    let (first, last) = (layout.lines().next(), layout.lines().last());
+    let ends = first.zip(last).and_then(|(a, b)| {
+        let (above, below) = (reach(&a, spans)?.0, reach(&b, spans)?.1);
+        let [a, b] = [a, b].map(|l| f64::from(l.metrics().baseline));
+        Some((a - above, above + below + (b - a)))
+    });
+    // How much further down everything is in `layout`, and how high the text is.
+    let (raised, height) = ends.unwrap_or((p.line_spacing / 2.0, layout.height() as f64 - p.line_spacing));
     // Rounded up so that proposing the reported width back never rewraps.
     let w = (content * 8.0).ceil() / 8.0;
     let w = width.map_or(w, |max| w.min(max.max(content)));
@@ -555,7 +585,7 @@ fn finish(layout: Layout<usize>, width: Option<f64>, p: &Paragraph, is_cut: bool
         let broken = line.break_reason() != parley::BreakReason::None && !range.is_empty();
         let range = range.start..range.end - usize::from(broken);
         let bottom = line.metrics().block_max_coord as f64 - raised;
-        let edges = (lines.last().map_or(0.0, |l| l.bottom), bottom - raised);
+        let edges = (lines.last().map_or(0.0, |l| l.bottom), bottom.min(height));
         lines.push(Line { bottom, shift, range });
         for item in line.items() {
             let run = match item {
@@ -580,7 +610,7 @@ fn finish(layout: Layout<usize>, width: Option<f64>, p: &Paragraph, is_cut: bool
             }));
         }
     }
-    let size = Size::new(w, layout.height() as f64 - 2.0 * raised);
+    let size = Size::new(w, height);
     let (first_baseline, last_baseline) = (layout.first_baseline().unwrap_or(0.0) as f64 - raised, layout.last_baseline().unwrap_or(0.0) as f64 - raised);
     TextLayout { size, runs, pictures, first_baseline, last_baseline, layout, lines, raised, is_cut }
 }

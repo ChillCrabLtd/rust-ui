@@ -271,27 +271,33 @@ primitive!([] GaugeParts, |this, cx| {
         }
         GaugeStyle::Automatic | GaugeStyle::LinearCapacity => {
             let bar = HStack((ends.0, mark(Mark::Bar(16.0), cx.env.tint), ends.1)).spacing(8.0);
-            VStack((label, bar, current)).spacing(10.0).build(cx);
+            VStack((label, bar, current)).build(cx);
         }
         GaugeStyle::AccessoryLinearCapacity => {
-            let bar = HStack((ends.0, mark(Mark::Bar(6.0), cx.env.tint), ends.1)).spacing(8.0);
-            VStack((label, bar, current.map(|c| c.font(Font::FOOTNOTE)))).alignment(HorizontalAlignment::LEADING).spacing(6.0).build(cx);
+            // Looks like progress.
+            let bar = HStack((ends.0, ProgressView(value).accessibility_hidden(true), ends.1)).spacing(8.0);
+            let current = current.map(|c| c.font(Font::CAPTION).colored(Color::SECONDARY));
+            VStack((label, bar, current)).alignment(HorizontalAlignment::LEADING).spacing(4.0).build(cx);
         }
         GaugeStyle::AccessoryLinear => {
-            let line = HStack((semibold(ends.0), mark(Mark::Line, accent), semibold(ends.1))).spacing(8.0);
-            line.overlay(ZStack((label, current)).element(Unseen)).build(cx);
+            // The value is where the start would be, if that says nothing.
+            let (shown, spoken) = if ends.0.is_some() { (ends.0, current) } else { (quiet(current.clone()), current) };
+            let line = HStack((semibold(shown), mark(Mark::Line, accent), semibold(ends.1))).spacing(8.0);
+            // Only the line counts for its height.
+            line.overlay(ZStack((label, spoken)).element(Unseen)).frame(Frame::new().height(8)).build(cx);
         }
         style => {
             let open = style == GaugeStyle::AccessoryCircular;
             let number = current.map(|c| c.font(Font::system(24).weight(FontWeight::MEDIUM)).line_limit(1).offset(0, if open { -1 } else { 0 }));
-            // The opening at the bottom has room for the label or for both ends.
+            // The opening at the bottom has room for the label, or for both ends.
+            let sweep = if ends.0.is_some() || ends.1.is_some() { 240.0 } else { 270.0 };
             let below = if ends.0.is_some() || ends.1.is_some() {
-                AnyView::new(HStack((ends.0, ends.1)).spacing(6.0))
+                AnyView::new(HStack((ends.0, Spacer().min_length(4), ends.1)).spacing(0.0).frame(Frame::new().width(36)))
             } else {
                 AnyView::new(label.clone().accessibility_hidden(true))
             };
-            let below = open.then(|| below.font(Font::system(11).weight(FontWeight::MEDIUM)).line_limit(1).offset(0, 1));
-            let ring = mark(if open { Mark::OpenRing } else { Mark::Ring }, accent);
+            let below = open.then(|| below.font(Font::system(11).weight(FontWeight::MEDIUM)).line_limit(1).offset(0, -2.33));
+            let ring = mark(if open { Mark::OpenRing(sweep) } else { Mark::Ring }, accent);
             let ring = ring.overlay(ZStack(label).element(Unseen));
             ring.overlay(number).overlay_aligned(Alignment::BOTTOM, below).frame(Frame::new().width(58).height(58)).build(cx);
         }
@@ -302,7 +308,8 @@ enum Mark {
     Bar(f64),
     Line,
     Ring,
-    OpenRing,
+    /// How many degrees of it are there.
+    OpenRing(f64),
 }
 #[derive(Clone)]
 struct GaugeMark {
@@ -326,7 +333,7 @@ impl Element for GaugeEl {
         let width = p.width.unwrap_or(200.0);
         match self.kind {
             Mark::Bar(height) => Size::new(width, height),
-            Mark::Line => Size::new(width, 16.0),
+            Mark::Line => Size::new(width, 8.0),
             _ => Size::new(58.0, 58.0),
         }
     }
@@ -357,7 +364,7 @@ impl Element for GaugeEl {
                 cx.pop();
                 cx.fill(kurbo::Circle::new((x, size.height / 2.0), h / 2.0).to_path(0.05), solid(self.color));
             }
-            Mark::Ring | Mark::OpenRing => {
+            Mark::Ring | Mark::OpenRing(_) => {
                 let (width, center) = (5.5, Point::new(size.width / 2.0, size.height / 2.0));
                 let radius = size.width.min(size.height) / 2.0 - width / 2.0;
                 let arc = |from: f64, sweep: f64| {
@@ -369,7 +376,8 @@ impl Element for GaugeEl {
                     cx.fill(arc(0.0, 360.0), solid(self.track));
                     return cx.fill(arc(-90.0, (360.0 * value).max(0.01)), solid(self.color));
                 }
-                let (start, sweep) = (135.0, 270.0);
+                let sweep = if let Mark::OpenRing(sweep) = self.kind { sweep } else { 360.0 };
+                let start = 270.0 - sweep / 2.0;
                 let at = (start + sweep * value).to_radians();
                 let dot = center + Vec2::new(at.cos(), at.sin()) * radius;
                 let mut hole = cx.bounds().inflate(4.0, 4.0).to_path(0.1);

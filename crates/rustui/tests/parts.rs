@@ -461,7 +461,7 @@ fn choosing_in_a_submenu_closes_all_menus() {
     assert!(panes[0].width() < menu.width(), "the menu steps back");
     assert_eq!(chosen.get(), 0);
     // A title, a line and two rows.
-    assert!((panes[1].height() - (10.0 + 42.0 + 22.0 + 84.0 + 10.0)).abs() < 0.1);
+    assert!((panes[1].height() - (10.0 + 42.0 + 21.0 + 84.0 + 10.0)).abs() < 0.1);
     app.tap(panes[1].center().x, panes[1].y1 - 31.0);
     assert_eq!(chosen.get(), 2);
     assert!(glass(&mut app).is_empty());

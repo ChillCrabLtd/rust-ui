@@ -534,8 +534,9 @@ impl Element for TextEl {
     fn measure(&self, _: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let mut size = self.layout(p, cx.text).size;
         if self.min_lines > 1 {
-            let (line, lines, spacing) = (cx.text.tallest_line(&self.words.spans), self.min_lines as f64, self.paragraph.line_spacing);
-            size.height = size.height.max(line * lines + spacing * (lines - 1.0));
+            let steps = self.words.spans.iter().map(|s| cx.text.line_steps(s.font, self.paragraph.line_spacing));
+            let (line, more) = steps.fold((0.0, 0.0), |a, b| (f64::max(a.0, b.0), f64::max(a.1, b.1)));
+            size.height = size.height.max(line + more * (self.min_lines as f64 - 1.0));
         }
         size
     }
@@ -550,6 +551,9 @@ impl Element for TextEl {
     }
     fn is_text(&self) -> bool {
         true
+    }
+    fn rim(&self, _: &Node, _: bool) -> Rim {
+        Rim::of_text(self.words.spans.iter().map(|s| s.font.lines))
     }
     fn animatable(&self, out: &mut Vec<f64>) {
         out.extend(self.looks.iter().flat_map(|s| s.color).map(f64::from));

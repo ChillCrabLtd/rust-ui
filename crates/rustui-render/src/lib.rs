@@ -18,7 +18,7 @@ use rustui_core::accessibility::AccessibilitySettings;
 use rustui_core::geometry::{Affine, BezPath, Insets, KurboShape, Rect, Size};
 use rustui_core::host::Host;
 use rustui_core::resource::Locale;
-use rustui_core::scene::{DrawOp, Effect, Lens, Scene};
+use rustui_core::scene::{DrawOp, Effect, Lens, Scene, all_bounds, bounds};
 use rustui_core::style::ColorScheme;
 use rustui_core::view::View;
 use std::cell::RefCell;
@@ -492,69 +492,6 @@ fn looking_back(m: &[f64; 9], scale: f64) -> [[f32; 4]; 3] {
         (inverse[i][j] * sign * to_points * to_pixels) as f32
     };
     std::array::from_fn(|i| [v(i, 0), v(i, 1), v(i, 2), 0.0])
-}
-
-fn all_bounds(ops: &[DrawOp]) -> Rect {
-    // What a clip leaves of what is in it.
-    let mut clips: Vec<Rect> = Vec::new();
-    let mut all: Option<Rect> = None;
-    let whole = Rect::new(-1e6, -1e6, 1e6, 1e6);
-    for op in ops {
-        let clip = clips.last().copied().unwrap_or(whole);
-        match op {
-            DrawOp::PushClip { path, transform } => clips.push(clip.intersect(transform.transform_rect_bbox(path.control_box()))),
-            DrawOp::PushOpacity(_) => clips.push(clip),
-            DrawOp::Pop => _ = clips.pop(),
-            op => {
-                let r = bounds(op).intersect(clip);
-                if r.area() > 0.0 {
-                    all = Some(all.map_or(r, |a| a.union(r)));
-                }
-            }
-        }
-    }
-    all.unwrap_or_default()
-}
-/// The area that something is drawn in, in points.
-fn bounds(op: &DrawOp) -> Rect {
-    match op {
-        DrawOp::Fill { path, transform, .. } | DrawOp::Material { path, transform, .. } => transform.transform_rect_bbox(path.control_box()),
-        DrawOp::FillRect { rect, transform, .. } | DrawOp::Image { rect, transform, .. } | DrawOp::ScrollEdge { rect, transform, .. } => {
-            transform.transform_rect_bbox(*rect)
-        }
-        // Corners and square ends reach further than half the width.
-        DrawOp::Stroke { path, style, transform, .. } => transform.transform_rect_bbox(path.control_box().inflate(style.width * 2.0, style.width * 2.0)),
-        DrawOp::Glyphs { run, transform, .. } => {
-            let size = f64::from(run.size);
-            let spots = run.glyphs.iter().map(|g| Rect::new(g.x.into(), g.y.into(), g.x.into(), g.y.into()));
-            let line = spots.reduce(|a, b| a.union(b)).unwrap_or_default();
-            transform.transform_rect_bbox(Rect::new(line.x0 - size * 0.3, line.y0 - size, line.x1 + size * 1.3, line.y1 + size * 0.4))
-        }
-        DrawOp::Shadow { rect, blur, transform, .. } => transform.transform_rect_bbox(rect.inflate(*blur * 1.5, *blur * 1.5)),
-        DrawOp::Glass(layer) => layer.bounds(),
-        DrawOp::Lens { lens, .. } => lens.bounds(),
-        DrawOp::Native { size, transform, .. } => transform.transform_rect_bbox(size.to_rect()),
-        DrawOp::Texture { area, .. } => *area,
-        DrawOp::Group { effect, content } => {
-            let r = all_bounds(content);
-            match effect {
-                Effect::Isolate | Effect::Blend(_) | Effect::Color(_) => r,
-                Effect::Blur(blur) => r.inflate(blur * 3.0, blur * 3.0),
-                Effect::Shadow { blur, offset, .. } => r.union((r + *offset).inflate(blur * 3.0, blur * 3.0)),
-                Effect::Mask(mask) => r.intersect(all_bounds(mask)),
-                Effect::Project(m) => {
-                    let corners = [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)].map(|(x, y)| {
-                        // Behind the eye it goes on for ever.
-                        let w = (m[6] * x + m[7] * y + m[8]).max(1e-3);
-                        ((m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w)
-                    });
-                    let first = Rect::from_points(corners[0], corners[1]);
-                    first.union(Rect::from_points(corners[2], corners[3]))
-                }
-            }
-        }
-        DrawOp::PushClip { .. } | DrawOp::PushOpacity(_) | DrawOp::Pop => Rect::ZERO,
-    }
 }
 
 /// Whether a font stores its glyphs as pictures, as Apple's and Android's

@@ -980,8 +980,8 @@ impl Element for ScrollEl {
         true
     }
     /// What has scrolled out of the frame can be touched as long as it is seen.
-    fn hit_area(&self, n: &Node) -> Rect {
-        self.area(n.frame.size(), n.rtl)
+    fn reaches(&self, n: &Node, at: Point) -> bool {
+        self.area(n.frame.size(), n.rtl).contains(at)
     }
     fn gesture(&self, n: &Node) -> Option<Gesture> {
         if self.extras.disabled || self.passive && self.state.max.get() <= 0.0 {
@@ -1004,7 +1004,7 @@ impl Element for ScrollEl {
         Some(Gesture {
             drag: Some(Drag {
                 axis: self.sideways.is_none().then_some(axis),
-                min_distance: 10.0,
+                min_distance: SLACK,
                 leading_edge: None,
                 accepts: closing,
                 in_window: false,
@@ -1018,7 +1018,9 @@ impl Element for ScrollEl {
                     if dismiss {
                         set_focus(None);
                     }
+                    // As on iOS, what the finger does until this is a drag is lost.
                     let by = pick(v.translation);
+                    let by = by - by.clamp(-SLACK, SLACK);
                     if lifts.get().is_none() {
                         lifts.set(Some(a.offset.get() <= 0.0 && sheet.as_ref().is_some_and(|s| s.takes(by))));
                     }
@@ -1026,7 +1028,8 @@ impl Element for ScrollEl {
                         return s.drag(by);
                     }
                     a.drag(by);
-                    across_drag.iter().for_each(|s| s.drag(v.translation.x * side));
+                    let by = v.translation.x * side;
+                    across_drag.iter().for_each(|s| s.drag(by - by.clamp(-SLACK, SLACK)));
                     if let Some(refresh) = &refresh
                         && a.refreshing.get().is_none()
                         && a.offset.get() <= -PULL
@@ -1054,6 +1057,11 @@ impl Element for ScrollEl {
         })
     }
 }
+/// How far a finger moves before something scrolls.
+const SLACK: f64 = 10.0;
+/// The part of the edge of the screen that its round corner takes.
+const SCREEN_CORNER: f64 = 62.0;
+const DUO_CORNER: f64 = 59.0;
 impl ScrollEl {
     fn paint_indicator(&self, s: &ScrollState, axis: Axis, rtl: bool, cx: &mut PaintCx) {
         let (max, view, offset) = (s.max.get(), s.viewport.get(), s.offset.get());
@@ -1068,11 +1076,27 @@ impl ScrollEl {
         }
         let alpha = (if s.grabbed.get().is_some() { 1.0 } else { ((1.0 - idle) / 0.3).min(1.0) }) as f32 * 0.35;
         let past = (-offset).max(offset - max).max(0.0);
-        let track = view - 6.0;
-        let length = (track * view / (view + max) - past).max(8.0_f64).max(if past > 0.0 { 8.0 } else { 36.0 });
-        let at = 3.0 + (track - length) * (offset / max).clamp(0.0, 1.0);
+        // As measured, it is at the edge of the screen, whose round corner it leaves
+        // out, and also what is behind the bars counts as seen.
+        let o = self.laid.get().2;
+        let (before, after) = s.insets.get();
+        let corner = match () {
+            _ if after < 20.0 => 0.0,
+            // The iPhone Duo has the same space beside the page.
+            _ if o.x1 >= 60.0 => DUO_CORNER,
+            _ => SCREEN_CORNER,
+        };
+        // A large title scrolls away, so it is not in the way.
+        let title = s.snap.get();
+        let track = view + title - 6.0 - (corner - after).max(0.0);
+        let (seen, all) = (view + before + after, view + max + before + after);
+        let length = (track * seen / all - past).max(if past > 0.0 { 8.0 } else { 36.0 });
+        let at = 3.0 - title + (track - length) * (offset / max).clamp(0.0, 1.0);
         let r = match axis {
-            Axis::Vertical => Rect::new(cx.size.width - 6.0, at, cx.size.width - 3.0, at + length),
+            Axis::Vertical => {
+                let edge = cx.size.width + o.x1;
+                Rect::new(edge - 6.0, at, edge - 3.0, at + length)
+            }
             Axis::Horizontal => Rect::new(at, cx.size.height - 6.0, at + length, cx.size.height - 3.0),
         };
         let r = if rtl { Rect::new(cx.size.width - r.x1, r.y0, cx.size.width - r.x0, r.y1) } else { r };
