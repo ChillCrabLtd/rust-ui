@@ -273,7 +273,7 @@ fn read_moment(text: &str, date: DateStyle, time: TimeStyle, locale: &Locale) ->
     Some(at)
 }
 
-/// A value that a text field can edit: a number, a [`Date`], or an `Option` of
+/// A value that a text field can edit: a number, a [`struct@Date`], or an `Option` of
 /// one, which is `None` while the field is empty.
 pub trait FormattedValue: Clone + 'static {
     #[doc(hidden)]
@@ -332,15 +332,18 @@ impl<T: FormattedValue> FormattedValue for Option<T> {
 
 /// What [`FormatStyle::fraction_length`] accepts.
 pub trait IntoFractionLength {
+    /// The least and the most digits.
     fn into_length(self) -> (u8, u8);
 }
 impl IntoFractionLength for i32 {
+    /// The least and the most digits.
     fn into_length(self) -> (u8, u8) {
         let n = self.clamp(0, 20) as u8;
         (n, n)
     }
 }
 impl IntoFractionLength for RangeInclusive<i32> {
+    /// The least and the most digits.
     fn into_length(self) -> (u8, u8) {
         let (from, to) = self.into_inner();
         (from.clamp(0, 20) as u8, to.clamp(from.max(0), 20) as u8)
@@ -395,6 +398,7 @@ impl<T: Into<FormatInput> + Clone> From<Binding<T>> for FormatInput {
 /// Writes a value for wherever text goes, in the language that is used there:
 /// `.accessibilityValue(price.formatted(FormatStyle::currency("EUR")))`.
 pub trait Formatted: Into<FormatInput> {
+    /// This value as text: `price.formatted(FormatStyle::currency("EUR"))`.
     fn formatted(self, style: FormatStyle) -> LocalizedStringResource {
         LocalizedStringResource::formatted(self, style)
     }

@@ -31,6 +31,7 @@ pub struct PlottableValue {
     value: PlotValue,
 }
 impl PlottableValue {
+    /// `.value("Day", sale.day)`: what the number is called, and the number.
     pub fn value(label: impl Into<LocalizedStringResource>, value: impl Plottable) -> Self {
         PlottableValue { label: label.into(), value: value.plot() }
     }
@@ -60,8 +61,9 @@ impl PlotValue {
     }
 }
 /// What charts can show, and give back when a part of one is selected: numbers,
-/// [`Date`]s and names.
+/// [`struct@Date`]s and names.
 pub trait Plottable: Sized {
+    /// A number, a word or a day.
     fn plot(self) -> PlotValue;
     /// `None` if it is not such a value.
     fn read(value: &PlotValue) -> Option<Self>;
@@ -79,6 +81,7 @@ macro_rules! plottable_numbers {
 plottable_numbers!(f64::round; i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
 plottable_numbers!(f64::from; f32, f64);
 impl Plottable for Date {
+    /// A number, a word or a day.
     fn plot(self) -> PlotValue {
         PlotValue::Moment(self)
     }
@@ -87,6 +90,7 @@ impl Plottable for Date {
     }
 }
 impl Plottable for String {
+    /// A number, a word or a day.
     fn plot(self) -> PlotValue {
         PlotValue::Name(self)
     }
@@ -95,6 +99,7 @@ impl Plottable for String {
     }
 }
 impl Plottable for &str {
+    /// A number, a word or a day.
     fn plot(self) -> PlotValue {
         PlotValue::Name(self.into())
     }
@@ -188,9 +193,11 @@ pub enum MarkDimension {
     Ratio(f64),
 }
 impl MarkDimension {
+    /// In points.
     pub fn fixed(points: impl Into<f64>) -> Self {
         Self::Fixed(points.into())
     }
+    /// As a share of the room, from 0 to 1.
     pub fn ratio(part: impl Into<f64>) -> Self {
         Self::Ratio(part.into())
     }
@@ -207,7 +214,7 @@ impl<T: Into<f64>> From<T> for MarkDimension {
     }
 }
 
-/// A piece of data in a [`Chart`]. In `ui!`:
+/// A piece of data in a [`struct@Chart`]. In `ui!`:
 /// `BarMark(x: .value("Day", s.day), y: .value("Cups", s.cups)).foregroundStyle(.teal)`.
 #[derive(Clone)]
 pub struct ChartMark {
@@ -257,6 +264,7 @@ marks! {
     LineMark Line;
     /// A point of the edge of an area above zero, or above the areas before it.
     AreaMark Area;
+    /// A dot, or another symbol.
     PointMark Point;
     /// A line across the chart, or from one value to another.
     RuleMark Rule;
@@ -298,12 +306,19 @@ impl ChartMark {
         }
     }
     values! {
+        /// Where it is across: `x: .value("Day", s.day)` in `ui!`.
         x x;
+        /// How high it is: `y: .value("Cups", s.cups)` in `ui!`.
         y y;
+        /// Where it starts, for a bar or a line from one value to another.
         x_start x;
+        /// Where it ends.
         x_end x_end;
+        /// Where it starts, for a bar or an area from one value to another.
         y_start y;
+        /// Where it ends.
         y_end y_end;
+        /// How large a sector is, compared with the others.
         angle angle;
         /// Which line a point belongs to, without giving the line a colour.
         series series;
@@ -315,6 +330,7 @@ impl ChartMark {
         /// Puts bars beside each other instead of on top.
         position_by position_by;
     }
+    /// The colour of the mark.
     pub fn foreground_style(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
@@ -324,18 +340,22 @@ impl ChartMark {
         self.symbol = Some(symbol);
         self
     }
+    /// How much of the mark is seen.
     pub fn opacity(mut self, opacity: impl Into<f64>) -> Self {
         self.opacity = opacity.into();
         self
     }
+    /// Rounds the corners of a bar or a sector.
     pub fn corner_radius(mut self, radius: impl Into<f64>) -> Self {
         self.corner_radius = Some(radius.into());
         self
     }
+    /// How the line is drawn: `.lineStyle(StrokeStyle(lineWidth: 3, dash: [6, 4]))`.
     pub fn line_style(mut self, style: StrokeStyle) -> Self {
         self.line = Some(style);
         self
     }
+    /// How the line goes from point to point.
     pub fn interpolation_method(mut self, method: InterpolationMethod) -> Self {
         self.interpolation = method;
         self
@@ -356,6 +376,7 @@ impl ChartMark {
         self.radii.0 = radius.into();
         self
     }
+    /// How far a sector reaches.
     pub fn outer_radius(mut self, radius: impl Into<MarkDimension>) -> Self {
         self.radii.1 = radius.into();
         self
@@ -563,6 +584,8 @@ fn moments(a: f64, b: f64, locale: &Locale) -> Vec<(f64, String)> {
 pub struct Chart<C> {
     marks: C,
 }
+/// In `ui!`: `Chart(sales) { |s| BarMark(x: .value("Day", s.day), y: .value("Cups",
+/// s.cups)) }`, or marks of any kind in braces.
 #[allow(non_snake_case)]
 pub fn Chart<C: View>(marks: C) -> Chart<C> {
     Chart { marks }

@@ -34,6 +34,7 @@ impl View for PartsTour {
                 }
                 Section("Scrolling and layout") {
                     NavigationLink("Scroll to a row") { ScrollTo() }
+                    NavigationLink("Starting at the end") { Newest() }
                     NavigationLink("Pages and cards") { Paging() }
                     NavigationLink("Grids") { Grids() }
                     NavigationLink("A layout of your own") { Layouts() }
@@ -172,7 +173,7 @@ impl View for Selecting {
                     }
                 }
             }
-            .background(.groupedBackground)
+            .background(.systemGroupedBackground)
             .navigationTitle("Select rows")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { if !self.single.get() { EditButton() } }
@@ -720,7 +721,7 @@ impl View for Styles {
         let stacked = LabelStyle::custom(|c| ui! { VStack(spacing: 4) { c.icon.font(.title) c.title.font(.caption) } });
         let dots = ProgressViewStyle::custom(|c| {
             let done = (c.fraction_completed.unwrap_or(0.0) * 10.0).round() as i32;
-            ui! { HStack(spacing: 6) { for i in 0..10 { Circle().fill(if i < done { .purple } else { .fill }).frame(width: 14, height: 14) } } }
+            ui! { HStack(spacing: 6) { for i in 0..10 { Circle().fill(if i < done { .purple } else { .systemFill }).frame(width: 14, height: 14) } } }
         });
         ui! {
             Form {
@@ -784,6 +785,81 @@ impl View for ScrollTo {
             .navigationTitle("At the top: {self.top.get().unwrap_or(0)}")
             .navigationBarTitleDisplayMode(.inline)
         }
+    }
+}
+
+/// Lines that start at the newest one and stay there while more are added.
+#[view]
+struct Newest {
+    #[state((1..=30).collect())]
+    lines: Vec<u32>,
+    #[state]
+    marked: Option<u32>,
+    #[state(true)]
+    scrolls: bool,
+    #[state(true)]
+    indicators: bool,
+}
+
+impl View for Newest {
+    fn body(self) -> impl View {
+        ui! {
+            VStack(spacing: 0) {
+                VStack(spacing: 10) {
+                    Toggle("It scrolls", isOn: $scrolls)
+                    Toggle("It shows how far", isOn: $indicators)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                Divider()
+                if self.lines.get().is_empty() {
+                    ContentUnavailableView {
+                        Label("No lines", systemImage: "message")
+                    } description: {
+                        Text("Lines that you add show up here.")
+                    } actions: {
+                        Button("Add a line") { self.add() }.buttonStyle(.borderedProminent)
+                    }
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(self.lines.get(), id: |n| *n) { |n|
+                                HStack {
+                                    Text("Line {n}")
+                                    Spacer()
+                                    if self.marked.get() == Some(n) { Image(systemName: "checkmark").foregroundStyle(Color(red: 0.95, green: 0.45, blue: 0.1)) }
+                                }
+                                .padding(.horizontal, 20)
+                                .frame(height: 48)
+                                // The room between the two can be tapped as well.
+                                .contentShape(Rectangle())
+                                .onTapGesture { self.marked = Some(n) }
+                                .accessibilityAddTraits(.isButton)
+                            }
+                        }
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .scrollDisabled(!self.scrolls.get())
+                    .scrollIndicators(if self.indicators.get() { .automatic } else { .hidden })
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                HStack {
+                    Button(role: .destructive) { withAnimation { self.lines.update(|l| l.clear()) } } label: { Text("Remove all").frame(minHeight: 44) }
+                    Spacer()
+                    Button { self.add() } label: { Text("Add a line").frame(minHeight: 44) }
+                }
+                .buttonStyle(.borderless)
+                .padding(.horizontal, 20)
+            }
+            .navigationTitle("Starting at the end")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+impl Newest {
+    fn add(&self) {
+        with_animation(Animation::SMOOTH, || self.lines.update(|l| l.push(l.last().map_or(1, |n| n + 1))));
     }
 }
 
@@ -864,7 +940,7 @@ impl View for Grids {
                         Image(systemName: "info.circle")
                     }
                     .frame(width: self.width.get(), height: 40)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(.tertiaryFill))
+                    .background(RoundedRectangle(cornerRadius: 10).fill(.tertiarySystemFill))
                     Slider(value: $width, in: 30.0..=340.0) { Text("Width") }
                 }
             }

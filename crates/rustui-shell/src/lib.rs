@@ -550,7 +550,7 @@ impl ApplicationHandler for App {
     }
 
     fn memory_warning(&mut self, _: &ActiveEventLoop) {
-        rustui_core::views::forget_unused_images();
+        rustui_core::host::forget_what_can_be_made_again();
     }
 
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {}

@@ -61,6 +61,7 @@ pub struct DatePicker {
     limits: (Date, Date),
     components: DatePickerComponents,
 }
+/// In `ui!`: `DatePicker("Day", selection: $day, displayedComponents: [.date])`.
 #[allow(non_snake_case)]
 pub fn DatePicker(title: impl Into<LocalizedStringResource>, selection: impl Into<Binding<Date>>) -> DatePicker {
     let limits = (Date(1, 1, 1), Date(9999, 12, 31).at(23, 59));
@@ -77,6 +78,7 @@ impl DatePicker {
         }
         self
     }
+    /// Only the day, only the time, or both.
     pub fn displayed_components(mut self, components: impl Into<DatePickerComponents>) -> Self {
         self.components = components.into();
         self
@@ -137,7 +139,7 @@ component!([] Pill, |this, cx| {
         _ => Color::PRIMARY,
     };
     let label = Text(text).font(Font::BODY).foreground_style(color).line_limit(1).padding((Edge::HORIZONTAL, 12.0));
-    let label = label.frame(Frame::new().height(cx.env.scaled(Font::BODY).line_height.round() + 16.0)).background(Capsule().fill(Color::TERTIARY_FILL));
+    let label = label.frame(Frame::new().height(cx.env.scaled(Font::BODY).line_height.round() + 16.0)).background(Capsule().fill(Color::TERTIARY_SYSTEM_FILL));
     let button = Button(label, move || open.set(true)).button_style(ButtonStyle::custom(|c| c.label.opacity(if c.is_pressed { 0.5 } else { 1.0 })));
     let (selection, limits, is_time) = (this.selection, this.limits, this.is_time);
     let content = PaneContent { selection, limits, is_time };

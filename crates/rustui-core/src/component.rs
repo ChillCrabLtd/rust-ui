@@ -401,6 +401,13 @@ impl Store {
         self.released.append(&mut e.states);
     }
     /// Frees the state of views that are gone, once they were told about it.
+    /// Gives back all states, as the host is going away.
+    pub fn release_all(&mut self) {
+        self.release();
+        let asleep = self.components.values_mut().flat_map(|c| std::mem::take(&mut c.asleep)).flat_map(|(_, rows)| rows).flat_map(|(_, states)| states);
+        let states: Vec<SlotId> = self.entries.values_mut().flat_map(|e| std::mem::take(&mut e.states)).chain(asleep).collect();
+        states.into_iter().for_each(state::release);
+    }
     pub fn release(&mut self) {
         std::mem::take(&mut self.released).into_iter().for_each(state::release);
     }

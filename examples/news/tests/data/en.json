@@ -1,0 +1,163 @@
+{
+ "comment": "Written for tests, in the shape of what Wikipedia sends. Most of the fields are left out.",
+ "tfa": {
+  "type": "standard",
+  "pageid": 1,
+  "normalizedtitle": "Coastal hills",
+  "description": "Landform beside the sea",
+  "extract": "Coastal hills are what is left of older and higher land that the sea has worn down. Their soft shapes come from rain and wind, and their steep sides from the waves. Many are home to birds that nest where nobody else can reach.",
+  "content_urls": {
+   "mobile": {
+    "page": "https://en.wikipedia.org/wiki/Coastal_hills"
+   }
+  },
+  "thumbnail": {
+   "source": "https://pictures.example/coast.png",
+   "width": 480,
+   "height": 320
+  }
+ },
+ "mostread": {
+  "date": "2026-12-24Z",
+  "articles": [
+   {
+    "type": "standard",
+    "pageid": 2,
+    "normalizedtitle": "Full moon",
+    "description": "Phase of the Moon",
+    "extract": "A full moon is what we see when the Earth is between the Sun and the Moon, so that all of its near side is lit.",
+    "content_urls": {
+     "mobile": {
+      "page": "https://en.wikipedia.org/wiki/Full_moon"
+     }
+    },
+    "thumbnail": {
+     "source": "https://pictures.example/moon.png",
+     "width": 480,
+     "height": 320
+    },
+    "views": 892220
+   },
+   {
+    "type": "standard",
+    "pageid": 3,
+    "normalizedtitle": "Mountain lake",
+    "description": "Body of water at a high altitude",
+    "extract": "A mountain lake lies high up, often in a hollow that a glacier has made. Its water is cold and clear.",
+    "content_urls": {
+     "mobile": {
+      "page": "https://en.wikipedia.org/wiki/Mountain_lake"
+     }
+    },
+    "thumbnail": {
+     "source": "https://pictures.example/lake.png",
+     "width": 480,
+     "height": 320
+    },
+    "views": 536651
+   },
+   {
+    "type": "standard",
+    "pageid": 4,
+    "normalizedtitle": "Hermit crab",
+    "description": "Crab that lives in a shell",
+    "extract": "Hermit crabs live in shells that others have left. When they grow they look for a larger one, and sometimes they stand in line to change.",
+    "content_urls": {
+     "mobile": {
+      "page": "https://en.wikipedia.org/wiki/Hermit_crab"
+     }
+    },
+    "views": 214006
+   },
+   {
+    "type": "standard",
+    "pageid": 5,
+    "normalizedtitle": "Lighthouse",
+    "description": "Tower with a light for ships",
+    "extract": "A lighthouse is a tower whose light tells ships where they are, and where the rocks are.",
+    "content_urls": {
+     "mobile": {
+      "page": "https://en.wikipedia.org/wiki/Lighthouse"
+     }
+    },
+    "thumbnail": {
+     "source": "https://pictures.example/coast.png",
+     "width": 480,
+     "height": 320
+    },
+    "views": 98110
+   },
+   {
+    "type": "standard",
+    "pageid": 6,
+    "normalizedtitle": "Tide",
+    "description": "Rise and fall of the sea",
+    "extract": "Tides are the rise and fall of the sea, caused by the pull of the Moon and the Sun.",
+    "content_urls": {
+     "mobile": {
+      "page": "https://en.wikipedia.org/wiki/Tide"
+     }
+    },
+    "thumbnail": {
+     "source": "https://pictures.example/moon.png",
+     "width": 480,
+     "height": 320
+    },
+    "views": 45700
+   },
+   {
+    "type": "standard",
+    "pageid": 7,
+    "normalizedtitle": "Pine forest",
+    "description": "Forest of evergreen trees",
+    "extract": "A pine forest stays green all year. It smells of resin when the sun is on it.",
+    "content_urls": {
+     "mobile": {
+      "page": "https://en.wikipedia.org/wiki/Pine_forest"
+     }
+    },
+    "thumbnail": {
+     "source": "https://pictures.example/lake.png",
+     "width": 480,
+     "height": 320
+    },
+    "views": 1
+   }
+  ]
+ },
+ "onthisday": [
+  {
+   "year": 1968,
+   "text": "The first people to fly around the Moon see its far side.",
+   "pages": [
+    {
+     "type": "standard",
+     "pageid": 8,
+     "normalizedtitle": "Far side of the Moon",
+     "description": "Half of the Moon that faces away from the Earth",
+     "extract": "The far side of the Moon always faces away from the Earth.",
+     "content_urls": {
+      "mobile": {
+       "page": "https://en.wikipedia.org/wiki/Far_side_of_the_Moon"
+      }
+     },
+     "thumbnail": {
+      "source": "https://pictures.example/moon.png",
+      "width": 480,
+      "height": 320
+     }
+    }
+   ]
+  },
+  {
+   "year": 1758,
+   "text": "A comet comes back as it was foretold, which nobody had managed before.",
+   "pages": []
+  },
+  {
+   "year": 1741,
+   "text": "A new scale for temperature has one hundred degrees between freezing and boiling water.",
+   "pages": []
+  }
+ ]
+}

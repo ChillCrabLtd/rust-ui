@@ -40,6 +40,14 @@ pub fn register_font(data: Vec<u8>) {
     measuring_text().register_font(data);
 }
 
+/// Drops what can be made again: pictures that are not on screen, and where the
+/// letters of texts go. For when the system runs out of memory; call it between
+/// frames.
+pub fn forget_what_can_be_made_again() {
+    views::forget_unused_images();
+    measuring_text().forget();
+}
+
 /// When the next frame is needed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NextFrame {
@@ -81,6 +89,9 @@ pub struct Host {
     invalidations: u64,
     /// The window or a setting of the system changed.
     changed: bool,
+    /// The user changed how everything looks, which does not move there slowly
+    /// even if something else is animated just now.
+    jumps: bool,
     always_everything: bool,
     /// What is on screen, if something has asked since the last frame.
     pub(crate) accessibility: Option<Rc<AccessibilityTree>>,
@@ -125,6 +136,7 @@ impl Host {
             scene: Scene::default(),
             invalidations: state::invalidations(),
             changed: true,
+            jumps: false,
             always_everything: false,
             accessibility: None,
         }
@@ -213,7 +225,7 @@ impl Host {
     pub fn set_accessibility_settings(&mut self, settings: AccessibilitySettings) {
         if self.settings != settings {
             self.settings = settings;
-            self.changed = true;
+            (self.changed, self.jumps) = (true, true);
         }
     }
     pub fn accessibility_settings(&self) -> AccessibilitySettings {
@@ -389,7 +401,7 @@ impl Host {
     /// Brings the tree up to date with everything that changed.
     fn update(&mut self) {
         self.fly(true);
-        let animation = state::take_transaction();
+        let animation = state::take_transaction().filter(|_| !std::mem::take(&mut self.jumps));
         self.store.animation = animation;
         let started = self.store.started;
         let invalidations = state::invalidations();
@@ -636,6 +648,7 @@ impl Host {
 impl Drop for Host {
     fn drop(&mut self) {
         state::unmark_all(self.store.host);
+        self.store.release_all();
     }
 }
 

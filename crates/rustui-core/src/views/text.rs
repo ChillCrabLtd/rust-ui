@@ -28,6 +28,8 @@ use std::rc::Rc;
 pub struct Text {
     pieces: Vec<(LocalizedStringResource, AttributeContainer)>,
 }
+/// In `ui!`: `Text("Hello, {self.name}!")`, `Text(price, format: .currency(code:
+/// "EUR"))`, or `Text(.greeting)` for a text of `resources!`.
 #[allow(non_snake_case)]
 pub fn Text(content: impl IntoText) -> Text {
     Text { pieces: vec![(content.into_text(), AttributeContainer::default())] }
@@ -49,20 +51,32 @@ impl Text {
         self
     }
     attributes! {
+        /// The font, such as `Font::TITLE`.
         font(font: Font) font = font;
+        /// How bold it is.
         font_weight(weight: FontWeight) font_weight = weight;
+        /// Makes it bold.
         bold() font_weight = FontWeight::BOLD;
+        /// Slants it.
         italic() italic = true;
+        /// With serifs, rounded, or with letters that are all as wide.
         font_design(design: FontDesign) font_design = design;
+        /// Narrow or wide letters, where the system's font has them.
         font_width(width: FontWidth) font_width = width;
+        /// Letters that are all as wide.
         monospaced() font_design = FontDesign::Monospaced;
+        /// Digits that are all as wide, for numbers that change.
         monospaced_digit() monospaced_digit = true;
+        /// The colour of the text.
         foreground_style(color: Color) foreground_color = color;
+        /// A line under it.
         underline() underline_style = Some(LineStyle::SINGLE);
         /// With a pattern and a colour, or `None` for no line. In `ui!`:
         /// `.underline(pattern: .dot, color: .red)`.
         underline_style(line: impl Into<Option<LineStyle>>) underline_style = line.into();
+        /// A line through it.
         strikethrough() strikethrough_style = Some(LineStyle::SINGLE);
+        /// The same with a pattern and a colour, or `None` for no line.
         strikethrough_style(line: impl Into<Option<LineStyle>>) strikethrough_style = line.into();
         /// Adds space after every character.
         kerning(space: impl Into<f64>) kerning = space.into();

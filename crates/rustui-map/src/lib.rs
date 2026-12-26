@@ -17,8 +17,11 @@ use std::rc::Rc;
 /// An area of the map: its middle, and how many degrees it covers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MapRegion {
+    /// The middle.
     pub center: Coordinate,
+    /// How many degrees it is high.
     pub latitude_delta: f64,
+    /// How many degrees it is wide.
     pub longitude_delta: f64,
 }
 impl MapRegion {
@@ -51,9 +54,13 @@ impl MapRegion {
 /// so many degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MapCamera {
+    /// What it looks at.
     pub center_coordinate: Coordinate,
+    /// How far away it is, in metres.
     pub distance: f64,
+    /// Where it looks, in degrees from north.
     pub heading: f64,
+    /// How far it is tilted, in degrees; 0 looks straight down.
     pub pitch: f64,
 }
 
@@ -70,9 +77,11 @@ pub enum MapCameraPosition {
 }
 impl MapCameraPosition {
     pub const AUTOMATIC: Self = Self::Automatic;
+    /// Shows a part of the Earth.
     pub fn region(region: MapRegion) -> Self {
         Self::Region(region)
     }
+    /// Looks from a place.
     pub fn camera(camera: MapCamera) -> Self {
         Self::Camera(camera)
     }
@@ -113,7 +122,7 @@ impl PreferenceKey for Pins {
     }
 }
 
-/// A balloon on a [`Map`].
+/// A balloon on a [`struct@Map`].
 #[derive(Clone)]
 pub struct Marker {
     title: LocalizedStringResource,
@@ -121,6 +130,7 @@ pub struct Marker {
     icon: Option<String>,
     tint: Option<Color>,
 }
+/// In `ui!`: `Marker("Hanoi", coordinate: Coordinate(21.03, 105.83)).tint(.red)`.
 #[allow(non_snake_case)]
 pub fn Marker(title: impl Into<LocalizedStringResource>, coordinate: Coordinate) -> Marker {
     Marker { title: title.into(), coordinate, icon: None, tint: None }
@@ -180,6 +190,7 @@ pub struct Map<C> {
     style: MapStyle,
     changed: Option<Rc<dyn Fn(MapRegion)>>,
 }
+/// In `ui!`: `Map(position: $position) { Marker(..) }`.
 #[allow(non_snake_case)]
 pub fn Map<C: View>(position: impl Into<Binding<MapCameraPosition>>, content: C) -> Map<C> {
     Map { position: position.into(), content, style: MapStyle::default(), changed: None }
@@ -192,6 +203,7 @@ impl<C> rustui::view::Labelled for Map<C> {
     type Labels = MapLabels;
 }
 impl<C> Map<C> {
+    /// Streets, pictures from above, or both.
     pub fn map_style(mut self, style: MapStyle) -> Self {
         self.style = style;
         self

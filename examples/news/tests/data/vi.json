@@ -1,0 +1,92 @@
+{
+ "comment": "Written for tests, in the shape of what Wikipedia sends. Most of the fields are left out.",
+ "tfa": {
+  "type": "standard",
+  "pageid": 1,
+  "normalizedtitle": "Đồi ven biển",
+  "description": "Dạng địa hình cạnh biển",
+  "extract": "Đồi ven biển là phần còn lại của vùng đất cũ cao hơn đã bị biển bào mòn. Dáng thoải là do mưa và gió, còn vách dốc là do sóng. Nhiều nơi là chỗ làm tổ của chim biển.",
+  "content_urls": {
+   "mobile": {
+    "page": "https://vi.wikipedia.org/wiki/Đồi_ven_biển"
+   }
+  },
+  "thumbnail": {
+   "source": "https://pictures.example/coast.png",
+   "width": 480,
+   "height": 320
+  }
+ },
+ "mostread": {
+  "date": "2026-12-24Z",
+  "articles": [
+   {
+    "type": "standard",
+    "pageid": 2,
+    "normalizedtitle": "Trăng tròn",
+    "description": "Một pha của Mặt Trăng",
+    "extract": "Trăng tròn là khi Trái Đất nằm giữa Mặt Trời và Mặt Trăng, nên toàn bộ mặt gần của Mặt Trăng được chiếu sáng.",
+    "content_urls": {
+     "mobile": {
+      "page": "https://vi.wikipedia.org/wiki/Trăng_tròn"
+     }
+    },
+    "thumbnail": {
+     "source": "https://pictures.example/moon.png",
+     "width": 480,
+     "height": 320
+    },
+    "views": 15316
+   },
+   {
+    "type": "standard",
+    "pageid": 3,
+    "normalizedtitle": "Hồ trên núi",
+    "description": "Vùng nước ở nơi cao",
+    "extract": "Hồ trên núi nằm ở nơi cao, thường trong một lòng chảo do sông băng tạo ra. Nước hồ lạnh và trong.",
+    "content_urls": {
+     "mobile": {
+      "page": "https://vi.wikipedia.org/wiki/Hồ_trên_núi"
+     }
+    },
+    "thumbnail": {
+     "source": "https://pictures.example/lake.png",
+     "width": 480,
+     "height": 320
+    },
+    "views": 5757
+   },
+   {
+    "type": "standard",
+    "pageid": 4,
+    "normalizedtitle": "Cua ẩn sĩ",
+    "description": "Loài cua sống trong vỏ ốc",
+    "extract": "Cua ẩn sĩ sống trong vỏ ốc bỏ lại. Khi lớn lên chúng tìm một chiếc vỏ to hơn.",
+    "content_urls": {
+     "mobile": {
+      "page": "https://vi.wikipedia.org/wiki/Cua_ẩn_sĩ"
+     }
+    },
+    "views": 2140
+   },
+   {
+    "type": "standard",
+    "pageid": 5,
+    "normalizedtitle": "Hải đăng",
+    "description": "Tháp có đèn cho tàu thuyền",
+    "extract": "Hải đăng là ngọn tháp có đèn báo cho tàu biết mình đang ở đâu.",
+    "content_urls": {
+     "mobile": {
+      "page": "https://vi.wikipedia.org/wiki/Hải_đăng"
+     }
+    },
+    "thumbnail": {
+     "source": "https://pictures.example/coast.png",
+     "width": 480,
+     "height": 320
+    },
+    "views": 981
+   }
+  ]
+ }
+}

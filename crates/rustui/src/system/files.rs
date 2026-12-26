@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 /// for all kinds of images, and so on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UTType {
+    /// Such as `public.png`.
     pub identifier: Cow<'static, str>,
 }
+/// A type by its identifier: `UTType("com.example.recipe")`.
 #[allow(non_snake_case)]
 pub fn UTType(identifier: impl Into<Cow<'static, str>>) -> UTType {
     UTType { identifier: identifier.into() }

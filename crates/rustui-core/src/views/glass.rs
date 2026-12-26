@@ -31,6 +31,7 @@ impl Glass {
     /// Nearly transparent, for use over photos and video.
     pub const CLEAR: Self = Glass { clear: true, ..Self::REGULAR };
 
+    /// Colours the glass.
     pub fn tint(mut self, color: Color) -> Self {
         self.tint = Some(color);
         self
@@ -248,6 +249,7 @@ pub fn GlassEffectContainer<C: View>(content: C) -> GlassEffectContainer<C> {
     GlassEffectContainer { spacing: 0.0, content }
 }
 impl<C> GlassEffectContainer<C> {
+    /// How near pieces of glass have to be to flow into each other.
     pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
         self.spacing = spacing.into();
         self
@@ -340,6 +342,7 @@ impl Element for ContainerEl {
     }
 }
 
+/// A view on glass, made by `.glassEffect()`.
 #[derive(Clone)]
 pub struct GlassModified<V> {
     pub(crate) content: V,

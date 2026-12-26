@@ -44,18 +44,23 @@ impl Animation {
     const fn bezier(a: f64, b: f64, c: f64, d: f64, duration: f64) -> Self {
         Self::new(Curve::Bezier(a, b, c, d), duration)
     }
+    /// At the same speed all the time, in seconds: `.linear(duration: 0.3)`.
     pub const fn linear(duration: f64) -> Self {
         Self::new(Curve::Linear, duration)
     }
+    /// Starts slowly.
     pub const fn ease_in(duration: f64) -> Self {
         Self::bezier(0.42, 0.0, 1.0, 1.0, duration)
     }
+    /// Ends slowly.
     pub const fn ease_out(duration: f64) -> Self {
         Self::bezier(0.0, 0.0, 0.58, 1.0, duration)
     }
+    /// Starts and ends slowly.
     pub const fn ease_in_out(duration: f64) -> Self {
         Self::bezier(0.42, 0.0, 0.58, 1.0, duration)
     }
+    /// Along a cubic Bézier curve from (0, 0) to (1, 1) with these two control points.
     pub const fn timing_curve(x1: f64, y1: f64, x2: f64, y2: f64, duration: f64) -> Self {
         Self::bezier(x1, y1, x2, y2, duration)
     }
@@ -93,6 +98,7 @@ impl Animation {
         self.delay += seconds;
         self
     }
+    /// Runs this many times as fast.
     pub const fn speed(mut self, factor: f64) -> Self {
         self.duration /= factor;
         self.delay /= factor;
@@ -375,9 +381,12 @@ impl Transition {
         let on = |e: Edge| f64::from(u8::from(edge.contains(e)));
         (on(Edge::TRAILING) - on(Edge::LEADING), on(Edge::BOTTOM) - on(Edge::TOP))
     }
+    /// Grows from this size, 0 for nothing, around a point: `.scale(scale: 0.5, anchor:
+    /// .top)`.
     pub fn scale(scale: impl Into<f64>, anchor: UnitPoint) -> Self {
         Self::both(Hidden { scale: scale.into(), anchor, ..Hidden::NOT })
     }
+    /// Comes from this far away: `.offset(x: 0, y: 40)`.
     pub fn offset(x: impl Into<f64>, y: impl Into<f64>) -> Self {
         Self::both(Hidden { offset: (x.into(), y.into()), ..Hidden::NOT })
     }

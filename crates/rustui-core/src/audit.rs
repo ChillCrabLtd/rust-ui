@@ -28,9 +28,11 @@ pub enum AccessibilityAuditType {
 /// Something an audit found.
 #[derive(Clone, PartialEq)]
 pub struct AccessibilityIssue {
+    /// What was looked at.
     pub audit_type: AccessibilityAuditType,
     /// The label of the element or, without one, its identifier.
     pub element: String,
+    /// Where it is in the window.
     pub frame: Rect,
     /// What is wrong with it.
     pub description: String,

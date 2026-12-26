@@ -21,7 +21,8 @@ pub fn connect() {
 fn cache_folder() -> Option<Retained<AnyObject>> {
     const CACHES: usize = 13;
     const USER: usize = 1;
-    // SAFETY: as below.
+    // SAFETY: Foundation's objects, which are always there. The list of folders has
+    // one, as `inDomains` asks for that of the user.
     unsafe {
         let files: *mut AnyObject = msg_send![class!(NSFileManager), defaultManager];
         let urls: *mut AnyObject = msg_send![files, URLsForDirectory: CACHES, inDomains: USER];
@@ -36,23 +37,28 @@ fn session() -> Option<Retained<AnyObject>> {
     thread_local! {
         static SESSION: OnceCell<Option<Retained<AnyObject>>> = const { OnceCell::new() };
     }
-    // SAFETY: plain Foundation calls on live objects. Messages to null do nothing.
-    let make = || unsafe {
-        let configuration: *mut AnyObject = msg_send![class!(NSURLSessionConfiguration), defaultSessionConfiguration];
-        let cache: *mut AnyObject = msg_send![class!(NSURLCache), alloc];
-        let cache: *mut AnyObject =
-            msg_send![cache, initWithMemoryCapacity: 16usize << 20, diskCapacity: 256usize << 20, directoryURL: cache_folder().as_deref()];
-        let cache = Retained::from_raw(cache);
-        let _: () = msg_send![configuration, setURLCache: cache.as_deref()];
-        msg_send![class!(NSURLSession), sessionWithConfiguration: configuration]
+    let make = || {
+        // SAFETY: Foundation's objects with the arguments that it declares. What
+        // `init` returns belongs to the caller.
+        unsafe {
+            let configuration: *mut AnyObject = msg_send![class!(NSURLSessionConfiguration), defaultSessionConfiguration];
+            let cache: *mut AnyObject = msg_send![class!(NSURLCache), alloc];
+            let cache: *mut AnyObject =
+                msg_send![cache, initWithMemoryCapacity: 16usize << 20, diskCapacity: 256usize << 20, directoryURL: cache_folder().as_deref()];
+            let cache = Retained::from_raw(cache);
+            let _: () = msg_send![configuration, setURLCache: cache.as_deref()];
+            msg_send![class!(NSURLSession), sessionWithConfiguration: configuration]
+        }
     };
     SESSION.with(|s| s.get_or_init(make).clone())
 }
 
 fn fetch(request: &UrlRequest, answer: Answer) -> Box<dyn FnOnce()> {
     let nothing = Box::new(|| {});
+    let failed = |answer: Answer| answer(Err(UrlError { kind: UrlErrorKind::Other, message: "The request cannot be sent".into() }));
     // SAFETY: the class methods take NSStrings and return objects or null. The
-    // block is copied by the session, and called once with objects or null.
+    // session copies the block, and calls it once, with objects or null, on a
+    // thread of its own: all that it has is an `Answer`, which can go there.
     unsafe {
         let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: string(&request.url).as_deref()];
         let (Some(url), Some(session)) = (url, session()) else {
@@ -67,7 +73,10 @@ fn fetch(request: &UrlRequest, answer: Answer) -> Box<dyn FnOnce()> {
         };
         let own: Option<Retained<AnyObject>> =
             msg_send![class!(NSMutableURLRequest), requestWithURL: &*url, cachePolicy: policy, timeoutInterval: request.timeout.as_secs_f64()];
-        let Some(own) = own else { return nothing };
+        let Some(own) = own else {
+            failed(answer);
+            return nothing;
+        };
         let _: () = msg_send![&*own, setHTTPMethod: string(&request.method).as_deref()];
         if let Some(body) = &request.body {
             let data: Retained<AnyObject> = msg_send![class!(NSData), dataWithBytes: body.as_ptr().cast::<c_void>(), length: body.len()];
@@ -76,7 +85,7 @@ fn fetch(request: &UrlRequest, answer: Answer) -> Box<dyn FnOnce()> {
         for (name, value) in &request.headers {
             let _: () = msg_send![&*own, setValue: string(value).as_deref(), forHTTPHeaderField: string(name).as_deref()];
         }
-        let answer = Cell::new(Some(answer));
+        let answer = sendable(Cell::new(Some(answer)));
         let done = RcBlock::new(move |data: *mut AnyObject, response: *mut AnyObject, error: *mut AnyObject| {
             if let Some(answer) = answer.take() {
                 answer(result(data, response, error));
@@ -91,9 +100,16 @@ fn fetch(request: &UrlRequest, answer: Answer) -> Box<dyn FnOnce()> {
     }
 }
 
+/// Has the compiler check that something can go to another thread, as blocks do
+/// not ask for that.
+fn sendable<T: Send>(value: T) -> T {
+    value
+}
+
 /// # Safety
 /// With an NSData, an NSURLResponse and an NSError, each of which can be null.
 unsafe fn result(data: *mut AnyObject, response: *mut AnyObject, error: *mut AnyObject) -> Result<(Vec<u8>, UrlResponse), UrlError> {
+    // SAFETY: as the caller says; the classes have these properties.
     unsafe {
         if !error.is_null() {
             let code: isize = msg_send![error, code];
@@ -105,8 +121,12 @@ unsafe fn result(data: *mut AnyObject, response: *mut AnyObject, error: *mut Any
             };
             return Err(UrlError { kind, message: text(msg_send![error, localizedDescription]).unwrap_or_default() });
         }
+        let Some(response) = response.as_ref() else {
+            return Err(UrlError { kind: UrlErrorKind::Other, message: "The server did not answer".into() });
+        };
         let url: *mut AnyObject = msg_send![response, URL];
-        let mut about = UrlResponse { url: text(msg_send![url, absoluteString]).unwrap_or_default(), status_code: 200, headers: Vec::new() };
+        let mut about =
+            UrlResponse { url: url.as_ref().and_then(|u| text(msg_send![u, absoluteString])).unwrap_or_default(), status_code: 200, headers: Vec::new() };
         let is_http: bool = msg_send![response, isKindOfClass: class!(NSHTTPURLResponse)];
         if is_http {
             let status: isize = msg_send![response, statusCode];
@@ -119,6 +139,7 @@ unsafe fn result(data: *mut AnyObject, response: *mut AnyObject, error: *mut Any
                 about.headers.extend(text(name).zip(text(msg_send![fields, objectForKey: name])));
             }
         }
+        let Some(data) = data.as_ref() else { return Ok((Vec::new(), about)) };
         let (bytes, length): (*const c_void, usize) = (msg_send![data, bytes], msg_send![data, length]);
         Ok((if bytes.is_null() { Vec::new() } else { std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec() }, about))
     }

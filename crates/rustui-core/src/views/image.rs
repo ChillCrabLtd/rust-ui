@@ -502,7 +502,9 @@ icons! {
 
 /// The parts of a label a custom style arranges.
 pub struct LabelStyleConfiguration {
+    /// The words of the label.
     pub title: AnyView,
+    /// The icon of the label.
     pub icon: AnyView,
 }
 /// What labels show; set it with `.label_style(..)`.
@@ -521,6 +523,7 @@ impl LabelStyle {
     pub const ICON_ONLY: Self = Self::IconOnly;
     pub const TITLE_ONLY: Self = Self::TitleOnly;
     pub const TITLE_AND_ICON: Self = Self::TitleAndIcon;
+    /// A look of your own: `.labelStyle(::custom(|c| VStack((c.icon, c.title))))`.
     pub fn custom<V: View>(make_body: impl Fn(LabelStyleConfiguration) -> V + 'static) -> Self {
         Self::Custom(MakeBody::new(make_body))
     }

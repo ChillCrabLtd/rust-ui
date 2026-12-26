@@ -19,6 +19,7 @@ use std::rc::Rc;
 /// }
 /// ```
 pub trait PreferenceKey: 'static {
+    /// The type of the value.
     type Value: Clone + PartialEq + 'static;
     /// The value when no view has one.
     fn default_value() -> Self::Value;

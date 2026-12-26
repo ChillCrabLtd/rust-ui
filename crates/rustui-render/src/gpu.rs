@@ -5,9 +5,13 @@ use std::sync::{Arc, OnceLock};
 /// A connection to the GPU: Metal on Apple systems, Vulkan on Android.
 #[derive(Clone)]
 pub struct Gpu {
+    /// The entry to `wgpu`.
     pub instance: wgpu::Instance,
+    /// The graphics card.
     pub adapter: wgpu::Adapter,
+    /// Makes textures and the like.
     pub device: wgpu::Device,
+    /// Takes work.
     pub queue: wgpu::Queue,
 }
 

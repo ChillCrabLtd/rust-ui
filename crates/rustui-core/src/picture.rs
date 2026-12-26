@@ -18,8 +18,10 @@ pub struct Decoded {
     /// The size of the picture in the file, which can be larger than that of
     /// the frames.
     pub natural: (u32, u32),
+    /// One, or several if it moves.
     pub frames: Vec<Frame>,
 }
+/// A picture of an animation.
 pub struct Frame {
     /// 8-bit RGBA.
     pub image: ImageData,

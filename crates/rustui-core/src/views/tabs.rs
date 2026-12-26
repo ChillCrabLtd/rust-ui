@@ -11,6 +11,7 @@ use crate::resource::{Locale, LocalizedStringResource, spoken};
 use crate::state::{Binding, Scope, with_animation};
 use crate::style::*;
 use crate::view::{AnyView, View, component, primitive};
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -70,20 +71,27 @@ impl TabItems {
     }
 }
 
-/// One screen of a [`TabView`], with its place in the bar.
+/// One screen of a [`struct@TabView`], with its place in the bar.
 #[derive(Clone)]
 pub struct Tab<C> {
     title: LocalizedStringResource,
     icon: Symbol,
     searches: bool,
     badge: Option<LocalizedStringResource>,
+    value: Option<Value>,
     content: C,
 }
+/// In `ui!`: `Tab("Home", systemImage: "house", value: Place::Home) { HomePage() }`.
 #[allow(non_snake_case)]
 pub fn Tab<C: View>(title: impl Into<LocalizedStringResource>, icon: impl Into<Symbol>, content: C) -> Tab<C> {
-    Tab { title: title.into(), icon: icon.into(), searches: false, badge: None, content }
+    Tab { title: title.into(), icon: icon.into(), searches: false, badge: None, value: None, content }
 }
 impl<C> Tab<C> {
+    /// What the selection of the [`struct@TabView`] is while this tab is showing.
+    pub fn value<T: 'static>(mut self, value: T) -> Self {
+        self.value = Some(Rc::new(value));
+        self
+    }
     /// Makes this the search tab, which keeps a button of its own when the
     /// bar folds.
     pub fn searches(mut self) -> Self {
@@ -96,7 +104,12 @@ impl<C> Tab<C> {
         self
     }
 }
-primitive!([C: View] Tab<C>, |this, cx| {
+primitive!([C: View] Tab<C>, rows |this, to| {
+    match this.value.clone() {
+        Some(value) => to.with_tag(Some(value), |to| to.one(this)),
+        None => to.one(this),
+    }
+}, |this, cx| {
     let title = this.title.plain(&cx.env.locale);
     let badge = this.badge.map(|b| b.plain(&cx.env.locale));
     let section = cx.env.tab_section.clone();
@@ -160,27 +173,47 @@ impl Folding {
     }
 }
 
-/// Switches between its children, each of which is a [`Tab`] or has a
+/// Switches between its children, each of which is a [`struct@Tab`] or has a
 /// `.tab_item(..)`.
 ///
 /// Every tab keeps its state while another one is showing.
 #[derive(Clone)]
 pub struct TabView<C> {
     content: C,
-    selection: Option<Binding<usize>>,
+    selection: Option<Selection>,
     minimize: TabBarMinimizeBehavior,
     accessory: Option<AnyView>,
 }
+/// In `ui!`: `TabView(selection: $place) { .. }`.
 #[allow(non_snake_case)]
 pub fn TabView<C: View>(content: C) -> TabView<C> {
     TabView { content, selection: None, minimize: TabBarMinimizeBehavior::Never, accessory: None }
 }
 impl<C> TabView<C> {
-    /// Connects the index of the visible tab to a value.
-    pub fn selection(mut self, selection: impl Into<Binding<usize>>) -> Self {
-        self.selection = Some(selection.into());
+    /// Connects the visible tab to a value: the one of its `Tab(.., value: ..)`
+    /// or `.tag(..)`, or for a `usize` its number if tabs have no values.
+    pub fn selection<T: PartialEq + Clone + 'static>(mut self, selection: impl Into<Binding<T>>) -> Self {
+        let selection = selection.into();
+        let read = selection.clone();
+        self.selection = Some(Selection {
+            find: Rc::new(move |values| {
+                let now = read.get();
+                if values.0.iter().all(Option::is_none) {
+                    return number(&now);
+                }
+                values.0.iter().position(|v| v.as_ref().and_then(|v| v.downcast_ref::<T>()) == Some(&now))
+            }),
+            choose: Rc::new(move |i, values| {
+                let value = match values.0.get(i).cloned().flatten() {
+                    Some(value) => value.downcast_ref::<T>().cloned(),
+                    None => numbered(i),
+                };
+                value.into_iter().for_each(|v| selection.set(v));
+            }),
+        });
         self
     }
+    /// Whether the bar folds while scrolling down.
     pub fn tab_bar_minimize_behavior(mut self, behavior: TabBarMinimizeBehavior) -> Self {
         self.minimize = behavior;
         self
@@ -195,17 +228,53 @@ impl<C> TabView<C> {
         if is_enabled { self.tab_view_bottom_accessory(accessory) } else { self }
     }
 }
+/// Tabs without values go by their number, whatever its type.
+fn number(value: &dyn Any) -> Option<usize> {
+    macro_rules! among {
+        ($($ty:ty),*) => { None$(.or_else(|| value.downcast_ref::<$ty>().and_then(|n| usize::try_from(*n).ok())))* };
+    }
+    among!(usize, i32, i64, u32, u64, isize, u8)
+}
+fn numbered<T: Clone + 'static>(i: usize) -> Option<T> {
+    macro_rules! among {
+        ($($ty:ty),*) => { None$(.or_else(|| (&<$ty>::try_from(i).ok()? as &dyn Any).downcast_ref::<T>().cloned()))* };
+    }
+    among!(usize, i32, i64, u32, u64, isize, u8)
+}
+/// The values of the tabs, where they have one.
+struct Values(Vec<Option<Value>>);
+type Value = Rc<dyn Any>;
+type Find = dyn Fn(&Values) -> Option<usize>;
+type Choose = dyn Fn(usize, &Values);
+/// A value of any type that says which tab is showing.
+#[derive(Clone)]
+struct Selection {
+    find: Rc<Find>,
+    choose: Rc<Choose>,
+}
+impl Selection {
+    /// By number.
+    fn among(self, tabs: impl View, cx: &BuildCx) -> Binding<usize> {
+        let mut rows = Rows::new(cx, false);
+        rows.expands = true;
+        tabs.rows(&mut rows);
+        let values = Rc::new(Values(rows.into_options().into_iter().map(|(tag, _)| tag).collect()));
+        let (all, Selection { find, choose }) = (values.clone(), self);
+        Binding::new(move || find(&values).unwrap_or(0), move |i| choose(i, &all))
+    }
+}
 component!([C: View] TabView<C>, |this, cx| {
     let own = cx.state(0usize);
+    let selection = this.selection.map(|s| s.among(this.content.clone(), cx));
     if cx.env.tab_view_style == TabViewStyle::Page {
         let kids = cx.collect("pages", |cx| this.content.build(cx));
-        let selection = this.selection.unwrap_or_else(|| own.binding());
+        let selection = selection.unwrap_or_else(|| own.binding());
         let state = (*cx.local(|| Rc::new(Pages::default()))).clone();
         let selected = selection.get();
         return cx.push(PagesEl { state, selected, selection, locale: cx.env.locale.clone() }, kids);
     }
     let folded = cx.scope("folded", |cx| cx.state(false));
-    let selection = this.selection.unwrap_or_else(|| own.binding());
+    let selection = selection.unwrap_or_else(|| own.binding());
     let items = (*cx.local(TabItems::default)).clone();
     let sink = items.clone();
     let folding = (*cx.local(|| Rc::new(Folding { folded: folded.binding(), home: Cell::new(0) }))).clone();

@@ -5,7 +5,7 @@ use rustui::geometry::{Point, Vec2};
 use rustui::host::Host;
 use rustui::resource::Locale;
 use rustui::style::ColorScheme;
-use rustui::views_api::NavigationStack;
+use rustui::views::NavigationStack;
 use showcase::resources::ResourcesScreen;
 use std::path::Path;
 

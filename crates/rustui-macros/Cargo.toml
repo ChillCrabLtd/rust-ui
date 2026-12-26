@@ -4,6 +4,10 @@ description = "The #[view] attribute and the ui! builder syntax of rustui."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["ui", "ios", "android", "swiftui"]
+categories = ["gui"]
 
 [lib]
 proc-macro = true
@@ -16,3 +20,6 @@ toml = { version = "1", default-features = false, features = ["parse", "serde", 
 # Reads SVG files while an app is compiled; nothing of it ends up in the app.
 usvg = { version = "0.51.0", default-features = false }
 kurbo.workspace = true
+
+[lints]
+workspace = true

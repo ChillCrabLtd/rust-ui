@@ -307,11 +307,14 @@ impl<V: View> Erased for V {
         Box::new(self.clone())
     }
 }
+/// Hides the type of a view, so that a variable can hold one of several. `if` and `match`
+/// in `ui!` need no such thing.
 #[allow(non_snake_case)]
 pub fn AnyView(view: impl View) -> AnyView {
     AnyView::new(view)
 }
 impl AnyView {
+    /// Hides the type of a view.
     pub fn new<V: View>(view: V) -> Self {
         AnyView { view: Box::new(view) }
     }
@@ -339,9 +342,11 @@ pub fn Group<V: View>(content: V) -> V {
     content
 }
 
-/// An element with a stable identity, for [`ForEach`].
+/// An element with a stable identity, for [`struct@ForEach`].
 pub trait Identifiable {
+    /// What tells two items apart.
     type Id: Hash + 'static;
+    /// The same for an item as long as it is the same item, whatever changes about it.
     fn id(&self) -> Self::Id;
 }
 macro_rules! self_identifiable {
@@ -379,6 +384,9 @@ impl<T, K, F> Clone for ForEach<T, K, F> {
         ForEach { items: self.items.clone(), key: self.key.clone(), content: self.content.clone(), edits: self.edits.clone() }
     }
 }
+/// A view for each item: `ForEach(self.notes.get()) { |note| NoteRow(note) }`. Items that
+/// do not implement [`Identifiable`] need `id:` in `ui!`: `ForEach(names, id: |n|
+/// n.clone()) { .. }`.
 #[allow(non_snake_case)]
 #[allow(clippy::type_complexity)]
 pub fn ForEach<T, I, V, F>(items: I, content: F) -> ForEach<T, fn(&T) -> T::Id, F>
@@ -395,13 +403,14 @@ where
         edits: Edits::default(),
     }
 }
-/// [`ForEach`] over items that do not implement [`Identifiable`].
+/// [`struct@ForEach`] over items that do not implement [`Identifiable`].
 #[allow(non_snake_case)]
-pub fn ForEachBy<T, I, K, V, F>(items: I, key: impl Fn(&T) -> K + 'static, content: F) -> ForEach<T, impl Fn(&T) -> K + 'static, F>
+pub fn ForEachBy<T, I, K, Q, V, F>(items: I, key: Q, content: F) -> ForEach<T, Q, F>
 where
     I: IntoIterator<Item = T>,
     T: Clone + 'static,
     K: Hash + 'static,
+    Q: Fn(&T) -> K + 'static,
     V: View,
     F: FnMut(T) -> V + 'static,
 {
@@ -487,12 +496,15 @@ pub(crate) struct Edits {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IndexSet(pub(crate) Vec<usize>);
 impl IndexSet {
+    /// The first of the places.
     pub fn first(&self) -> Option<usize> {
         self.0.first().copied()
     }
+    /// How many places there are.
     pub fn count(&self) -> usize {
         self.0.len()
     }
+    /// The places in order.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.0.iter().copied()
     }
@@ -508,11 +520,13 @@ impl FromIterator<usize> for IndexSet {
 /// What `onDelete` and `onMove` need of a list of items, like Swift's
 /// `remove(atOffsets:)` and `move(fromOffsets:toOffset:)`.
 pub trait RemoveAndMove {
+    /// Removes the items at these places.
     fn remove_at(&mut self, places: &IndexSet);
     /// Puts the items before the one that is at `to` now.
     fn move_to(&mut self, places: &IndexSet, to: usize);
 }
 impl<T> RemoveAndMove for Vec<T> {
+    /// Removes the items at these places.
     fn remove_at(&mut self, places: &IndexSet) {
         for i in places.iter().rev().filter(|i| *i < self.len()).collect::<Vec<_>>() {
             self.remove(i);
@@ -536,10 +550,12 @@ impl<T, V, F: FnMut(T) -> V> ViewOutput<T, V> for F {}
 /// What `Text` shows.
 #[diagnostic::on_unimplemented(message = "`{Self}` cannot be shown as text", label = "write `\"{{value}}\"` to put a value into text")]
 pub trait IntoText {
+    /// The text to show.
     fn into_text(self) -> LocalizedStringResource;
 }
 #[diagnostic::do_not_recommend]
 impl<T: Into<LocalizedStringResource>> IntoText for T {
+    /// The text to show.
     fn into_text(self) -> LocalizedStringResource {
         self.into()
     }
@@ -547,22 +563,37 @@ impl<T: Into<LocalizedStringResource>> IntoText for T {
 
 /// Text or a view used as the label of a control.
 #[diagnostic::on_unimplemented(message = "`{Self}` cannot be a label", label = "expected text or a view")]
-pub trait IntoLabel {
+pub trait IntoLabel: Sized {
+    /// The view to show.
     fn into_label(self) -> impl View;
+    /// The same with this icon, for text that a control puts one next to.
+    #[doc(hidden)]
+    fn into_label_with(self, _icon: &'static str) -> impl View {
+        self.into_label()
+    }
 }
 impl IntoLabel for &str {
     fn into_label(self) -> impl View {
         crate::views::Text(self)
+    }
+    fn into_label_with(self, icon: &'static str) -> impl View {
+        crate::views::Label(self, icon)
     }
 }
 impl IntoLabel for String {
     fn into_label(self) -> impl View {
         crate::views::Text(self)
     }
+    fn into_label_with(self, icon: &'static str) -> impl View {
+        crate::views::Label(self, icon)
+    }
 }
 impl IntoLabel for LocalizedStringResource {
     fn into_label(self) -> impl View {
         crate::views::Text(self)
+    }
+    fn into_label_with(self, icon: &'static str) -> impl View {
+        crate::views::Label(self, icon)
     }
 }
 #[diagnostic::do_not_recommend]
@@ -574,9 +605,11 @@ impl<V: View> IntoLabel for V {
 
 /// Converts what `selection:`, `is_on:` and similar parameters accept.
 pub trait IntoBinding<T: 'static> {
+    /// The binding.
     fn into_binding(self) -> Binding<T>;
 }
 impl<T: 'static, B: Into<Binding<T>>> IntoBinding<T> for B {
+    /// The binding.
     fn into_binding(self) -> Binding<T> {
         self.into()
     }

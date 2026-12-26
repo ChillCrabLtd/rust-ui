@@ -118,15 +118,18 @@ pub struct PhotosPicker<L, S: 'static> {
     filter: Option<PhotosPickerFilter>,
     open: State<bool>,
 }
+/// In `ui!`: `PhotosPicker("Choose a photo", selection: $photo, matching: .images)`.
 #[allow(non_snake_case)]
 pub fn PhotosPicker<S: PhotosSelection>(label: impl IntoLabel, selection: impl Into<Binding<S>>) -> PhotosPicker<impl View, S> {
     PhotosPicker { label: label.into_label(), selection: selection.into(), limit: None, filter: None, open: State::new(false) }
 }
 impl<L, S> PhotosPicker<L, S> {
+    /// How many can be chosen, for several.
     pub fn max_selection_count(mut self, count: impl Into<Option<usize>>) -> Self {
         self.limit = count.into();
         self
     }
+    /// What can be chosen.
     pub fn matching(mut self, filter: impl Into<Option<PhotosPickerFilter>>) -> Self {
         self.filter = filter.into();
         self

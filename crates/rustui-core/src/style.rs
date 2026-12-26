@@ -28,7 +28,9 @@ impl ColorSchemeContrast {
 /// Everything that decides how colours and materials look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Appearance {
+    /// Light or dark.
     pub scheme: ColorScheme,
+    /// Whether the user wants stronger colours.
     pub contrast: ColorSchemeContrast,
     /// Glass lets nothing through.
     pub reduce_transparency: bool,
@@ -74,6 +76,10 @@ pub fn Color(color: Color) -> Color {
 }
 
 impl Color {
+    /// Whether nothing shines through, whatever the appearance.
+    pub(crate) fn is_opaque(&self) -> bool {
+        [self.light, self.dark, self.strong_light, self.strong_dark].iter().all(|c| c[3] >= 1.0)
+    }
     pub const RED: Color = dynamic(0xFF383C, 0xFF4245).strong(dynamic(0xE9152D, 0xFF6165));
     pub const ORANGE: Color = dynamic(0xFF8D28, 0xFF9230).strong(dynamic(0xC55300, 0xFFA056));
     pub const YELLOW: Color = dynamic(0xFFCC00, 0xFFD600).strong(dynamic(0xA16A00, 0xFEDF43));
@@ -94,16 +100,20 @@ impl Color {
     pub const PRIMARY: Color = dynamic(0x000000, 0xFFFFFF);
     pub const SECONDARY: Color = faded(0x3C3C43, 0.6, 0xEBEBF5, 0.6).strong(faded(0x3C3C43, 0.8, 0xEBEBF5, 0.7));
     pub const TERTIARY: Color = faded(0x3C3C43, 0.3, 0xEBEBF5, 0.3).strong(faded(0x3C3C43, 0.7, 0xEBEBF5, 0.55));
+    pub const QUATERNARY: Color = faded(0x3C3C43, 0.18, 0xEBEBF5, 0.16).strong(faded(0x3C3C43, 0.55, 0xEBEBF5, 0.4));
     pub const SEPARATOR: Color = faded(0x3C3C43, 0.12, 0x545458, 0.5);
+    /// The same as [`Color::SYSTEM_BACKGROUND`].
+    pub const BACKGROUND: Color = Self::SYSTEM_BACKGROUND;
     pub const SYSTEM_BACKGROUND: Color = dynamic(0xFFFFFF, 0x000000);
     pub const SECONDARY_SYSTEM_BACKGROUND: Color = dynamic(0xF2F2F7, 0x1C1C1E).strong(dynamic(0xEBEBF0, 0x242426));
     pub const TERTIARY_SYSTEM_BACKGROUND: Color = dynamic(0xFFFFFF, 0x2C2C2E).strong(dynamic(0xFFFFFF, 0x363638));
-    pub const GROUPED_BACKGROUND: Color = dynamic(0xF2F2F7, 0x000000).strong(dynamic(0xEBEBF0, 0x000000));
-    pub const SECONDARY_GROUPED_BACKGROUND: Color = dynamic(0xFFFFFF, 0x1C1C1E).strong(dynamic(0xFFFFFF, 0x242426));
-    pub const FILL: Color = faded(0x787880, 0.2, 0x787880, 0.36).strong(faded(0x787880, 0.28, 0x787880, 0.44));
-    pub const SECONDARY_FILL: Color = faded(0x787880, 0.16, 0x787880, 0.32).strong(faded(0x787880, 0.24, 0x787880, 0.4));
-    pub const TERTIARY_FILL: Color = faded(0x767680, 0.12, 0x767680, 0.24).strong(faded(0x767680, 0.2, 0x767680, 0.32));
-    pub const QUATERNARY_FILL: Color = faded(0x747480, 0.08, 0x767680, 0.18).strong(faded(0x747480, 0.16, 0x767680, 0.26));
+    pub const SYSTEM_GROUPED_BACKGROUND: Color = dynamic(0xF2F2F7, 0x000000).strong(dynamic(0xEBEBF0, 0x000000));
+    pub const SECONDARY_SYSTEM_GROUPED_BACKGROUND: Color = dynamic(0xFFFFFF, 0x1C1C1E).strong(dynamic(0xFFFFFF, 0x242426));
+    pub const TERTIARY_SYSTEM_GROUPED_BACKGROUND: Color = dynamic(0xF2F2F7, 0x2C2C2E).strong(dynamic(0xEBEBF0, 0x363638));
+    pub const SYSTEM_FILL: Color = faded(0x787880, 0.2, 0x787880, 0.36).strong(faded(0x787880, 0.28, 0x787880, 0.44));
+    pub const SECONDARY_SYSTEM_FILL: Color = faded(0x787880, 0.16, 0x787880, 0.32).strong(faded(0x787880, 0.24, 0x787880, 0.4));
+    pub const TERTIARY_SYSTEM_FILL: Color = faded(0x767680, 0.12, 0x767680, 0.24).strong(faded(0x767680, 0.2, 0x767680, 0.32));
+    pub const QUATERNARY_SYSTEM_FILL: Color = faded(0x747480, 0.08, 0x767680, 0.18).strong(faded(0x747480, 0.16, 0x767680, 0.26));
 
     /// Components from 0 to 1, in sRGB.
     pub const fn rgb(red: f32, green: f32, blue: f32) -> Self {
@@ -117,6 +127,8 @@ impl Color {
     pub const fn strong(self, strong: Color) -> Self {
         Color { strong_light: strong.strong_light, strong_dark: strong.strong_dark, ..self }
     }
+    /// Components from 0 to 1, in sRGB. In `ui!`: `Color(red: 1, green: 0.5, blue: 0,
+    /// opacity: 0.5)`.
     pub const fn rgba(red: f32, green: f32, blue: f32, opacity: f32) -> Self {
         let c = [red, green, blue, opacity];
         Color::both(c, c)
@@ -125,9 +137,11 @@ impl Color {
     pub const fn hex(rgb: u32) -> Self {
         dynamic(rgb, rgb)
     }
+    /// One colour for light mode and one for dark mode.
     pub const fn light_dark(light: Color, dark: Color) -> Self {
         Color { light: light.light, dark: dark.dark, strong_light: light.strong_light, strong_dark: dark.strong_dark }
     }
+    /// The same colour, this much of it from 0 to 1.
     pub const fn opacity(mut self, opacity: f64) -> Self {
         self.light[3] *= opacity as f32;
         self.dark[3] *= opacity as f32;
@@ -159,6 +173,7 @@ impl Color {
     }
 }
 
+/// How bold text is, from 100 to 900.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FontWeight(pub u16);
 impl FontWeight {
@@ -395,6 +410,8 @@ impl Font {
         let (design, width) = (FontDesign::Default, FontWidth::STANDARD);
         Font { size, line_height, weight: FontWeight::REGULAR, italic: false, monospaced_digit: false, design, width, name: None, sizes: None }
     }
+    /// The usual font in a size of your own, which grows with the text size of the user:
+    /// `.system(size: 17, weight: .bold)`.
     pub fn system(size: impl Into<f64>) -> Self {
         let size = size.into();
         Font::plain(size, (size * 1.2).round())
@@ -441,17 +458,21 @@ impl Font {
         self.sizes = None;
         self
     }
+    /// The same font in another weight.
     pub const fn weight(mut self, weight: FontWeight) -> Self {
         self.weight = weight;
         self
     }
+    /// The same font in bold.
     pub const fn bold(self) -> Self {
         self.weight(FontWeight::BOLD)
     }
+    /// The same font, slanted.
     pub const fn italic(mut self) -> Self {
         self.italic = true;
         self
     }
+    /// The same font with digits that are all as wide, for numbers that change.
     pub const fn monospaced_digit(mut self) -> Self {
         self.monospaced_digit = true;
         self
@@ -461,9 +482,11 @@ impl Font {
         self.design = design;
         self
     }
+    /// The same size with letters that are all as wide.
     pub const fn monospaced(self) -> Self {
         self.design(FontDesign::Monospaced)
     }
+    /// The same font with narrow or wide letters.
     pub const fn width(mut self, width: FontWidth) -> Self {
         self.width = width;
         self
@@ -487,6 +510,7 @@ fn known(name: &str) -> &'static str {
     })
 }
 
+/// Which side lines of text start at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TextAlignment {
     #[default]
@@ -516,6 +540,7 @@ impl TextAlignment {
     pub const TRAILING: Self = Self::Trailing;
 }
 
+/// Across or down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
     Horizontal,

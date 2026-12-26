@@ -4,6 +4,13 @@ description = "Native apps in pure Rust: SwiftUI's syntax and layout, one render
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+# They need the rest of the repository.
+exclude = ["tests"]
+keywords = ["ui", "gui", "ios", "android", "swiftui"]
+categories = ["gui", "os::ios-apis", "os::android-apis"]
 
 [dependencies]
 rustui-core.workspace = true
@@ -18,3 +25,6 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "UIResponder", "UIViewController"] }
+
+[lints]
+workspace = true

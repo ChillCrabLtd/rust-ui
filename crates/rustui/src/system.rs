@@ -1,8 +1,9 @@
 //! What the system does for apps: its pickers, notices, secrets and folders.
 //!
 //! Each of these costs an app nothing until it is used. What needs a reason in
-//! the app's `Cargo.toml`, such as the camera, is in a crate of its own; see
-//! [`crate::ui_kit`] and the README for how such crates are made.
+//! the app's `Cargo.toml`, such as the camera, is in a crate of its own. See
+//! [Calling iOS from Rust](https://github.com/ChillCrabLtd/rust-ui/blob/main/docs/native.md)
+//! for how such crates are made.
 //!
 //! What a platform does not have yet fails with a message that says so. In tests
 //! and snapshots nothing here reaches the system: pickers close again unless
@@ -33,9 +34,12 @@ use std::rc::Rc;
 /// A place on Earth, in degrees: north of the equator and east of Greenwich.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Coordinate {
+    /// From -90 at the South Pole to 90 at the North Pole.
     pub latitude: f64,
+    /// From -180 to 180.
     pub longitude: f64,
 }
+/// A place by its latitude and longitude: `Coordinate(21.03, 105.83)`.
 #[allow(non_snake_case)]
 pub const fn Coordinate(latitude: f64, longitude: f64) -> Coordinate {
     Coordinate { latitude, longitude }
@@ -153,23 +157,33 @@ pub enum SystemPicker {
     Photos {
         /// 0 for any number.
         limit: usize,
+        /// What can be chosen.
         filter: Option<PhotosPickerFilter>,
         /// Takes what was picked, which is nothing if the user closes it.
         done: Box<dyn FnOnce(Vec<PhotosPickerItem>)>,
     },
     Import {
+        /// What can be chosen.
         types: Vec<UTType>,
+        /// Whether several files can be chosen.
         multiple: bool,
+        /// Takes the files that were chosen.
         done: Done,
     },
     Export {
+        /// What to save.
         item: ExportItem,
+        /// What kind of file it is.
         content_type: UTType,
+        /// What to call it at first.
         name: String,
+        /// Takes the files that were chosen.
         done: Done,
     },
     Preview {
+        /// What to show.
         file: PathBuf,
+        /// Runs when it is closed.
         done: Box<dyn FnOnce()>,
     },
 }

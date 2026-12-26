@@ -110,6 +110,7 @@ impl<T: AppStorageValue> AppStorageValue for Option<T> {
 
 /// Where values are kept by name. The shell brings those of the system.
 pub trait KeyValueStore {
+    /// The value that is kept under a key.
     fn get(&self, key: &str) -> Option<StoredValue>;
     /// Keeps a value, or forgets the key.
     fn set(&self, key: &str, value: Option<&StoredValue>);
@@ -118,6 +119,7 @@ pub trait KeyValueStore {
 #[derive(Default)]
 pub struct MemoryStore(RefCell<BTreeMap<String, StoredValue>>);
 impl KeyValueStore for MemoryStore {
+    /// The value that is kept under a key.
     fn get(&self, key: &str) -> Option<StoredValue> {
         self.0.borrow().get(key).cloned()
     }
@@ -196,6 +198,7 @@ impl<T: AppStorageValue> AppStorage<T> {
         });
         AppStorage { place, key, default, slot }
     }
+    /// The value, or the default if none is kept.
     pub fn get(&self) -> T {
         self.slot.with(|v| v.as_ref().and_then(T::restore)).unwrap_or_else(|| self.default.clone())
     }
@@ -211,6 +214,7 @@ impl<T: AppStorageValue> AppStorage<T> {
             self.slot.set(value);
         }
     }
+    /// Changes the value in place, and keeps it.
     pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let mut value = self.get();
         let result = f(&mut value);
@@ -228,6 +232,7 @@ impl<T: AppStorageValue> AppStorage<T> {
     }
 }
 impl AppStorage<bool> {
+    /// Turns true into false and back.
     pub fn toggle(&self) {
         self.update(|v| *v = !*v);
     }

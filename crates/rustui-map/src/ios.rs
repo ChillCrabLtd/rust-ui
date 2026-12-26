@@ -39,13 +39,15 @@ struct Region {
     center: Spot,
     span: Span,
 }
-// SAFETY: the structs as CoreLocation and MapKit declare them.
+// SAFETY: the struct as CoreLocation declares it.
 unsafe impl Encode for Spot {
     const ENCODING: Encoding = Encoding::Struct("CLLocationCoordinate2D", &[f64::ENCODING, f64::ENCODING]);
 }
+// SAFETY: the struct as MapKit declares it, without a name.
 unsafe impl Encode for Span {
     const ENCODING: Encoding = Encoding::Struct("?", &[f64::ENCODING, f64::ENCODING]);
 }
+// SAFETY: the struct as MapKit declares it, without a name.
 unsafe impl Encode for Region {
     const ENCODING: Encoding = Encoding::Struct("?", &[Spot::ENCODING, Span::ENCODING]);
 }
@@ -105,13 +107,19 @@ impl UIViewRepresentable for MapView {
         }
     }
     fn dismantle_ui_view(map: &MKMapView, _: &Self::Coordinator) {
+        // SAFETY: a property that can be null.
         unsafe { msg_send![map, setDelegate: None::<&AnyObject>] }
     }
 }
 
+/// Whether there is such a place. MapKit throws an exception for others, and for
+/// numbers that are none.
+fn exists(c: Coordinate) -> bool {
+    c.latitude.abs() <= 90.0 && c.longitude.abs() <= 180.0
+}
 fn go(map: &MKMapView, position: MapCameraPosition, pins: &[Pin], animated: bool) {
-    // SAFETY: methods of the map with the types that MapKit declares. It throws an
-    // exception for places that do not exist.
+    // SAFETY: methods of the map with the types that MapKit declares, and with places
+    // that exist.
     unsafe {
         match position {
             MapCameraPosition::PositionedByUser => {}
@@ -123,10 +131,11 @@ fn go(map: &MKMapView, position: MapCameraPosition, pins: &[Pin], animated: bool
             }
             MapCameraPosition::Region(r) => {
                 let span = Span { latitude: r.latitude_delta.clamp(0.0, 180.0), longitude: r.longitude_delta.clamp(0.0, 360.0) };
-                if r.center.latitude.abs() <= 90.0 && r.center.longitude.abs() <= 180.0 {
+                if exists(r.center) && !span.latitude.is_nan() && !span.longitude.is_nan() {
                     let _: () = msg_send![map, setRegion: Region { center: spot(r.center), span }, animated: animated];
                 }
             }
+            MapCameraPosition::Camera(c) if !exists(c.center_coordinate) => {}
             MapCameraPosition::Camera(c) => {
                 let camera: Retained<AnyObject> = msg_send![
                     class!(MKMapCamera),

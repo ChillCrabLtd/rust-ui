@@ -291,7 +291,7 @@ impl View for FruitBox {
             }
             .frame(maxWidth: .infinity, minHeight: 330)
             .padding(.vertical, 16)
-            .background(if self.over { .green.opacity(0.35) } else { .tertiaryFill }, in: .rect(cornerRadius: 20))
+            .background(if self.over { .green.opacity(0.35) } else { .tertiarySystemFill }, in: .rect(cornerRadius: 20))
         }
     }
 }
@@ -709,7 +709,7 @@ impl View for Effects {
                     Toggle("Inverted", isOn: $inverted)
                 }
             }
-            .background(.groupedBackground)
+            .background(.systemGroupedBackground)
             .navigationTitle("Effects")
             .navigationBarTitleDisplayMode(.inline)
         }

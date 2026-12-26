@@ -1,0 +1,22 @@
+[package]
+name = "guide-check"
+description = "Compiles and runs the code in the guides."
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rustui.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# For pictures of the sample apps.
+[dev-dependencies]
+chat = { path = "../../examples/chat" }
+news = { path = "../../examples/news" }
+notes = { path = "../../examples/notes" }
+
+[lints]
+workspace = true

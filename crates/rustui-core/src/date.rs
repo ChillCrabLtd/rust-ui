@@ -35,32 +35,41 @@ impl Date {
     pub fn at(self, hour: u8, minute: u8) -> Self {
         Date { hour: hour.min(23), minute: minute.min(59), second: 0, ..self }
     }
+    /// Such as 2026.
     pub fn year(&self) -> i32 {
         self.year
     }
+    /// From 1 to 12.
     pub fn month(&self) -> u8 {
         self.month
     }
+    /// From 1 to 31.
     pub fn day(&self) -> u8 {
         self.day
     }
+    /// From 0 to 23.
     pub fn hour(&self) -> u8 {
         self.hour
     }
+    /// From 0 to 59.
     pub fn minute(&self) -> u8 {
         self.minute
     }
+    /// From 0 to 59.
     pub fn second(&self) -> u8 {
         self.second
     }
+    /// The same time some days later, or earlier for a negative number.
     pub fn adding_days(self, days: i64) -> Self {
         let there = Self::from_days(self.days() + days);
         Date { hour: self.hour, minute: self.minute, second: self.second, ..there }
     }
+    /// The same day some months later. The 31st becomes the last day of a shorter month.
     pub fn adding_months(self, months: i64) -> Self {
         let all = i64::from(self.year) * 12 + i64::from(self.month) - 1 + months;
         self.on(all.div_euclid(12) as i32, all.rem_euclid(12) as u8 + 1, self.day)
     }
+    /// Whether both are on the same day, whatever the time.
     pub fn is_same_day(&self, other: &Date) -> bool {
         self.days() == other.days()
     }

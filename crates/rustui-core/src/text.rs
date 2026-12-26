@@ -296,6 +296,9 @@ impl TextSystem {
         self.register(Blob::new(Arc::new(data)));
         self.cache.clear();
     }
+    pub(crate) fn forget(&mut self) {
+        self.cache = IdMap::default();
+    }
     fn register(&mut self, data: Blob<u8>) {
         for (id, fonts) in self.fonts.collection.register_fonts(data.clone(), None) {
             let Some(family) = self.fonts.collection.family_name(id).map(String::from) else { continue };

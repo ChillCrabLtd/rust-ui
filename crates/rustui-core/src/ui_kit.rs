@@ -13,8 +13,9 @@ use std::rc::Rc;
 
 /// The window of the app.
 pub fn key_window() -> Option<Retained<UIWindow>> {
-    // SAFETY: called on the main thread; these are properties of the app and of its
-    // window scene.
+    // UIKit is only there on the main thread.
+    main_thread();
+    // SAFETY: these are properties of the app and of its window scene.
     unsafe {
         let app: Retained<AnyObject> = msg_send![class!(UIApplication), sharedApplication];
         let scenes: Retained<AnyObject> = msg_send![&*app, connectedScenes];
@@ -42,19 +43,15 @@ pub fn present(controller: &UIViewController) {
     top.presentViewController_animated_completion(controller, true, None);
 }
 /// Keeps an object for as long as another one exists. UIKit does not keep
-/// delegates.
+/// delegates. The owner can have several.
 pub fn keep(owner: &AnyObject, kept: Retained<NSObject>) {
-    static KEY: u8 = 0;
     // OBJC_ASSOCIATION_RETAIN_NONATOMIC
     const RETAIN: usize = 1;
-    // SAFETY: both are live objects, and the key is an address that is unique.
+    let object = Retained::as_ptr(&kept);
+    // SAFETY: both are live objects. The key is only an address, that of the object
+    // itself, which nothing else has for as long as it is kept.
     unsafe {
-        objc2::ffi::objc_setAssociatedObject(
-            std::ptr::from_ref(owner).cast_mut(),
-            (&raw const KEY).cast::<std::ffi::c_void>(),
-            Retained::as_ptr(&kept).cast_mut().cast(),
-            RETAIN,
-        );
+        objc2::ffi::objc_setAssociatedObject(std::ptr::from_ref(owner).cast_mut(), object.cast::<std::ffi::c_void>(), object.cast_mut().cast(), RETAIN);
     }
 }
 /// Loads a framework of the system when it is first needed, so that apps that do

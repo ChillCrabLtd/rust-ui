@@ -29,11 +29,14 @@ pub struct TabSection<C> {
     title: LocalizedStringResource,
     content: C,
 }
+/// In `ui!`: `TabSection("Library") { Tab(..) { .. } .. }`.
 #[allow(non_snake_case)]
 pub fn TabSection<C: View>(title: impl Into<LocalizedStringResource>, content: C) -> TabSection<C> {
     TabSection { title: title.into(), content }
 }
-primitive!([C: View] TabSection<C>, |this, cx| {
+primitive!([C: View] TabSection<C>, rows |this, to| {
+    this.content.rows(to);
+}, |this, cx| {
     let title = this.title.plain(&cx.env.locale);
     cx.with_env(|e| e.tab_section = Some(title.into()), |cx| this.content.build(cx));
 });

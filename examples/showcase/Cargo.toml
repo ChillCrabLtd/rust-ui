@@ -1,8 +1,10 @@
 [package]
 name = "showcase"
+publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -37,3 +39,6 @@ NSLocationWhenInUseUsageDescription = "To show where you are on the map"
 # For notifications from a server.
 [package.metadata.rustui.entitlements]
 aps-environment = "development"
+
+[lints]
+workspace = true

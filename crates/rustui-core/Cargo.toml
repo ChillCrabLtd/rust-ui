@@ -4,6 +4,10 @@ description = "Views, state, layout, gestures and animation for rustui. No platf
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["ui", "ios", "android", "swiftui"]
+categories = ["gui"]
 
 [dependencies]
 kurbo.workspace = true
@@ -29,3 +33,6 @@ objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "objc2"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSLayoutConstraint", "UIResponder", "UIView", "UIViewController", "UIWindow"] }
+
+[lints]
+workspace = true

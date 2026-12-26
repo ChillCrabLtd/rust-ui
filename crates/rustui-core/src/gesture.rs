@@ -129,6 +129,7 @@ impl Attached {
 /// )
 /// ```
 pub trait Gesture: Clone + 'static {
+    /// What the gesture tells its actions.
     type Value: Clone + PartialEq + 'static;
     #[doc(hidden)]
     fn recognizer(&self) -> Box<dyn Recognizer<Self::Value>>;
@@ -173,6 +174,7 @@ pub trait Gesture: Clone + 'static {
 /// How the changes made with it are animated.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Transaction {
+    /// For what the gesture changes.
     pub animation: Option<Animation>,
 }
 impl Transaction {
@@ -197,6 +199,7 @@ impl<T> Clone for GestureState<T> {
     }
 }
 impl<T: Clone + 'static> GestureState<T> {
+    /// Starts with this value, and goes back to it when the gesture ends.
     pub fn new(initial: T) -> Self {
         GestureState { value: State::new(initial.clone()), initial: Rc::new(initial), reset: None }
     }
@@ -205,6 +208,7 @@ impl<T: Clone + 'static> GestureState<T> {
         self.reset = Some(animation);
         self
     }
+    /// The value now. A view that reads it runs again when it changes.
     pub fn get(&self) -> T {
         self.value.get()
     }
@@ -260,6 +264,7 @@ const TAPS_APART: f64 = 45.0;
 pub struct TapGesture {
     count: u32,
 }
+/// A tap, or several: `TapGesture(count: 2).onEnded { |_| .. }`.
 #[allow(non_snake_case)]
 pub fn TapGesture() -> TapGesture {
     TapGesture { count: 1 }
@@ -284,22 +289,27 @@ pub struct SpatialTapGesture {
     count: u32,
     space: CoordinateSpace,
 }
+/// A tap that tells where it was.
 #[allow(non_snake_case)]
 pub fn SpatialTapGesture() -> SpatialTapGesture {
     SpatialTapGesture { count: 1, space: CoordinateSpace::Local }
 }
 impl SpatialTapGesture {
+    /// How many taps in quick succession.
     pub fn count(mut self, count: u32) -> Self {
         self.count = count.max(1);
         self
     }
+    /// What places are measured from: the view, or with `.global` the window.
     pub fn coordinate_space(mut self, space: CoordinateSpace) -> Self {
         self.space = space;
         self
     }
 }
+/// Where a tap was.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpatialTapValue {
+    /// Where the finger is.
     pub location: Point,
 }
 impl Gesture for SpatialTapGesture {
@@ -377,11 +387,13 @@ pub struct LongPressGesture {
     maximum_distance: f64,
     pressing: Option<Rc<dyn Fn(bool)>>,
 }
+/// A finger that rests for a while.
 #[allow(non_snake_case)]
 pub fn LongPressGesture() -> LongPressGesture {
     LongPressGesture { minimum_duration: 0.5, maximum_distance: 10.0, pressing: None }
 }
 impl LongPressGesture {
+    /// How long the finger has to rest, 0.5 seconds if left out.
     pub fn minimum_duration(mut self, seconds: impl Into<f64>) -> Self {
         self.minimum_duration = seconds.into();
         self
@@ -449,8 +461,11 @@ impl Recognizer<bool> for LongPress {
 /// State of a drag, in the coordinates of the view that receives it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DragValue {
+    /// Where the finger went down.
     pub start_location: Point,
+    /// Where the finger is.
     pub location: Point,
+    /// How far the finger has moved.
     pub translation: Vec2,
     /// Points per second.
     pub velocity: Vec2,
@@ -460,6 +475,7 @@ impl DragValue {
     pub fn predicted_end_translation(&self) -> Vec2 {
         self.translation + self.velocity * 0.25
     }
+    /// Where it would come to rest if it were thrown.
     pub fn predicted_end_location(&self) -> Point {
         self.start_location + self.predicted_end_translation()
     }
@@ -471,6 +487,7 @@ pub struct DragGesture {
     minimum_distance: f64,
     space: CoordinateSpace,
 }
+/// A finger that moves: `DragGesture().onChanged { |drag| self.at = drag.translation }`.
 #[allow(non_snake_case)]
 pub fn DragGesture() -> DragGesture {
     DragGesture { minimum_distance: 10.0, space: CoordinateSpace::Local }
@@ -482,6 +499,7 @@ impl DragGesture {
         self.minimum_distance = distance.into();
         self
     }
+    /// What places are measured from: the view, or with `.global` the window.
     pub fn coordinate_space(mut self, space: CoordinateSpace) -> Self {
         self.space = space;
         self
@@ -542,6 +560,7 @@ impl Recognizer<DragValue> for Dragging {
 pub struct MagnifyGesture {
     minimum_scale_delta: f64,
 }
+/// Two fingers that move apart or together.
 #[allow(non_snake_case)]
 pub fn MagnifyGesture() -> MagnifyGesture {
     MagnifyGesture { minimum_scale_delta: 0.01 }
@@ -553,6 +572,7 @@ impl MagnifyGesture {
         self
     }
 }
+/// How far two fingers have been moved apart.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MagnifyValue {
     /// How many times further apart the fingers are than at the start.
@@ -576,6 +596,7 @@ impl Gesture for MagnifyGesture {
 pub struct RotateGesture {
     minimum_angle_delta: f64,
 }
+/// Two fingers that turn.
 #[allow(non_snake_case)]
 pub fn RotateGesture() -> RotateGesture {
     RotateGesture { minimum_angle_delta: 1.0 }
@@ -587,6 +608,7 @@ impl RotateGesture {
         self
     }
 }
+/// How far two fingers have been turned.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RotateValue {
     /// Clockwise since the start, in degrees, for `.rotationEffect(..)`.
@@ -897,12 +919,15 @@ impl<A, B> Both<A, B> {
     }
 }
 
+/// Two gestures at the same time, made by `.simultaneously(with:)`.
 #[derive(Clone)]
 pub struct SimultaneousGesture<A, B>(A, B);
 /// What each of two simultaneous gestures has to tell.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimultaneousValue<A, B> {
+    /// The value of the first gesture, once there is one.
     pub first: Option<A>,
+    /// The value of the second gesture, once there is one.
     pub second: Option<B>,
 }
 impl<A: Gesture, B: Gesture> Gesture for SimultaneousGesture<A, B> {
@@ -944,6 +969,7 @@ impl<A, B> Recognizer<SimultaneousValue<A, B>> for Simultaneous<A, B> {
     }
 }
 
+/// The second gesture if the first does not happen, made by `.exclusively(before:)`.
 #[derive(Clone)]
 pub struct ExclusiveGesture<A, B>(A, B);
 /// Which of two gestures it was.
@@ -1006,6 +1032,7 @@ impl<A, B> Recognizer<ExclusiveValue<A, B>> for Exclusive<A, B> {
     }
 }
 
+/// One gesture after the other, made by `.sequenced(before:)`.
 #[derive(Clone)]
 pub struct SequenceGesture<A, B>(A, B);
 /// How far two gestures in a row are.

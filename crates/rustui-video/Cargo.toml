@@ -4,6 +4,10 @@ description = "Films in RustUI apps: VideoPlayer and AVPlayer, as in SwiftUI and
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["ui", "ios", "android", "swiftui"]
+categories = ["gui"]
 
 [dependencies]
 rustui.workspace = true
@@ -12,3 +16,6 @@ rustui.workspace = true
 objc2 = "0.6"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSKeyValueObserving", "NSObject", "NSObjCRuntime", "NSString", "NSURL"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIResponder", "UIViewController"] }
+
+[lints]
+workspace = true

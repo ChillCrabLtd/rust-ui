@@ -45,6 +45,7 @@ const MORPH: Animation = Animation::spring(0.38, 0.82);
 /// Corners of the screen, which pages have while they move.
 const SCREEN_CORNER: f64 = 62.0;
 
+/// How a page shows its title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitleDisplayMode {
     Large,
@@ -172,16 +173,18 @@ impl PartialEq for PathValue {
     }
 }
 
-/// The pages on a [`NavigationStack`] as values, which can be of any types.
+/// The pages on a [`struct@NavigationStack`] as values, which can be of any types.
 /// When they all have the same type, a `Vec` of it does as well.
 #[derive(Clone, Default, PartialEq)]
 pub struct NavigationPath {
     values: Vec<PathValue>,
 }
 impl NavigationPath {
+    /// Only the first page.
     pub fn new() -> Self {
         Self::default()
     }
+    /// Opens the page for a value on top of the others.
     pub fn append(&mut self, value: impl PartialEq + 'static) {
         self.values.push(PathValue::new(value));
     }
@@ -189,12 +192,15 @@ impl NavigationPath {
     pub fn remove_last(&mut self) {
         self.values.pop();
     }
+    /// Goes back to the first page.
     pub fn clear(&mut self) {
         self.values.clear();
     }
+    /// How many pages are open on top of the first one.
     pub fn count(&self) -> usize {
         self.values.len()
     }
+    /// Whether only the first page is there.
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
     }
@@ -364,6 +370,7 @@ impl Controller {
     fn count(&self) -> usize {
         self.pages.borrow().len() - usize::from(self.popping.get())
     }
+    /// Whether only the first page is there.
     pub fn is_empty(&self) -> bool {
         self.count() == 0
     }
@@ -463,7 +470,7 @@ impl Controller {
     }
 }
 
-/// Shows a page and the pages pushed on top of it by [`NavigationLink`]s or by
+/// Shows a page and the pages pushed on top of it by [`struct@NavigationLink`]s or by
 /// writing to a path.
 #[derive(Clone)]
 pub struct NavigationStack<C> {
@@ -471,6 +478,8 @@ pub struct NavigationStack<C> {
     path: Option<PathBinding>,
     in_column: bool,
 }
+/// In `ui!`: `NavigationStack { .. }`, or `NavigationStack(path: $path) { .. }` to open
+/// pages from code.
 #[allow(non_snake_case)]
 pub fn NavigationStack<C: View>(root: C) -> NavigationStack<C> {
     NavigationStack { root, path: None, in_column: false }
@@ -597,9 +606,10 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth
     let large = !info.inline.get() && !title.is_empty() && !hidden;
     let beside = cx.env.side_bars.filter(|_| !cx.env.in_sheet);
     let mut part = |cx: &mut BuildCx, key: &str, v: AnyView| children.append(&mut cx.collect(key, |cx| v.build(cx)));
+    let untitled = title.is_empty();
     let heading = |v: Text| {
         let v = v.line_limit(1).foreground_style(Color::PRIMARY).allows_hit_testing(false);
-        AnyView::new(v.accessibility_add_traits(AccessibilityTraits::IS_HEADER).dynamic_type_size(..=DynamicTypeSize::XxxLarge))
+        AnyView::new(v.accessibility_add_traits(AccessibilityTraits::IS_HEADER).accessibility_hidden(untitled).dynamic_type_size(..=DynamicTypeSize::XxxLarge))
     };
     part(cx, "title", heading(Text(&title).font(Font::HEADLINE)));
     part(
@@ -845,10 +855,9 @@ impl Element for PageEl {
         }
         // Its bar takes the place of the one at the bottom.
         let end = if on_keyboard { size.height - BOTTOM } else { end };
-        if on_keyboard {
-            let p = Proposal::new(size.width - 2.0 * KEYBOARD_SIDE, BOTTOM);
-            keyboard.place(Point::new(KEYBOARD_SIDE, end), p, cx);
-        }
+        // Without a keyboard it waits below the screen, to come up with the next.
+        let y = if on_keyboard { end } else { size.height + self.bleed.get().y1 };
+        keyboard.place(Point::new(KEYBOARD_SIDE, y), Proposal::new(size.width - 2.0 * KEYBOARD_SIDE, BOTTOM), cx);
         let safe = Rect { y0: cx.origin.y + bar, y1: if has_bottom || on_keyboard { cx.origin.y + end } else { cx.safe.y1 }, ..cx.safe };
         cx.with_safe(safe, |cx| {
             let area = Size::new(size.width, (end - bar).max(0.0));
@@ -1255,7 +1264,7 @@ impl Element for StackEl {
     }
 }
 
-/// Pushes a page onto the enclosing [`NavigationStack`] when tapped.
+/// Pushes a page onto the enclosing [`struct@NavigationStack`] when tapped.
 #[derive(Clone)]
 pub struct NavigationLink<L> {
     label: L,
@@ -1266,6 +1275,8 @@ impl<L> NavigationLink<L> {
         if let Origin::Value(v) = &self.to { Some(v.value.clone()) } else { None }
     }
 }
+/// In `ui!`: `NavigationLink("About") { AboutPage() }`, or `NavigationLink("Hanoi",
+/// value: Route::City)`.
 #[allow(non_snake_case)]
 pub fn NavigationLink<V: View>(label: impl IntoLabel, destination: impl Fn() -> V + 'static) -> NavigationLink<impl View> {
     NavigationLink { label: label.into_label(), to: Origin::View(Id::ROOT, Rc::new(move || AnyView::new(destination()))) }

@@ -52,7 +52,7 @@ impl View for FromTheWeb {
                 Section("With a placeholder") {
                     HStack(spacing: 12) {
                         for size in [44.0, 64.0, 84.0] {
-                            AsyncImage(url: PHOTO) { |image| image.resizable().scaledToFill() } placeholder: { Color(.fill) }
+                            AsyncImage(url: PHOTO) { |image| image.resizable().scaledToFill() } placeholder: { Color(.systemFill) }
                                 .frame(width: size, height: size)
                                 .clipShape(Circle())
                                 .accessibilityLabel("Round photo")

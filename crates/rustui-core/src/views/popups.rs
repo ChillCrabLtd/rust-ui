@@ -506,7 +506,8 @@ component!([V: View, C: View] Anchored<V, C>, |this, cx| {
     let track = track_from(&source);
     let marked = this.content.element(SourceEl { source, kind });
     if kind == Kind::Context {
-        let press = Gesture { long_press: Some((0.5, Rc::new(move || own.set(true)))), track: Some(track), ..Gesture::default() };
+        // In a list the whole row opens it.
+        let press = Gesture { long_press: Some((0.5, Rc::new(move || own.set(true)))), track: Some(track), fills_row: true, ..Gesture::default() };
         let name = spoken("Show context menu", &cx.env.locale, &[]);
         marked.element(super::modifiers::GestureEl(press)).accessibility_action_named(name, move || own.set(true)).build(cx);
     } else {
@@ -564,7 +565,7 @@ pub(crate) fn popover(content: impl View, open: Binding<bool>, popup: impl View)
 }
 pub(crate) fn confirmation_dialog(
     content: impl View,
-    title: LocalizedStringResource,
+    title: Option<LocalizedStringResource>,
     open: Binding<bool>,
     actions: impl View,
     message: impl View,
@@ -577,7 +578,7 @@ pub(crate) fn confirmation_dialog(
 /// The title, message and buttons of a confirmation dialog.
 #[derive(Clone)]
 struct DialogPane<M, A> {
-    title: LocalizedStringResource,
+    title: Option<LocalizedStringResource>,
     message: M,
     actions: A,
     rows: Rows,
@@ -736,13 +737,13 @@ pub(crate) fn row(label: AnyView, rows: &Rows, pressed: bool, color: Color, mark
     let (line, lines) = (env.scaled(Font::BODY).line_height, if large { 2 } else { 1 });
     match rows {
         Rows::Palette(_) => {
-            let fill = if pressed { Color::FILL } else { Color::CLEAR };
+            let fill = if pressed { Color::SYSTEM_FILL } else { Color::CLEAR };
             let label = label.foreground_style(color).frame(Frame::new().max_width(f64::INFINITY).max_height(f64::INFINITY));
             AnyView::new(label.background(RoundedRectangle(14).fill(fill)))
         }
         Rows::Swipe(_) => AnyView::new(SwipePill { label, color, pressed }),
         Rows::Dialog(_) => {
-            let fill = Color::light_dark(Color::BLACK.opacity(0.135), Color::FILL);
+            let fill = Color::light_dark(Color::BLACK.opacity(0.135), Color::SYSTEM_FILL);
             let fill = if pressed { fill.opacity(1.8) } else { fill };
             let label =
                 label.font(Font::BODY.weight(FontWeight::MEDIUM)).foreground_style(color).line_limit(lines).multiline_text_alignment(TextAlignment::Center);
@@ -750,7 +751,7 @@ pub(crate) fn row(label: AnyView, rows: &Rows, pressed: bool, color: Color, mark
             AnyView::new(label.frame(Frame::new().max_width(f64::INFINITY).min_height(48)).background(RoundedRectangle(24.0).fill(fill)))
         }
         _ => {
-            let fill = if pressed { Color::FILL } else { Color::CLEAR };
+            let fill = if pressed { Color::SYSTEM_FILL } else { Color::CLEAR };
             let label = label.font(Font::BODY).foreground_style(color).line_limit(lines);
             let (line, row, side) = if env.pad && !large { (env.scaled(Font::SUBHEADLINE).line_height, PAD_ROW, 10.0) } else { (line, ROW, 18.0) };
             let label = if env.pad && !large { AnyView::new(label.font(Font::SUBHEADLINE)) } else { AnyView::new(label) };

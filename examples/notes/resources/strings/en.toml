@@ -1,0 +1,3 @@
+# The code is written in English, so only text that changes with a number is here.
+"{count} notes" = { one = "{count} note", other = "{count} notes" }
+"{words} words" = { one = "{words} word", other = "{words} words" }

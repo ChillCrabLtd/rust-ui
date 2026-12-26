@@ -89,7 +89,7 @@ const PALE: [&str; 12] = [
 /// in the middle of a text.
 const SMALL: [&str; 4] = ["springs", "More", "Open a web page", "Share…"];
 /// The pages about lists, pickers and other parts of apps.
-const PARTS: [&str; 17] = [
+const PARTS: [&str; 18] = [
     "Swipe, refresh, edit",
     "Select rows",
     "Headers that stay",
@@ -104,6 +104,7 @@ const PARTS: [&str; 17] = [
     "Boxes and links",
     "Styles of your own",
     "Scroll to a row",
+    "Starting at the end",
     "Pages and cards",
     "Grids",
     "A layout of your own",

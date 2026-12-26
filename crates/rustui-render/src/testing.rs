@@ -2,7 +2,7 @@
 //! `cargo rustui snapshot`.
 //!
 //! ```ignore
-//! let mut app = TestApp::new(|| Counter());
+//! let mut app = TestApp::new(Counter);
 //! app.tap("Add");
 //! assert!(app.shows("Count: 1"));
 //! app.save("counter.png");
@@ -134,6 +134,7 @@ impl TestApp {
         let at = expect(self.reach(name));
         self.press(at, seconds);
     }
+    /// Taps a point of the window.
     pub fn tap_at(&mut self, at: Point) {
         self.press(at, 0.05);
     }

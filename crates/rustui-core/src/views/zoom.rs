@@ -30,6 +30,7 @@ pub struct ZoomView<C> {
     range: (f64, f64),
     content: C,
 }
+/// In `ui!`: `ZoomView(in: 1.0..=5.0) { Image(.photo).resizable().scaledToFit() }`.
 #[allow(non_snake_case)]
 pub fn ZoomView<C: View>(scales: RangeInclusive<f64>, content: C) -> ZoomView<C> {
     ZoomView { range: (*scales.start(), *scales.end()), content }

@@ -3,6 +3,8 @@
 mod animatable;
 mod builder;
 mod check;
+#[cfg(test)]
+mod fuzz;
 mod observable;
 mod preview;
 mod resources;

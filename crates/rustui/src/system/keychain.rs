@@ -61,6 +61,7 @@ impl Keychain {
         MEMORY.lock().unwrap_or_else(|e| e.into_inner()).insert((self.service.clone(), name.into()), secret.into());
         Ok(())
     }
+    /// The bytes that are kept under a name, or `None` if there are none.
     pub fn data(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
         if crate::platform::is_live() {
             return self.find(name);

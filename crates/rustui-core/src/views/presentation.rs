@@ -29,9 +29,11 @@ pub enum PresentationDetent {
 impl PresentationDetent {
     pub const MEDIUM: Self = Self::Medium;
     pub const LARGE: Self = Self::Large;
+    /// This high: `.height(200)`.
     pub fn height(points: impl Into<f64>) -> Self {
         Self::Height(points.into())
     }
+    /// A share of the screen: `.fraction(0.3)`.
     pub fn fraction(fraction: impl Into<f64>) -> Self {
         Self::Fraction(fraction.into())
     }
@@ -51,19 +53,23 @@ impl PresentationDetent {
 }
 /// One detent or several.
 pub trait IntoDetents {
+    /// All of them.
     fn into_detents(self) -> Vec<PresentationDetent>;
 }
 impl IntoDetents for PresentationDetent {
+    /// All of them.
     fn into_detents(self) -> Vec<PresentationDetent> {
         vec![self]
     }
 }
 impl<const N: usize> IntoDetents for [PresentationDetent; N] {
+    /// All of them.
     fn into_detents(self) -> Vec<PresentationDetent> {
         self.into()
     }
 }
 impl IntoDetents for Vec<PresentationDetent> {
+    /// All of them.
     fn into_detents(self) -> Vec<PresentationDetent> {
         self
     }
@@ -567,6 +573,7 @@ pub struct AlertButton {
     action: Rc<dyn Fn()>,
 }
 impl AlertButton {
+    /// A button that closes the alert and runs an action.
     pub fn new(title: impl Into<LocalizedStringResource>, action: impl Fn() + 'static) -> Self {
         AlertButton { title: title.into(), destructive: false, action: Rc::new(action) }
     }
@@ -574,6 +581,7 @@ impl AlertButton {
     pub fn cancel(title: impl Into<LocalizedStringResource>) -> Self {
         Self::new(title, || {})
     }
+    /// The same in red, for what cannot be taken back.
     pub fn destructive(title: impl Into<LocalizedStringResource>, action: impl Fn() + 'static) -> Self {
         AlertButton { destructive: true, ..Self::new(title, action) }
     }
@@ -586,11 +594,11 @@ impl AlertButton {
 
 /// The title, message and buttons of an alert or dialog.
 /// It is in the middle of a dialog on an iPad.
-pub(crate) fn dialog(title: LocalizedStringResource, message: impl View, actions: impl View, stacked: bool, middle: bool) -> impl View {
-    let message = Optional(message).font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY);
+pub(crate) fn dialog(title: Option<LocalizedStringResource>, message: impl View, actions: impl View, stacked: bool, middle: bool) -> impl View {
+    let message = Optional(message, HorizontalAlignment::LEADING, None).font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY);
     let (font, side, at) =
         if middle { (Font::BODY, HorizontalAlignment::CENTER, Alignment::CENTER) } else { (Font::HEADLINE, HorizontalAlignment::LEADING, Alignment::LEADING) };
-    let heading = VStack((Text(title).font(font), message)).alignment(side).spacing(7.0);
+    let heading = Optional((title.map(|t| Text(t).font(font)), message), side, Some(7.0));
     let heading = heading.multiline_text_alignment(if middle { TextAlignment::Center } else { TextAlignment::Leading });
     let heading = heading.frame(Frame::new().max_width(f64::INFINITY).alignment(at)).padding((Edge::HORIZONTAL, 14.0));
     VStack((heading, Actions { content: actions, stacked })).spacing(19.0).padding(16.0).padding((Edge::TOP, 7.7))
@@ -606,11 +614,11 @@ primitive!([] Message, |this, cx| {
 });
 /// A stack that takes no space when nothing is in it.
 #[derive(Clone)]
-struct Optional<C>(C);
+struct Optional<C>(C, HorizontalAlignment, Option<f64>);
 primitive!([C: View] Optional<C>, |this, cx| {
     let kids = cx.collect("optional", |cx| this.0.build(cx));
     if !kids.is_empty() {
-        cx.push(super::stacks::column(), kids);
+        cx.push(super::stacks::column_of(this.1, this.2), kids);
     }
 });
 
@@ -660,10 +668,10 @@ pub(crate) fn build_alert(cx: &mut BuildCx, binding: Binding<bool>, title: Local
     }
     // Large text gets most of the screen, a line for each button, and scrolls.
     let panel = if cx.env.settings.dynamic_type_size.is_accessibility_size() {
-        let content = ScrollView(dialog(title, message, actions, true, false)).frame(Frame::new().max_width(370));
+        let content = ScrollView(dialog(Some(title), message, actions, true, false)).frame(Frame::new().max_width(370));
         AnyView::new(GlassPanel(content).padding((Edge::HORIZONTAL, 12.0)))
     } else {
-        AnyView::new(GlassPanel(dialog(title, message, actions, false, false).frame(Frame::new().width(320))))
+        AnyView::new(GlassPanel(dialog(Some(title), message, actions, false, false).frame(Frame::new().width(320))))
     };
     let mut env = cx.env.detached(Dismiss(None));
     let close: Rc<dyn Fn()> = Rc::new(move || binding.set(false));

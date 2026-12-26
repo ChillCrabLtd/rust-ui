@@ -63,7 +63,7 @@ impl<T> Clone for Picker<T> {
 pub fn Picker<T: PartialEq + Clone>(title: impl Into<LocalizedStringResource>, selection: impl Into<Binding<T>>, options: impl View) -> Picker<T> {
     Picker { title: title.into(), selection: selection.into(), options: AnyView::new(options) }
 }
-/// A [`Picker`] without a title, from pairs of a value and its text. In `ui!`:
+/// A [`struct@Picker`] without a title, from pairs of a value and its text. In `ui!`:
 /// `Picker(selection: $size, options: [(0, "Small"), (1, "Large")])`.
 #[allow(non_snake_case)]
 pub fn PickerOptions<T: PartialEq + Clone, S: Into<LocalizedStringResource>>(
@@ -208,8 +208,8 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
             }
             let scheme = cx.env.look();
             let (pill, track) = match style {
-                PickerStyle::Scopes => (Color::TERTIARY_FILL, Color::CLEAR),
-                _ => (Color::light_dark(Color::WHITE, Color::hex(0x69696F)), Color::TERTIARY_FILL),
+                PickerStyle::Scopes => (Color::TERTIARY_SYSTEM_FILL, Color::CLEAR),
+                _ => (Color::light_dark(Color::WHITE, Color::hex(0x69696F)), Color::TERTIARY_SYSTEM_FILL),
             };
             let (pill, track) = (pill.resolve(scheme), track.resolve(scheme));
             let choice = Choice { count, choose: options.choose, tap: None };

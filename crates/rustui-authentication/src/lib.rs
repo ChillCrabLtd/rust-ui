@@ -103,8 +103,8 @@ mod system {
     #[link(name = "LocalAuthentication", kind = "framework")]
     unsafe extern "C" {}
 
-    // SAFETY of all: LAContext and its methods with the types that it declares.
     fn context() -> Retained<NSObject> {
+        // SAFETY: NSObject's plain initializer.
         unsafe { msg_send![class!(LAContext), new] }
     }
     fn policy(how: LocalAuthentication) -> isize {
@@ -113,6 +113,7 @@ mod system {
     /// # Safety
     /// With an NSError.
     unsafe fn error(e: &AnyObject) -> AuthenticationError {
+        // SAFETY: as the caller says, and all errors have these.
         let (code, words): (isize, Retained<NSString>) = unsafe { (msg_send![e, code], msg_send![e, localizedDescription]) };
         match code {
             -1 => AuthenticationError::Failed,
@@ -123,6 +124,7 @@ mod system {
     }
     fn check(context: &NSObject, how: LocalAuthentication) -> Result<(), AuthenticationError> {
         let mut why: *mut AnyObject = std::ptr::null_mut();
+        // SAFETY: a method of LAContext, which writes an error or nothing to `why`.
         unsafe {
             let can: bool = msg_send![context, canEvaluatePolicy: policy(how), error: &raw mut why];
             match why.as_ref() {
@@ -136,6 +138,7 @@ mod system {
         let context = context();
         // Known once it was checked.
         let _ = check(&context, LocalAuthentication::Biometrics);
+        // SAFETY: a property of LAContext.
         let kind: isize = unsafe { msg_send![&*context, biometryType] };
         match kind {
             1 => BiometryType::TouchId,
@@ -153,14 +156,13 @@ mod system {
         check(&context, how)?;
         let result = with_checked_continuation(|done| {
             let answer = RcBlock::new(move |is_owner: Bool, e: *mut AnyObject| {
-                done.resume(match unsafe { e.as_ref() } {
-                    _ if is_owner.as_bool() => Ok(()),
-                    Some(e) => Err(unsafe { error(e) }),
-                    None => Err(AuthenticationError::Failed),
-                });
+                // SAFETY: called with an error or null, on any thread.
+                let why = unsafe { e.as_ref().map(|e| error(e)) };
+                done.resume(if is_owner.as_bool() { Ok(()) } else { Err(why.unwrap_or(AuthenticationError::Failed)) });
             });
             // iOS throws an exception for an empty reason.
             let reason = NSString::from_str(if reason.trim().is_empty() { "…" } else { reason });
+            // SAFETY: a method of LAContext, which copies the block and calls it once.
             let _: () = unsafe { msg_send![&*context, evaluatePolicy: policy(how), localizedReason: &*reason, reply: &*answer] };
         })
         .await;

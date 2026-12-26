@@ -228,7 +228,7 @@ impl View for Mixed {
                         Button("Cover it") { self.sheet = true }
                     }
                     .buttonStyle(.bordered).tint(.primary)
-                    ForEach(0..12) { |i| Text("Line {i}").frame(maxWidth: .infinity).padding().background(.quaternaryFill, in: .rect(cornerRadius: 12)) }
+                    ForEach(0..12) { |i| Text("Line {i}").frame(maxWidth: .infinity).padding().background(.quaternarySystemFill, in: .rect(cornerRadius: 12)) }
                 }
                 .padding()
             }

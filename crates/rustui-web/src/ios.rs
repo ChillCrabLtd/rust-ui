@@ -64,31 +64,36 @@ impl Page {
         for (name, value) in &request.headers {
             own.setValue_forHTTPHeaderField(Some(&NSString::from_str(value)), &NSString::from_str(name));
         }
-        // SAFETY: called on the main thread, as all of these.
+        // SAFETY: a method of the web view with a request.
         unsafe {
             let _: Option<Retained<NSObject>> = msg_send![self.view(page), loadRequest: &*own];
         }
     }
     pub fn load_html(&self, page: &WebPage, html: &str, base_url: Option<&str>) {
         let base = base_url.and_then(|u| NSURL::URLWithString(&NSString::from_str(u)));
+        // SAFETY: a method of the web view with a string, and an address or null.
         unsafe {
             let _: Option<Retained<NSObject>> = msg_send![self.view(page), loadHTMLString: &*NSString::from_str(html), baseURL: base.as_deref()];
         }
     }
     pub fn reload(&self, page: &WebPage) {
+        // SAFETY: a method of the web view without arguments.
         unsafe {
             let _: Option<Retained<NSObject>> = msg_send![self.view(page), reload];
         }
     }
     pub fn stop_loading(&self, page: &WebPage) {
+        // SAFETY: a method of the web view without arguments.
         unsafe { msg_send![self.view(page), stopLoading] }
     }
     pub fn go_back(&self, page: &WebPage) {
+        // SAFETY: a method of the web view without arguments.
         unsafe {
             let _: Option<Retained<NSObject>> = msg_send![self.view(page), goBack];
         }
     }
     pub fn go_forward(&self, page: &WebPage) {
+        // SAFETY: a method of the web view without arguments.
         unsafe {
             let _: Option<Retained<NSObject>> = msg_send![self.view(page), goForward];
         }

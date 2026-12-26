@@ -1,0 +1,21 @@
+[package]
+name = "chat"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustui.workspace = true
+
+# Read by `cargo rustui` when packaging.
+[package.metadata.rustui]
+title = "Chat"
+identifier = "dev.rustui.chat"
+
+[lints]
+workspace = true

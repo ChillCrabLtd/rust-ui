@@ -4,6 +4,10 @@ description = "Taking photos in RustUI apps."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["ui", "ios", "android", "swiftui"]
+categories = ["gui"]
 
 [dependencies]
 rustui.workspace = true
@@ -18,3 +22,6 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std",
 [package.metadata.rustui]
 usage_descriptions = ["NSCameraUsageDescription"]
 permissions = ["android.permission.CAMERA"]
+
+[lints]
+workspace = true

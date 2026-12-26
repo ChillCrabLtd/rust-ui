@@ -53,12 +53,14 @@ impl<P> Clone for PhaseAnimator<P> {
         PhaseAnimator { phases: self.phases.clone(), trigger: self.trigger.clone(), content: self.content.clone(), animation: self.animation.clone() }
     }
 }
+/// See [`struct@PhaseAnimator`].
 #[allow(non_snake_case)]
 pub fn PhaseAnimator<P: Clone + 'static, V: View>(phases: impl IntoIterator<Item = P>, content: impl Fn(P) -> V + 'static) -> PhaseAnimator<P> {
     let phases: Rc<Vec<P>> = Rc::new(phases.into_iter().collect());
     PhaseAnimator { phases, trigger: None, content: Rc::new(move |p| AnyView::new(content(p))), animation: Rc::new(|_| Animation::DEFAULT) }
 }
 impl<P> PhaseAnimator<P> {
+    /// Runs once whenever this value changes, and not for ever.
     pub fn trigger<T: PartialEq + Clone + 'static>(mut self, value: T) -> Self {
         self.trigger = Some(Trigger::new(value));
         self
@@ -113,7 +115,7 @@ impl BuildCx<'_> {
 
 // Keyframes
 
-/// A value to reach, and how, for a [`KeyframeTrack`].
+/// A value to reach, and how, for a [`struct@KeyframeTrack`].
 #[derive(Clone, Copy, Debug)]
 pub struct Keyframe<T> {
     to: T,
@@ -260,6 +262,7 @@ impl<V: Clone> Clone for KeyframeAnimator<V> {
         KeyframeAnimator { initial, trigger, repeating: self.repeating, content, tracks }
     }
 }
+/// See [`struct@KeyframeAnimator`].
 #[allow(non_snake_case)]
 pub fn KeyframeAnimator<V: Clone + 'static, W: View>(initial_value: V, content: impl Fn(V) -> W + 'static) -> KeyframeAnimator<V> {
     KeyframeAnimator {
@@ -271,6 +274,7 @@ pub fn KeyframeAnimator<V: Clone + 'static, W: View>(initial_value: V, content: 
     }
 }
 impl<V> KeyframeAnimator<V> {
+    /// Runs once whenever this value changes, and not for ever.
     pub fn trigger<T: PartialEq + Clone + 'static>(mut self, value: T) -> Self {
         self.trigger = Some(Trigger::new(value));
         self
@@ -313,12 +317,17 @@ component!([V: Clone + 'static] KeyframeAnimator<V>, |this, cx| {
 
 // Time
 
-/// When a [`TimelineView`] builds its content again.
+/// When a [`struct@TimelineView`] builds its content again.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TimelineSchedule {
     /// For every frame, but not more often than so many seconds apart. Not at
     /// all while it is paused.
-    Animation { minimum_interval: f64, paused: bool },
+    Animation {
+        /// In seconds.
+        minimum_interval: f64,
+        /// Stands still while this is true.
+        paused: bool,
+    },
     /// So many seconds apart.
     Periodic(f64),
     /// At the start of every minute of the clock.
@@ -327,14 +336,16 @@ pub enum TimelineSchedule {
 impl TimelineSchedule {
     pub const ANIMATION: Self = Self::Animation { minimum_interval: 0.0, paused: false };
     pub const EVERY_MINUTE: Self = Self::EveryMinute;
+    /// `.animation(minimumInterval: 0.1, paused: false)`.
     pub fn animation(minimum_interval: impl Into<f64>, paused: bool) -> Self {
         Self::Animation { minimum_interval: minimum_interval.into(), paused }
     }
+    /// `.periodic(by: 1)`: once in so many seconds.
     pub fn periodic(by: impl Into<f64>) -> Self {
         Self::Periodic(by.into())
     }
 }
-/// What a [`TimelineView`] tells its content.
+/// What a [`struct@TimelineView`] tells its content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimelineContext {
     /// Seconds since the app started.
@@ -349,6 +360,7 @@ pub struct TimelineView {
     schedule: TimelineSchedule,
     content: Rc<dyn Fn(TimelineContext) -> AnyView>,
 }
+/// See [`struct@TimelineView`].
 #[allow(non_snake_case)]
 pub fn TimelineView<V: View>(schedule: TimelineSchedule, content: impl Fn(TimelineContext) -> V + 'static) -> TimelineView {
     TimelineView { schedule, content: Rc::new(move |c| AnyView::new(content(c))) }
@@ -446,6 +458,7 @@ pub enum ScrollTransitionPhase {
     BottomTrailing,
 }
 impl ScrollTransitionPhase {
+    /// Whether the view is completely in sight.
     pub fn is_identity(self) -> bool {
         self == Self::Identity
     }

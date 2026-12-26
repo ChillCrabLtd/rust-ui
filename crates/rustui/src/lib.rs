@@ -1,4 +1,5 @@
-//! Native apps in pure Rust, written like SwiftUI and drawn by one renderer.
+//! Apps for iOS and Android in Rust, with the syntax and the behaviour of SwiftUI.
+//! One renderer draws the interface, so it is the same on both.
 //!
 //! ```
 //! use rustui::prelude::*;
@@ -23,14 +24,52 @@
 //! # let mut host = rustui::Snapshot::default().host(|| Counter());
 //! # host.frame(0.0);
 //! ```
+//!
+//! # Start
+//!
+//! ```sh
+//! cargo install --git https://github.com/ChillCrabLtd/rust-ui cargo-rustui
+//! cargo rustui new notes
+//! cd notes && cargo rustui run --hot
+//! ```
+//!
+//! The [guides] go on from here, and [a table][swiftui] compares RustUI with
+//! SwiftUI. There are [complete apps][examples] to read and to try.
+//!
+//! # What is where
+//!
+//! | | |
+//! | --- | --- |
+//! | [`prelude`] | Everything an app usually needs, in one `use` |
+//! | [`view`](macro@view), [`ui!`], [`observable`], [`preview`](macro@preview), [`resources!`], [`app!`] | The macros |
+//! | [`views`] | Views: text, controls, stacks, lists, navigation, charts |
+//! | [`views::ViewExt`] | Modifiers, which every view has |
+//! | [`state`] | State, bindings, the environment, `withAnimation` |
+//! | [`gesture`], [`accessibility`], [`format`](mod@format), [`resource`], [`storage`], [`task`] | One subject each |
+//! | [`system`] | Pickers, notifications, the keychain, folders, the network |
+//! | [`TestApp`], [`Snapshot`] | Apps without a window, for tests and pictures |
+//! | [`platform`], [`host`], [`shell`], [`render`] | What brings RustUI to a system. Apps rarely need them |
+//!
+//! # How to read these pages
+//!
+//! They show names as Rust writes them. Inside [`ui!`] you write those of SwiftUI:
+//!
+//! | In `ui!` | Here |
+//! | --- | --- |
+//! | `.lineLimit(2)` | [`line_limit`](views::ViewExt::line_limit) |
+//! | `.font(.title)` | `.font(Font::TITLE)`: every `.name` is a constant, and those of an enum are its variants in capitals |
+//! | `VStack(spacing: 8) { .. }` | `VStack(content).spacing(8)` |
+//! | `$name` | `self.name.binding()` |
+//!
+//! [guides]: https://github.com/ChillCrabLtd/rust-ui/blob/main/docs/guide/README.md
+//! [swiftui]: https://github.com/ChillCrabLtd/rust-ui/blob/main/docs/swiftui.md
+//! [examples]: https://github.com/ChillCrabLtd/rust-ui/tree/main/examples
 
 #[cfg(target_os = "ios")]
 pub use rustui_core::ui_kit;
-/// Every built-in view and modifier.
-pub use rustui_core::views as views_api;
 pub use rustui_core::{
     BindCx, SizeClasses, accessibility, attributed, audit, editing, format, geometry, gesture, host, kurbo, peniko, picture, platform, preview, resource,
-    scene, state, storage, style, task, view,
+    scene, state, storage, style, task, view, views,
 };
 pub use rustui_macros::{animatable, observable, preview, resources, ui, view};
 pub use rustui_render as render;
@@ -72,7 +111,7 @@ pub mod prelude {
         Axis, Color, ColorScheme, ColorSchemeContrast, ControlSize, DynamicTypeSize, Font, FontDesign, FontWeight, FontWidth, LayoutDirection,
         LegibilityWeight, TextAlignment, TextCase, TruncationMode,
     };
-    pub use rustui_core::task::{detached, run_on_main, sleep, spawn, with_checked_continuation};
+    pub use rustui_core::task::{Task, detached, run_on_main, sleep, spawn, with_checked_continuation};
     pub use rustui_core::view::{AnyView, Either, Group, Identifiable, IndexSet, IntoLabel, RemoveAndMove, View};
     pub use rustui_core::views::*;
     pub use rustui_core::{

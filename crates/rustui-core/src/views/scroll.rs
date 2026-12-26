@@ -24,6 +24,8 @@ pub struct ScrollView<C> {
     content: C,
     indicators: bool,
 }
+/// In `ui!`: `ScrollView { .. }`, `ScrollView(.horizontal, showsIndicators: false) { ..
+/// }`.
 #[allow(non_snake_case)]
 pub fn ScrollView<C: View>(content: C) -> ScrollView<C> {
     ScrollView { axis: Axis::Vertical, both: false, content, indicators: true }
@@ -38,12 +40,13 @@ impl<C> ScrollView<C> {
         self.both = across && down;
         self
     }
+    /// Whether to show how far it has scrolled.
     pub fn shows_indicators(mut self, shows: bool) -> Self {
         self.indicators = shows;
         self
     }
 }
-/// When scrolling puts the keyboard away, for [`ViewExt::scroll_dismisses_keyboard`].
+/// When scrolling puts the keyboard away, for `.scrollDismissesKeyboard(..)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScrollDismissesKeyboardMode {
     /// Never, except in a `TextEditor`, which does it interactively.
@@ -77,17 +80,20 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
         goal: cx.env.scroll_goal.clone(),
         margins,
         behavior: cx.env.scroll_targets,
+        anchor: cx.env.scroll_anchor,
         position: cx.env.scroll_position.clone(),
         refresh: cx.env.refresh.clone().filter(|_| vertical),
         spinner: crate::style::Color::GRAY.resolve(cx.env.look()),
         sheet: cx.env.sheet.clone().filter(|_| vertical),
         tab: cx.env.tab_top.clone().filter(|_| vertical),
         edges: cx.env.scroll_edges,
+        disabled: cx.env.scroll_disabled,
     };
     let inside = |e: &mut crate::env::Env| {
         (e.stack, e.scroll) = (Some(this.axis), Some(scroll));
         // These are for this scroll view, not for those inside it.
         (e.content_margins, e.scroll_targets, e.scroll_position, e.scroll_goal) = (Insets::ZERO, None, None, None);
+        e.scroll_anchor = None;
         if vertical {
             e.refresh = None;
         }
@@ -98,7 +104,8 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
     let dark = cx.env.scheme == crate::style::ColorScheme::Dark;
     let backdrop = cx.env.backdrop.resolve(cx.env.look());
     let dismisses = cx.env.scroll_dismisses;
-    cx.push(ScrollEl { axis: this.axis, state, sideways, indicators: this.indicators, bar, folding, dark, backdrop, dismisses, passive: false, extras }, kids);
+    let indicators = this.indicators && !cx.env.indicators_hidden;
+    cx.push(ScrollEl { axis: this.axis, state, sideways, indicators, bar, folding, dark, backdrop, dismisses, passive: false, extras }, kids);
 });
 
 /// Position and momentum along one axis, in points.
@@ -143,6 +150,8 @@ pub(crate) struct ScrollState {
     /// The last [`ScrollPosition`] that it went to, by number.
     goal: Cell<u64>,
     pub painted: Cell<bool>,
+    /// It was where `.defaultScrollAnchor(..)` wants it when it was last painted.
+    at_anchor: Cell<bool>,
 }
 
 /// Where a scroll view may come to rest, for `.scrollTargetBehavior(..)`.
@@ -318,6 +327,25 @@ impl ScrollState {
         self.seeking.set(Some(Seek { to, anchor, animation, started: false }));
         request_repaint();
     }
+    /// Whether it is, or will be, at a share of the way to the end.
+    fn is_at(&self, share: f64) -> bool {
+        let to = self.heading.get().map_or(self.offset.get(), |h| h.to);
+        (to - self.max.get() * share).abs() < 1.0
+    }
+    /// Goes to a share of the way to the end, after what is there has changed.
+    fn stay_at(&self, share: f64, animation: Option<Animation>) {
+        let to = self.max.get() * share;
+        match self.heading.get() {
+            _ if self.is_held() || self.velocity.get() != 0.0 || self.is_at(share) => {}
+            // On its way already.
+            Some(mut t) if animation.is_none() => {
+                t.to = to;
+                self.heading.set(Some(t));
+            }
+            _ => self.head_for(to, animation),
+        }
+    }
+
     /// Scrolls by a little, as when something is dragged along the edge.
     pub fn nudge(&self, by: f64) {
         self.offset.set(self.clamped(self.offset.get() + by));
@@ -533,6 +561,8 @@ struct Extras {
     /// Space around the content.
     margins: Insets,
     behavior: Option<ScrollTargetBehavior>,
+    /// Which part of the content to show first, and to keep in sight.
+    anchor: Option<UnitPoint>,
     position: Option<Rc<dyn Position>>,
     goal: Option<Binding<ScrollPosition>>,
     refresh: Option<Rc<Refresh>>,
@@ -542,6 +572,8 @@ struct Extras {
     /// Told that this is what a tap on the current tab scrolls.
     tab: Option<Rc<super::TabTop>>,
     edges: (super::ScrollEdgeEffectStyle, super::ScrollEdgeEffectStyle),
+    /// Only code scrolls it.
+    disabled: bool,
 }
 impl ScrollEl {
     fn pick(&self, p: Point) -> f64 {
@@ -785,6 +817,9 @@ impl Element for ScrollEl {
             Axis::Vertical if self.sideways.is_some() => (size.height, content.height, Point::ZERO),
             Axis::Vertical => (size.height, content.height, Point::new((size.width - content.width) / 2.0, 0.0)),
         };
+        let share = self.extras.anchor.map(|a| self.pick(Point::new(a.0, a.1)));
+        // Content that is smaller goes to the same side.
+        let at = at + share.map_or(Vec2::ZERO, |a| self.along((length - extent).max(0.0) * a, false));
         let o = match self.axis {
             Axis::Horizontal => Insets::ZERO,
             Axis::Vertical => cx.overflow(size, Edge::VERTICAL),
@@ -797,7 +832,11 @@ impl Element for ScrollEl {
         let max = if extent > length { (extent - length).max(s.snap.get()) } else { 0.0 };
         // Otherwise it may be on its way back from past the edge.
         if s.max.replace(max) != max && s.grabbed.get().is_none() && s.velocity.get() == 0.0 {
-            s.offset.set(s.clamped(s.offset.get()));
+            match share {
+                Some(share) if !s.painted.get() => s.offset.set(max * share),
+                Some(share) if s.at_anchor.get() => s.stay_at(share, cx.store.animation),
+                _ => s.offset.set(s.clamped(s.offset.get())),
+            }
         }
         if let Some(s) = &self.sideways {
             s.viewport.set(size.width);
@@ -829,6 +868,7 @@ impl Element for ScrollEl {
         self.follow_seek(n);
         self.state.painted.set(true);
         cx.animating |= self.state.step() | self.state.seeking.get().is_some();
+        self.state.at_anchor.set(self.extras.anchor.is_some_and(|a| self.state.is_at(self.pick(Point::new(a.0, a.1)))));
         if let Some(s) = &self.sideways {
             s.landing.set(false);
             cx.animating |= s.step();
@@ -872,7 +912,7 @@ impl Element for ScrollEl {
         true
     }
     fn gesture(&self, n: &Node) -> Option<Gesture> {
-        if self.passive && self.state.max.get() <= 0.0 {
+        if self.extras.disabled || self.passive && self.state.max.get() <= 0.0 {
             return None;
         }
         let (axis, dismisses) = (self.axis, self.dismisses);
@@ -1068,6 +1108,7 @@ impl ScrollPosition {
         position.scroll_to_id(id, anchor);
         position
     }
+    /// Starts at a distance from the start of the content.
     pub fn at_point(x: impl Into<f64>, y: impl Into<f64>) -> Self {
         let mut position = Self::default();
         position.scroll_to_point(x, y);
@@ -1090,12 +1131,15 @@ impl ScrollPosition {
         self.go(Goal::View(hash_of(&id)));
         (self.id, self.anchor) = (Some(Rc::new(id) as Rc<dyn Any>), anchor.into());
     }
+    /// Goes to a distance from the leading edge.
     pub fn scroll_to_x(&mut self, x: impl Into<f64>) {
         self.go(Goal::At(Some(x.into()), None));
     }
+    /// Goes to a distance from the top.
     pub fn scroll_to_y(&mut self, y: impl Into<f64>) {
         self.go(Goal::At(None, Some(y.into())));
     }
+    /// Goes to a distance from both.
     pub fn scroll_to_point(&mut self, x: impl Into<f64>, y: impl Into<f64>) {
         self.go(Goal::At(Some(x.into()), Some(y.into())));
     }
@@ -1120,7 +1164,7 @@ component!([V: View] WithGoal<V>, |this, cx| {
     cx.with_env(|e| (e.scroll_goal, e.scroll_ids) = (Some(this.1), true), |cx| this.0.build(cx));
 });
 
-/// Scrolls the scroll views in a [`ScrollViewReader`].
+/// Scrolls the scroll views in a [`struct@ScrollViewReader`].
 #[derive(Clone, Default)]
 pub struct ScrollViewProxy(Rc<RefCell<Vec<Weak<ScrollState>>>>);
 impl ScrollViewProxy {
@@ -1150,6 +1194,7 @@ impl ScrollViewProxy {
 pub struct ScrollViewReader {
     content: Rc<dyn Fn(ScrollViewProxy) -> crate::view::AnyView>,
 }
+/// See [`struct@ScrollViewReader`].
 #[allow(non_snake_case)]
 pub fn ScrollViewReader<V: View>(content: impl Fn(ScrollViewProxy) -> V + 'static) -> ScrollViewReader {
     ScrollViewReader { content: Rc::new(move |proxy| crate::view::AnyView::new(content(proxy))) }

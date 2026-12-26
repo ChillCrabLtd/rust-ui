@@ -19,9 +19,11 @@ pub struct LayoutSubviews<'a, 'b> {
     places: Vec<Option<(Point, Proposal)>>,
 }
 impl LayoutSubviews<'_, '_> {
+    /// How many views there are.
     pub fn count(&self) -> usize {
         self.nodes.len()
     }
+    /// Whether there are none.
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
@@ -68,6 +70,7 @@ fn given<T: Clone + 'static>(n: &Node, key: TypeId) -> Option<T> {
 /// Diagonal.content((Text("A"), Text("B")))
 /// ```
 pub trait Layout: Clone + 'static {
+    /// How large all of it is when the parent offers `proposal`.
     fn size_that_fits(&self, proposal: Proposal, views: &mut LayoutSubviews) -> Size;
     /// Calls [`LayoutSubviews::place`] for every view. Those that are left out
     /// go to the middle.
@@ -111,12 +114,15 @@ impl<L: Layout> Element for LayoutEl<L> {
 pub struct AnyLayout {
     element: Rc<dyn Element>,
 }
+/// Hides the type of a layout. In `ui!` a variable with one takes views in braces:
+/// `layout { .. }`.
 #[allow(non_snake_case)]
 pub fn AnyLayout(layout: impl Layout) -> AnyLayout {
     let element = layout.into_element().downcast_ref::<Rc<dyn Element>>().cloned();
     AnyLayout { element: element.expect("`into_element` is not meant to be written by apps") }
 }
 impl AnyLayout {
+    /// Arranges `content`.
     pub fn content<C: View>(self, content: C) -> LayoutView<C> {
         LayoutView { layout: self, content }
     }
@@ -147,7 +153,9 @@ stack_layouts!(HStackLayout, VStackLayout, ZStackLayout);
 
 /// A value that views give the [`Layout`] around them.
 pub trait LayoutValueKey: 'static {
+    /// The type of the value.
     type Value: Clone + 'static;
+    /// For views that give none.
     fn default_value() -> Self::Value;
 }
 struct Valued<K>(std::marker::PhantomData<K>);
@@ -171,6 +179,7 @@ pub struct ViewThatFits<C> {
     content: C,
     axes: (bool, bool),
 }
+/// The first of the views in `content` that has enough room.
 #[allow(non_snake_case)]
 pub fn ViewThatFits<C: View>(content: C) -> ViewThatFits<C> {
     ViewThatFits { content, axes: (true, true) }
@@ -230,37 +239,42 @@ pub struct Grid<C> {
     alignment: Alignment,
     spacing: (f64, f64),
 }
-/// `content` are [`GridRow`]s, and views that span all columns.
+/// `content` are [`struct@GridRow`]s, and views that span all columns.
 #[allow(non_snake_case)]
 pub fn Grid<C: View>(content: C) -> Grid<C> {
     let spacing = super::stacks::DEFAULT_SPACING;
     Grid { content, alignment: Alignment::CENTER, spacing: (spacing, spacing) }
 }
 impl<C> Grid<C> {
+    /// Where cells go that are smaller than their place.
     pub fn alignment(mut self, alignment: Alignment) -> Self {
         self.alignment = alignment;
         self
     }
+    /// Space between columns.
     pub fn horizontal_spacing(mut self, spacing: impl Into<f64>) -> Self {
         self.spacing.0 = spacing.into();
         self
     }
+    /// Space between rows.
     pub fn vertical_spacing(mut self, spacing: impl Into<f64>) -> Self {
         self.spacing.1 = spacing.into();
         self
     }
 }
-/// The cells of one row of a [`Grid`].
+/// The cells of one row of a [`struct@Grid`].
 #[derive(Clone)]
 pub struct GridRow<C> {
     content: C,
     alignment: Option<VerticalAlignment>,
 }
+/// A row of a [`struct@Grid`], with a view for each column.
 #[allow(non_snake_case)]
 pub fn GridRow<C: View>(content: C) -> GridRow<C> {
     GridRow { content, alignment: None }
 }
 impl<C> GridRow<C> {
+    /// Where cells of this row go that are lower than others.
     pub fn alignment(mut self, alignment: VerticalAlignment) -> Self {
         self.alignment = Some(alignment);
         self
@@ -490,15 +504,18 @@ pub(crate) struct SafeAreaInset<V, B> {
     pub content: V,
     pub bar: B,
     pub top: bool,
+    /// Where a bar that is narrower goes, as a share of the width.
+    pub alignment: f64,
     pub spacing: f64,
 }
 primitive!([V: View, B: View] SafeAreaInset<V, B>, |this, cx| {
     let mut kids = cx.collect("inset content", |cx| VStack(this.content).build(cx));
     kids.append(&mut cx.collect("inset bar", |cx| VStack(this.bar).build(cx)));
-    cx.push(InsetAreaEl { top: this.top, spacing: this.spacing }, kids);
+    cx.push(InsetAreaEl { top: this.top, alignment: this.alignment, spacing: this.spacing }, kids);
 });
 struct InsetAreaEl {
     top: bool,
+    alignment: f64,
     spacing: f64,
 }
 impl Element for InsetAreaEl {
@@ -510,7 +527,7 @@ impl Element for InsetAreaEl {
         let p = Proposal::new(size.width, None);
         let s = bar.measure(p, cx);
         let taken = (s.height + self.spacing).min(size.height);
-        bar.place(Point::new((size.width - s.width) / 2.0, if self.top { 0.0 } else { size.height - s.height }), p, cx);
+        bar.place(Point::new((size.width - s.width) * self.alignment, if self.top { 0.0 } else { size.height - s.height }), p, cx);
         let (origin, frame) = (cx.origin, Rect::from_origin_size(cx.origin, size));
         let (y, area) = (if self.top { taken } else { 0.0 }, Size::new(size.width, size.height - taken));
         // The safe area ends at the bar, and what scrolls goes on under it.
@@ -527,7 +544,9 @@ impl Element for InsetAreaEl {
 /// The size of a view, from which an alignment guide is computed.
 #[derive(Clone, Copy, Debug)]
 pub struct ViewDimensions {
+    /// The width of the view.
     pub width: f64,
+    /// The height of the view.
     pub height: f64,
 }
 /// Says where a view's guide for an alignment is.

@@ -29,6 +29,7 @@ mod model {
         pub(crate) system: system::Player,
     }
 }
+/// Plays a film or a sound.
 pub type AVPlayer = model::AVPlayer;
 /// Loads from an address, or from a file if there is no `://` in it.
 #[allow(non_snake_case)]
@@ -64,16 +65,19 @@ impl model::AVPlayer {
     }
 }
 
-/// What a [`VideoPlayer`] can be made with.
+/// What a [`struct@VideoPlayer`] can be made with.
 pub trait IntoPlayer {
+    /// The player.
     fn into_player(self) -> AVPlayer;
 }
 impl IntoPlayer for AVPlayer {
+    /// The player.
     fn into_player(self) -> AVPlayer {
         self
     }
 }
 impl IntoPlayer for StateObject<AVPlayer> {
+    /// The player.
     fn into_player(self) -> AVPlayer {
         (*self).clone()
     }
@@ -85,6 +89,7 @@ pub struct VideoPlayer {
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     player: AVPlayer,
 }
+/// In `ui!`: `VideoPlayer(player: self.player.clone())`, or with the address of a film.
 #[allow(non_snake_case)]
 pub fn VideoPlayer(player: impl IntoPlayer) -> VideoPlayer {
     VideoPlayer { player: player.into_player() }

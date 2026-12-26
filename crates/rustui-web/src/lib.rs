@@ -52,15 +52,19 @@ impl WebPage {
     pub fn load_html(&self, html: &str, base_url: Option<&str>) {
         self.system.load_html(self, html, base_url);
     }
+    /// Loads the page again.
     pub fn reload(&self) {
         self.system.reload(self);
     }
+    /// Stops loading.
     pub fn stop_loading(&self) {
         self.system.stop_loading(self);
     }
+    /// Goes to the page before.
     pub fn go_back(&self) {
         self.system.go_back(self);
     }
+    /// Goes to the page after, if the user went back.
     pub fn go_forward(&self) {
         self.system.go_forward(self);
     }
@@ -71,7 +75,7 @@ impl WebPage {
     }
 }
 
-/// An address, or a [`UrlRequest`].
+/// An address, or a [`struct@UrlRequest`].
 pub struct PageRequest(UrlRequest);
 impl From<UrlRequest> for PageRequest {
     fn from(request: UrlRequest) -> Self {
@@ -89,7 +93,7 @@ impl From<String> for PageRequest {
     }
 }
 
-/// What a [`WebView`] shows: an address or a [`WebPage`].
+/// What a [`struct@WebView`] shows: an address or a [`struct@WebPage`].
 #[derive(Clone)]
 pub enum WebContent {
     Url(String),
@@ -121,6 +125,8 @@ impl From<StateObject<WebPage>> for WebContent {
 pub struct WebView {
     content: WebContent,
 }
+/// In `ui!`: `WebView(url: "https://example.com")`, or `WebView(self.page.clone())` with
+/// a [`struct@WebPage`] to control it.
 #[allow(non_snake_case)]
 pub fn WebView(content: impl Into<WebContent>) -> WebView {
     WebView { content: content.into() }

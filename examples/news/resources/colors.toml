@@ -1,0 +1,3 @@
+sea = { light = "#0B6E7C", dark = "#5FD4CC" }
+# White text can be read on it.
+deepSea = { light = "#0B6E7C", dark = "#0F7F8E" }

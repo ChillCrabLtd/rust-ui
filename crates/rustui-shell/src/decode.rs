@@ -87,7 +87,10 @@ fn read(bytes: &[u8], limit: u32) -> Option<Result<Decoded, String>> {
 
 const INT: isize = 9;
 const DOUBLE: isize = 13;
+/// # Safety
+/// With a CFDictionary whose numbers are CFNumbers, or null.
 unsafe fn number(dictionary: Ref, key: Ref) -> Option<f64> {
+    // SAFETY: as the caller says; `out` is a double, as is asked for.
     unsafe {
         let value = if dictionary.is_null() { null() } else { CFDictionaryGetValue(dictionary, key) };
         let mut out = 0.0f64;
@@ -95,7 +98,12 @@ unsafe fn number(dictionary: Ref, key: Ref) -> Option<f64> {
     }
 }
 
+/// # Safety
+/// With a CGImageSource.
 unsafe fn decode(source: Ref, limit: u32) -> Option<Decoded> {
+    // SAFETY: as the caller says. What is made here is released when its `Owned`
+    // goes, and used no longer than that. The context writes to `data` until it is
+    // released, before anything reads that.
     unsafe {
         let properties = Owned(CGImageSourceCopyPropertiesAtIndex(source, 0, null()));
         let side = |key: Ref| number(properties.0, key).map(|v| v as u32);
@@ -144,7 +152,10 @@ unsafe fn decode(source: Ref, limit: u32) -> Option<Decoded> {
         (!frames.is_empty()).then_some(Decoded { natural, frames })
     }
 }
+/// # Safety
+/// With a CGImageSource, and keys of dictionaries in its properties.
 unsafe fn delay(source: Ref, index: usize, moving: &[Ref]) -> f64 {
+    // SAFETY: as the caller says; null is checked for before it is used.
     unsafe {
         let properties = Owned(CGImageSourceCopyPropertiesAtIndex(source, index, null()));
         // The same names in all three formats.

@@ -44,17 +44,17 @@ pub fn expand(item: TokenStream) -> Result<TokenStream> {
         #derive
         #item
         #make
-        impl #impl_generics ::rustui::views_api::Animatable for #name #ty_generics #bounds {
+        impl #impl_generics ::rustui::views::Animatable for #name #ty_generics #bounds {
             fn animatable_data(&self) -> ::std::vec::Vec<f64> {
                 #[allow(unused_mut)]
                 let mut numbers = ::std::vec::Vec::new();
-                #(::rustui::views_api::AnimatableValue::write(&self.#fields, &mut numbers);)*
+                #(::rustui::views::AnimatableValue::write(&self.#fields, &mut numbers);)*
                 numbers
             }
             #[allow(unused_variables, unused_mut)]
             fn with_animatable_data(&self, mut data: &[f64]) -> Self {
                 let mut new = ::core::clone::Clone::clone(self);
-                #(new.#fields = ::rustui::views_api::AnimatableValue::read(&self.#fields, &mut data);)*
+                #(new.#fields = ::rustui::views::AnimatableValue::read(&self.#fields, &mut data);)*
                 new
             }
         }

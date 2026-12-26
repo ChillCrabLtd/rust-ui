@@ -38,15 +38,16 @@ pub fn resting_traits(secure: bool) -> UIAccessibilityTraits {
     thread_local! {
         static TRAITS: OnceCell<[UIAccessibilityTraits; 2]> = const { OnceCell::new() };
     }
-    // SAFETY: a text field that is only asked, and never shown.
-    TRAITS.with(|t| {
-        t.get_or_init(|| unsafe {
+    let ask = || {
+        // SAFETY: a text field that is only asked, and never shown.
+        unsafe {
             let field: Retained<NSObject> = msg_send![class!(UITextField), new];
             let plain = msg_send![&*field, accessibilityTraits];
             let _: () = msg_send![&*field, setSecureTextEntry: true];
             [plain, msg_send![&*field, accessibilityTraits]]
-        })[usize::from(secure)]
-    })
+        }
+    };
+    TRAITS.with(|t| t.get_or_init(ask)[usize::from(secure)])
 }
 /// A trait without a name that views with text get and native fields do not:
 /// VoiceOver would say "empty line", and put the caret at the start.
@@ -105,7 +106,7 @@ define_class!(
     }
 );
 impl TextRange {
-    fn new(range: Range<usize>) -> Retained<UITextRange> {
+    fn over(range: Range<usize>) -> Retained<UITextRange> {
         let this = Self::alloc(main_thread()).set_ivars((range.start, range.end));
         // SAFETY: NSObject's plain initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -272,6 +273,7 @@ define_class!(
         /// UIKit also calls this itself, for the key that hides the keyboard.
         #[unsafe(method(resignFirstResponder))]
         fn resign_first_responder(&self) -> bool {
+            // SAFETY: what this overrides, with the same signature.
             let done: bool = unsafe { msg_send![super(self), resignFirstResponder] };
             if done && !self.ivars().leaving.get() {
                 self.with((), |e| e.resign());
@@ -285,6 +287,7 @@ define_class!(
         fn can_perform(&self, action: Sel, sender: Option<&AnyObject>) -> bool {
             match command(action) {
                 Some(c) => self.with(false, |e| e.can(c)),
+                // SAFETY: what this overrides, with the same arguments.
                 None => unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] },
             }
         }
@@ -343,6 +346,7 @@ define_class!(
         }
         #[unsafe(method(accessibilityTraits))]
         fn traits(&self) -> UIAccessibilityTraits {
+            // SAFETY: what this overrides, with the same signature.
             let own: UIAccessibilityTraits = unsafe { msg_send![super(self), accessibilityTraits] };
             self.ask(own, |n| own & !EMPTY_LINE | access::traits(n))
         }
@@ -466,7 +470,7 @@ define_class!(
         }
         #[unsafe(method_id(selectedTextRange))]
         fn selected_text_range(&self) -> Option<Retained<UITextRange>> {
-            self.with(None, |e| Some(TextRange::new(e.selection())))
+            self.with(None, |e| Some(TextRange::over(e.selection())))
         }
         #[unsafe(method(setSelectedTextRange:))]
         fn set_selected_text_range(&self, range: Option<&UITextRange>) {
@@ -476,7 +480,7 @@ define_class!(
         }
         #[unsafe(method_id(markedTextRange))]
         fn marked_text_range(&self) -> Option<Retained<UITextRange>> {
-            self.with(None, |e| e.marked().map(TextRange::new))
+            self.with(None, |e| e.marked().map(TextRange::over))
         }
         #[unsafe(method_id(markedTextStyle))]
         fn marked_text_style(&self) -> Option<Retained<NSDictionary<NSAttributedStringKey, AnyObject>>> {
@@ -507,7 +511,7 @@ define_class!(
         #[unsafe(method_id(textRangeFromPosition:toPosition:))]
         fn text_range(&self, from: &UITextPosition, to: &UITextPosition) -> Option<Retained<UITextRange>> {
             let (a, b) = (byte(from), byte(to));
-            Some(TextRange::new(a.min(b)..a.max(b)))
+            Some(TextRange::over(a.min(b)..a.max(b)))
         }
         #[unsafe(method_id(positionFromPosition:offset:))]
         fn position_offset(&self, from: &UITextPosition, offset: NSInteger) -> Option<Retained<UITextPosition>> {
@@ -517,7 +521,7 @@ define_class!(
         fn position_in_direction(&self, from: &UITextPosition, direction: UITextLayoutDirection, offset: NSInteger) -> Option<Retained<UITextPosition>> {
             let back = matches!(direction, UITextLayoutDirection::Left | UITextLayoutDirection::Up);
             let to = if matches!(direction, UITextLayoutDirection::Left | UITextLayoutDirection::Right) {
-                self.offset_by(byte(from), if back { -offset } else { offset })
+                self.offset_by(byte(from), if back { offset.saturating_neg() } else { offset })
             } else {
                 Some(self.lines_away(byte(from), back, offset))
             };
@@ -560,7 +564,7 @@ define_class!(
         fn extending(&self, from: &UITextPosition, direction: UITextLayoutDirection) -> Option<Retained<UITextRange>> {
             let back = matches!(direction, UITextLayoutDirection::Left | UITextLayoutDirection::Up);
             let (at, end) = (byte(from), self.with(0, |e| e.text().len()));
-            Some(TextRange::new(if back { 0..at } else { at.min(end)..end }))
+            Some(TextRange::over(if back { 0..at } else { at.min(end)..end }))
         }
         #[unsafe(method(baseWritingDirectionForPosition:inDirection:))]
         fn writing_direction(&self, _: &UITextPosition, _: UITextStorageDirection) -> NSWritingDirection {
@@ -603,7 +607,7 @@ define_class!(
             self.with(None, |e| {
                 let (i, text) = (e.index_at(Point::new(at.x, at.y)), e.text());
                 let end = text[i..].chars().next().map_or(i, |c| i + c.len_utf8());
-                Some(TextRange::new(i..end))
+                Some(TextRange::over(i..end))
             })
         }
         #[unsafe(method_id(textInputView))]

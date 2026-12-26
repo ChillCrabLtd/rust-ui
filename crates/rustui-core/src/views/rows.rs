@@ -849,7 +849,10 @@ impl Element for RowEl {
         true
     }
     fn forwards_hits(&self) -> bool {
-        !self.editing && self.select.is_none()
+        !self.editing
+    }
+    fn keeps_taps(&self) -> bool {
+        self.select.is_some()
     }
     fn child_takes_hits(&self, _: &Node, index: usize) -> bool {
         let list = &self.look.state;

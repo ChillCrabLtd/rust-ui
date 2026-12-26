@@ -21,7 +21,9 @@ use std::time::Duration;
 
 /// The parts of a button a custom style arranges.
 pub struct ButtonConfiguration {
+    /// What the control says.
     pub label: AnyView,
+    /// Whether a finger is on it.
     pub is_pressed: bool,
 }
 
@@ -44,10 +46,15 @@ pub enum ButtonStyle {
 impl ButtonStyle {
     pub const AUTOMATIC: Self = Self::Automatic;
     pub const PLAIN: Self = Self::Plain;
+    /// What buttons look like anyway, unless the bar or the list they are in
+    /// says otherwise.
+    pub const BORDERLESS: Self = Self::Automatic;
     pub const BORDERED: Self = Self::Bordered;
     pub const BORDERED_PROMINENT: Self = Self::BorderedProminent;
     pub const GLASS: Self = Self::Glass;
     pub const GLASS_PROMINENT: Self = Self::GlassProminent;
+    /// A look of your own: `.buttonStyle(::custom(|c| c.label.opacity(if c.is_pressed {
+    /// 0.5 } else { 1.0 })))`.
     pub fn custom<V: View>(make_body: impl Fn(ButtonConfiguration) -> V + 'static) -> Self {
         ButtonStyle::Custom(Rc::new(move |c| AnyView::new(make_body(c))))
     }
@@ -136,6 +143,8 @@ pub struct Button<L> {
     /// Leaves the menu it is in open.
     stays_open: bool,
 }
+/// In `ui!`: `Button("Save") { self.save() }`, with `systemImage:` for an icon and `role:
+/// .destructive` for red. For any label: `Button { .. } label: { .. }`.
 #[allow(non_snake_case)]
 pub fn Button(label: impl IntoLabel, action: impl FnMut() + 'static) -> Button<impl View> {
     Button { label: label.into_label(), action: super::modifiers::shared(action), destructive: false, mark: None, stays_open: false }
@@ -255,11 +264,11 @@ component!([L: View] Button<L>, |this, cx| {
         ButtonStyle::Automatic => AnyView::new(label.foreground_style(tint).opacity(dim)),
         ButtonStyle::Plain => AnyView::new(label.opacity(dim)),
         ButtonStyle::Bordered => {
-            let back = if is_pressed { Color::FILL } else { Color::TERTIARY_FILL };
+            let back = if is_pressed { Color::SYSTEM_FILL } else { Color::TERTIARY_SYSTEM_FILL };
             AnyView::new(padded(label).foreground_style(tint).background(outline.fill(back)))
         }
         ButtonStyle::BorderedProminent => {
-            let (front, back) = if env.disabled { (Color::TERTIARY, Color::TERTIARY_FILL) } else { (Color::WHITE, prominent) };
+            let (front, back) = if env.disabled { (Color::TERTIARY, Color::TERTIARY_SYSTEM_FILL) } else { (Color::WHITE, prominent) };
             let grey = if env.tinted || env.disabled || this.destructive { None } else { Some(INACTIVE_FILL) };
             AnyView::new(padded(label).foreground_style(front).background(AccentFill(back.opacity(press), grey, outline)))
         }
@@ -330,7 +339,9 @@ impl Element for AccentEl {
 
 /// The parts of a toggle a custom style arranges.
 pub struct ToggleStyleConfiguration {
+    /// What the control says.
     pub label: AnyView,
+    /// The value, to be read and changed.
     pub is_on: Binding<bool>,
 }
 /// How toggles look; set it with `.toggle_style(..)`.
@@ -347,6 +358,7 @@ impl ToggleStyle {
     pub const AUTOMATIC: Self = Self::Automatic;
     pub const SWITCH: Self = Self::Switch;
     pub const BUTTON: Self = Self::Button;
+    /// A look of your own.
     pub fn custom<V: View>(make_body: impl Fn(ToggleStyleConfiguration) -> V + 'static) -> Self {
         Self::Custom(MakeBody::new(make_body))
     }
@@ -358,6 +370,7 @@ pub struct Toggle<L> {
     label: L,
     is_on: Binding<bool>,
 }
+/// In `ui!`: `Toggle("Sound", isOn: $sound)`.
 #[allow(non_snake_case)]
 pub fn Toggle(label: impl IntoLabel, is_on: impl Into<Binding<bool>>) -> Toggle<impl View> {
     Toggle { label: label.into_label(), is_on: is_on.into() }
@@ -540,12 +553,14 @@ pub struct Slider {
     label: Option<AnyView>,
     editing: Option<Rc<dyn Fn(bool)>>,
 }
+/// In `ui!`: `Slider(value: $volume, in: 0.0..=1.0, step: 0.1)`.
 #[allow(non_snake_case)]
 pub fn Slider<T: Number>(value: impl Into<Binding<T>>, range: RangeInclusive<T>) -> Slider {
     let range = (range.start().to_f64(), range.end().to_f64());
     Slider { value: as_f64(value.into()), range, step: None, ends: (None, None), label: None, editing: None }
 }
 impl Slider {
+    /// How far apart the values are.
     pub fn step(mut self, step: impl Number) -> Self {
         self.step = Some(step.to_f64());
         self
@@ -555,10 +570,12 @@ impl Slider {
         self.label = Some(AnyView::new(label));
         self
     }
+    /// What is at the start.
     pub fn minimum_value_label(mut self, label: impl View) -> Self {
         self.ends.0 = Some(AnyView::new(label));
         self
     }
+    /// What is at the end.
     pub fn maximum_value_label(mut self, label: impl View) -> Self {
         self.ends.1 = Some(AnyView::new(label));
         self
@@ -711,6 +728,7 @@ pub struct Stepper<L> {
     value: Option<Binding<f64>>,
 }
 type StepAction = Rc<dyn Fn()>;
+/// In `ui!`: `Stepper("{self.guests} guests", value: $guests, in: 1..=9)`.
 #[allow(non_snake_case)]
 pub fn Stepper<T: Number>(label: impl IntoLabel, value: impl Into<Binding<T>>, range: RangeInclusive<T>) -> Stepper<impl View> {
     let (value, low, high) = (as_f64(value.into()), range.start().to_f64(), range.end().to_f64());
@@ -724,12 +742,12 @@ pub fn Stepper<T: Number>(label: impl IntoLabel, value: impl Into<Binding<T>>, r
     };
     Stepper { label: label.into_label(), actions: Rc::new(actions), step: 1.0, editing: None, value: Some(shown) }
 }
-/// A [`Stepper`] without limits: in `ui!`, `Stepper("Size", value: $size)`.
+/// A [`struct@Stepper`] without limits: in `ui!`, `Stepper("Size", value: $size)`.
 #[allow(non_snake_case)]
 pub fn StepperUnbounded<T: Number>(label: impl IntoLabel, value: impl Into<Binding<T>>) -> Stepper<impl View> {
     Stepper(label, value, T::from_f64(f64::NEG_INFINITY)..=T::from_f64(f64::INFINITY))
 }
-/// A [`Stepper`] that runs actions of your own: in `ui!`,
+/// A [`struct@Stepper`] that runs actions of your own: in `ui!`,
 /// `Stepper("Size", onIncrement: { .. }, onDecrement: { .. })`.
 #[allow(non_snake_case)]
 pub fn StepperActions(label: impl IntoLabel, on_increment: impl FnMut() + 'static, on_decrement: impl FnMut() + 'static) -> Stepper<impl View> {
@@ -737,6 +755,7 @@ pub fn StepperActions(label: impl IntoLabel, on_increment: impl FnMut() + 'stati
     Stepper { label: label.into_label(), actions: Rc::new(move |_| [Some(less.clone()), Some(more.clone())]), step: 1.0, editing: None, value: None }
 }
 impl<L> Stepper<L> {
+    /// How far apart the values are.
     pub fn step(mut self, step: impl Number) -> Self {
         self.step = step.to_f64();
         self
@@ -781,7 +800,7 @@ component!([] StepperButtons, |this, cx| {
         .tint(Color::PRIMARY)
         .button_style(ButtonStyle::Automatic)
         .button_repeat_behavior(repeat)
-        .background(Capsule().fill(Color::TERTIARY_FILL))
+        .background(Capsule().fill(Color::TERTIARY_SYSTEM_FILL))
         .build(cx);
 });
 
@@ -789,7 +808,9 @@ component!([] StepperButtons, |this, cx| {
 pub struct ProgressViewStyleConfiguration {
     /// From 0 to 1, or `None` when it is not known.
     pub fraction_completed: Option<f64>,
+    /// What is going on.
     pub label: Option<AnyView>,
+    /// How far it is, in words.
     pub current_value_label: Option<AnyView>,
 }
 /// How progress views look; set it with `.progress_view_style(..)`.
@@ -807,6 +828,7 @@ impl ProgressViewStyle {
     pub const AUTOMATIC: Self = Self::Automatic;
     pub const LINEAR: Self = Self::Linear;
     pub const CIRCULAR: Self = Self::Circular;
+    /// A look of your own.
     pub fn custom<V: View>(make_body: impl Fn(ProgressViewStyleConfiguration) -> V + 'static) -> Self {
         Self::Custom(MakeBody::new(make_body))
     }
@@ -825,10 +847,12 @@ pub fn ProgressView(value: impl Into<Option<f64>>) -> ProgressView {
     ProgressView { value: value.into(), label: None, current: None }
 }
 impl ProgressView {
+    /// What is going on.
     pub fn label(mut self, label: impl IntoLabel) -> Self {
         self.label = Some(AnyView::new(label.into_label()));
         self
     }
+    /// How far it is, in words.
     pub fn current_value_label(mut self, label: impl IntoLabel) -> Self {
         self.current = Some(AnyView::new(label.into_label()));
         self
@@ -847,7 +871,7 @@ primitive!([] Progress, |this, cx| {
     match this.0 {
         Some(v) => {
             let grey = if cx.env.tinted { tint } else { INACTIVE_FILL.resolve(scheme) };
-            cx.push(BarEl { locale: cx.env.locale.clone(), value: v.clamp(0.0, 1.0), tint, grey, track: Color::FILL.resolve(scheme) }, vec![]);
+            cx.push(BarEl { locale: cx.env.locale.clone(), value: v.clamp(0.0, 1.0), tint, grey, track: Color::SYSTEM_FILL.resolve(scheme) }, vec![]);
         }
         None => cx.push(SpinnerEl(Color::GRAY.resolve(scheme), cx.env.locale.clone()), vec![]),
     }
@@ -866,7 +890,7 @@ primitive!([] ProgressView, |this, cx| {
     if round {
         let ring = value.map(|v| {
             let v = v.clamp(0.0, 1.0);
-            ZStack((Circle().stroke(Color::FILL, 3), Circle().trim(0.0, v).stroke(cx.env.tint, 3).rotation_effect(-90))).frame(Frame::new().width(24).height(24))
+            ZStack((Circle().stroke(Color::SYSTEM_FILL, 3), Circle().trim(0.0, v).stroke(cx.env.tint, 3).rotation_effect(-90))).frame(Frame::new().width(24).height(24))
         });
         let label = this.label.map(|l| l.font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY));
         // A label says better what is in progress.

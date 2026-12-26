@@ -24,7 +24,7 @@ impl std::fmt::Display for ImageError {
 }
 impl std::error::Error for ImageError {}
 
-/// How far an [`AsyncImage`] has come.
+/// How far an [`struct@AsyncImage`] has come.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum AsyncImagePhase {
     /// Nothing has been loaded yet.
@@ -34,34 +34,41 @@ pub enum AsyncImagePhase {
     Failure(ImageError),
 }
 impl AsyncImagePhase {
+    /// The picture, once it is there.
     pub fn image(&self) -> Option<Image> {
         if let Self::Success(image) = self { Some(image.clone()) } else { None }
     }
+    /// What went wrong, if something did.
     pub fn error(&self) -> Option<&ImageError> {
         if let Self::Failure(error) = self { Some(error) } else { None }
     }
 }
 
-/// What [`AsyncImage`] loads: an address, perhaps none yet, or a [`UrlRequest`].
+/// What [`struct@AsyncImage`] loads: an address, perhaps none yet, or a [`struct@UrlRequest`].
 pub trait IntoUrlRequest {
+    /// The request, if there is one.
     fn into_request(self) -> Option<UrlRequest>;
 }
 impl IntoUrlRequest for UrlRequest {
+    /// The request, if there is one.
     fn into_request(self) -> Option<UrlRequest> {
         Some(self)
     }
 }
 impl IntoUrlRequest for &str {
+    /// The request, if there is one.
     fn into_request(self) -> Option<UrlRequest> {
         Some(UrlRequest(self))
     }
 }
 impl IntoUrlRequest for String {
+    /// The request, if there is one.
     fn into_request(self) -> Option<UrlRequest> {
         Some(UrlRequest(self))
     }
 }
 impl<T: IntoUrlRequest> IntoUrlRequest for Option<T> {
+    /// The request, if there is one.
     fn into_request(self) -> Option<UrlRequest> {
         self.and_then(T::into_request)
     }

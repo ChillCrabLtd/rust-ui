@@ -37,8 +37,10 @@ pub fn keyboard_height(window: &Window) -> f64 {
         return 0.0;
     }
     let ui_window = ui_window(window);
-    // SAFETY: called on the main thread with a live window, or null, which
-    // answers with zeros.
+    if ui_window.is_null() {
+        return 0.0;
+    }
+    // SAFETY: called on the main thread with a live window.
     let (frame, bounds, screen): (CGRect, CGRect, CGRect) = unsafe {
         let screen: *mut AnyObject = msg_send![class!(UIScreen), mainScreen];
         let space: *mut AnyObject = msg_send![screen, coordinateSpace];
@@ -74,9 +76,13 @@ pub fn safe_area(window: &Window) -> Insets {
 
 /// How much room the system says the window has, and whether this is an iPad.
 pub fn size_classes(window: &Window) -> (SizeClasses, bool) {
-    // SAFETY: called on the main thread; messages to null answer with zeros.
+    let ui_window = ui_window(window);
+    if ui_window.is_null() {
+        return (SizeClasses { horizontal: UserInterfaceSizeClass::Compact, vertical: UserInterfaceSizeClass::Regular }, false);
+    }
+    // SAFETY: called on the main thread with a live window, which always has traits.
     let (across, down, idiom): (isize, isize, isize) = unsafe {
-        let traits: *mut AnyObject = msg_send![ui_window(window), traitCollection];
+        let traits: *mut AnyObject = msg_send![ui_window, traitCollection];
         (msg_send![traits, horizontalSizeClass], msg_send![traits, verticalSizeClass], msg_send![traits, userInterfaceIdiom])
     };
     // UIUserInterfaceSizeClass: compact is 1, regular is 2.
@@ -84,14 +90,20 @@ pub fn size_classes(window: &Window) -> (SizeClasses, bool) {
     (SizeClasses { horizontal: if across == 0 { UserInterfaceSizeClass::Compact } else { class(across) }, vertical: class(down) }, idiom == 1)
 }
 
-objc2::extern_protocol!(
-    #[name = "UISceneDelegate"]
-    unsafe trait UISceneDelegate {}
-);
-objc2::extern_protocol!(
-    #[name = "UIWindowSceneDelegate"]
-    unsafe trait UIWindowSceneDelegate: UISceneDelegate {}
-);
+/// Two of UIKit's protocols, which the delegate has to have by name.
+// A class may say that it has one if its methods have the right signatures.
+#[allow(clippy::missing_safety_doc)]
+mod protocols {
+    objc2::extern_protocol!(
+        #[name = "UISceneDelegate"]
+        pub unsafe trait UISceneDelegate {}
+    );
+    objc2::extern_protocol!(
+        #[name = "UIWindowSceneDelegate"]
+        pub unsafe trait UIWindowSceneDelegate: UISceneDelegate {}
+    );
+}
+use protocols::{UISceneDelegate, UIWindowSceneDelegate};
 
 struct Ivars {
     window: RefCell<Option<Retained<AnyObject>>>,
@@ -115,8 +127,10 @@ define_class!(
         #[unsafe(method_id(init))]
         fn init(this: Allocated<Self>) -> Option<Retained<Self>> {
             let this = this.set_ivars(Ivars { window: RefCell::new(None) });
+            // SAFETY: NSObject's plain initializer.
             let this: Option<Retained<Self>> = unsafe { msg_send![super(this), init] };
             if let Some(this) = &this {
+                // SAFETY: a constant of UIKit.
                 this.observe("keyboardWillChangeFrame", unsafe { UIKeyboardWillChangeFrameNotification });
             }
             this
@@ -305,7 +319,8 @@ pub fn register_classes() {
 
 /// The app's only scene, or null.
 fn scene() -> *mut AnyObject {
-    // SAFETY: called on the main thread; messages to null answer with null.
+    // SAFETY: called on the main thread, after the app was made. Its set of scenes
+    // may be empty, but is there.
     unsafe {
         let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
         let scenes: *mut AnyObject = msg_send![app, connectedScenes];
@@ -380,19 +395,24 @@ pub fn attach_to_scene(window: &Window) {
 /// is drawn, that is the colour of the launch screen.
 pub fn take_over_from_launch_screen(window: &Window) {
     PLACEHOLDER.take();
-    let view = ui_view(window);
-    // SAFETY: called on the main thread with live objects; messages to null do
-    // nothing.
+    let (view, ui_window) = (ui_view(window), ui_window(window));
+    if view.is_null() || ui_window.is_null() {
+        return;
+    }
+    // SAFETY: called on the main thread with a live view and window. A layer has no
+    // list of others before there is one.
     unsafe {
         let color: *mut AnyObject = msg_send![class!(UIColor), systemBackgroundColor];
-        let _: () = msg_send![ui_window(window), setBackgroundColor: color];
+        let _: () = msg_send![ui_window, setBackgroundColor: color];
         let _: () = msg_send![view, setBackgroundColor: color];
         let layer: *mut AnyObject = msg_send![view, layer];
         let layers: *mut AnyObject = msg_send![layer, sublayers];
-        let drawn: *mut AnyObject = msg_send![layers, firstObject];
+        let drawn: *mut AnyObject = layers.as_ref().map_or(std::ptr::null_mut(), |l| msg_send![l, firstObject]);
         // The colour of the view, for the appearance the system is in.
         let color: *mut accessibility::CgColor = msg_send![layer, backgroundColor];
-        let _: () = msg_send![drawn, setBackgroundColor: color];
+        if let Some(drawn) = drawn.as_ref() {
+            let _: () = msg_send![drawn, setBackgroundColor: color];
+        }
     }
 }
 
@@ -400,8 +420,11 @@ pub fn take_over_from_launch_screen(window: &Window) {
 pub fn set_window_style(window: &Window, scheme: ColorScheme) {
     // UIUserInterfaceStyle: light is 1, dark is 2.
     let style: isize = if scheme == ColorScheme::Dark { 2 } else { 1 };
-    // SAFETY: called on the main thread; messages to null do nothing.
-    unsafe { msg_send![ui_window(window), setOverrideUserInterfaceStyle: style] }
+    let ui_window = ui_window(window);
+    if !ui_window.is_null() {
+        // SAFETY: called on the main thread with a live window.
+        unsafe { msg_send![ui_window, setOverrideUserInterfaceStyle: style] }
+    }
 }
 
 /// The view winit created, or null.
@@ -415,8 +438,8 @@ fn ui_window(window: &Window) -> *mut AnyObject {
     thread_local! {
         static LAST: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
     }
-    // SAFETY: called on the main thread with a view winit keeps alive.
-    let now: Option<Retained<AnyObject>> = unsafe { msg_send![ui_view(window), window] };
+    // SAFETY: called on the main thread with a view winit keeps alive, or null.
+    let now: Option<Retained<AnyObject>> = unsafe { ui_view(window).as_ref().and_then(|v| msg_send![v, window]) };
     // UIKit takes the view out while something covers all of the screen.
     LAST.with_borrow_mut(|last| {
         if now.is_some() {

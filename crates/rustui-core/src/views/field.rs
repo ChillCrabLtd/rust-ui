@@ -49,6 +49,8 @@ enum Kind {
 #[derive(Clone)]
 pub struct TextField {
     placeholder: LocalizedStringResource,
+    /// What VoiceOver calls the field, if that is not the placeholder.
+    title: Option<LocalizedStringResource>,
     text: Binding<String>,
     secure: bool,
     kind: Kind,
@@ -56,9 +58,11 @@ pub struct TextField {
     /// Taller than its text, so that it is easier to hit.
     height: Option<f64>,
 }
+/// In `ui!`: `TextField("Name", text: $name)`, or with `value:` and `format:` for numbers
+/// and dates.
 #[allow(non_snake_case)]
 pub fn TextField(placeholder: impl Into<LocalizedStringResource>, text: impl Into<Binding<String>>) -> TextField {
-    TextField { placeholder: placeholder.into(), text: text.into(), secure: false, kind: Kind::Line, on_focus: None, height: None }
+    TextField { placeholder: placeholder.into(), title: None, text: text.into(), secure: false, kind: Kind::Line, on_focus: None, height: None }
 }
 /// A text field that hides what is typed.
 #[allow(non_snake_case)]
@@ -71,6 +75,13 @@ pub fn TextEditor(text: impl Into<Binding<String>>) -> TextField {
     TextField { kind: Kind::Page, ..TextField(String::new(), text) }
 }
 impl TextField {
+    /// Shown while the field is empty, where the title is only for VoiceOver:
+    /// `TextField("Name", text: $name, prompt: "Ada")` in `ui!`.
+    pub fn prompt(mut self, prompt: impl Into<LocalizedStringResource>) -> Self {
+        let title = std::mem::replace(&mut self.placeholder, prompt.into());
+        self.title = Some(title);
+        self
+    }
     /// A vertical field grows with its text, up to `.line_limit(..)`.
     pub fn axis(mut self, axis: Axis) -> Self {
         self.kind = if axis == Axis::Vertical { Kind::Growing } else { Kind::Line };
@@ -95,22 +106,31 @@ impl TextField {
 #[derive(Clone)]
 pub struct FormattedField<T: 'static> {
     placeholder: LocalizedStringResource,
+    prompt: Option<LocalizedStringResource>,
     value: Binding<T>,
     style: FormatStyle,
 }
+/// See [`struct@FormattedField`].
 #[allow(non_snake_case)]
 pub fn FormattedField<T: FormattedValue>(
     placeholder: impl Into<LocalizedStringResource>,
     value: impl Into<Binding<T>>,
     style: FormatStyle,
 ) -> FormattedField<T> {
-    FormattedField { placeholder: placeholder.into(), value: value.into(), style }
+    FormattedField { placeholder: placeholder.into(), prompt: None, value: value.into(), style }
+}
+impl<T> FormattedField<T> {
+    /// Shown while the field is empty, where the title is only for VoiceOver.
+    pub fn prompt(mut self, prompt: impl Into<LocalizedStringResource>) -> Self {
+        self.prompt = Some(prompt.into());
+        self
+    }
 }
 component!([T: FormattedValue] FormattedField<T>, |this, cx| {
     // What was typed since the field got focus.
     let typed = cx.state(None::<String>);
     let focused = cx.scope("focus", |cx| cx.state(false));
-    let FormattedField { value, style, placeholder } = this;
+    let FormattedField { value, style, placeholder, prompt } = this;
     let locale = cx.env.locale.clone();
     let write = {
         let (value, style, locale) = (value.clone(), style.clone(), locale.clone());
@@ -131,7 +151,12 @@ component!([T: FormattedValue] FormattedField<T>, |this, cx| {
             typed.set(Some(text));
         },
     );
-    let field = TextField(placeholder, text).focused(focused).on_change(focused.get(), move |_, now| {
+    let field = TextField(placeholder, text);
+    let field = match prompt {
+        Some(prompt) => field.prompt(prompt),
+        None => field,
+    };
+    let field = field.focused(focused).on_change(focused.get(), move |_, now| {
         if !now && typed.get().is_some() {
             typed.set(None);
             // A price of 9.505 is one of 9.50 now, as that is what it says.
@@ -204,7 +229,7 @@ component!([] TextField, |this, cx| {
     };
     let el = FieldEl {
         editor: editor.clone(),
-        label: this.placeholder.plain(&env.locale),
+        label: this.title.unwrap_or(this.placeholder).plain(&env.locale),
         kind: this.kind,
         inset,
         font,

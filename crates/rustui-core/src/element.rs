@@ -217,6 +217,7 @@ impl Store {
     pub fn diff(&mut self, tree: &Node, animation: Option<Animation>) {
         let mut diff = Diff { previous: std::mem::replace(&mut self.targets, std::mem::take(&mut self.spare_targets)), ..Diff::default() };
         self.targets.reserve(diff.previous.len());
+        diff.finds_hidden = !self.removed.is_empty();
         for r in std::mem::take(&mut self.removed) {
             match r.at {
                 Some((space, fades)) => diff.gone.push((r.from, space, fades, r.nodes)),
@@ -227,6 +228,10 @@ impl Store {
         if animation.is_some() || !diff.transactions.is_empty() {
             let before = self.ghosts.len();
             for (from, space, fades, nodes) in diff.gone {
+                // Nobody saw them, as on a page behind another one.
+                if diff.hidden.contains(&from) {
+                    continue;
+                }
                 let container = diff.containers.get(&from).copied();
                 for n in nodes {
                     if fades || self.targets.contains_key(&n.id) {
@@ -337,9 +342,15 @@ impl Store {
         if let Some(nodes) = diff.gone_from.remove(&n.id) {
             diff.gone.push((n.id, was, n.el.allows_transition(), nodes));
         }
-        for c in &n.children {
+        let was_hidden = diff.is_hidden;
+        if was_hidden && diff.finds_hidden {
+            diff.hidden.insert(n.id);
+        }
+        for (i, c) in n.children.iter().enumerate() {
+            diff.is_hidden = was_hidden || diff.finds_hidden && !n.el.child_visible(n, i);
             self.diff_node(c, (space, was), animation, diff, existed, container);
         }
+        diff.is_hidden = was_hidden;
     }
 
     fn collect_ghosts(&mut self, old: Node, parent: Affine, animation: Option<Animation>, transactions: &IdMap<Animation>, container: Option<Id>) {
@@ -507,6 +518,11 @@ struct Diff {
     gone: Vec<(Id, Affine, bool, Vec<Node>)>,
     /// The same by the parent they had, until that is reached.
     gone_from: IdMap<Vec<Node>>,
+    /// The nodes that are not shown, if anything is gone, and whether the one
+    /// being compared is among them.
+    hidden: IdSet,
+    finds_hidden: bool,
+    is_hidden: bool,
     /// The glass container around a node.
     containers: IdMap<Id>,
     /// With where they are in the window, whether they were there before, and
@@ -747,7 +763,8 @@ impl Node {
         let local = p - self.frame.origin().to_vec2();
         let bounds = Rect::from_origin_size(Point::ZERO, self.frame.size());
         let inside = bounds.contains(local);
-        if !inside && (self.children.is_empty() || self.el.clips_hits()) {
+        let shaped = if inside { self.touch_shape(local) } else { None };
+        if !inside && (self.children.is_empty() || self.el.clips_hits()) || shaped == Some(false) {
             return false;
         }
         let mut child = false;
@@ -772,16 +789,30 @@ impl Node {
         }
         if !child && inside && self.el.forwards_hits() {
             // A tap beside the content of a list row still activates the row.
+            let before = out.len();
             self.first_gesture(to_window * Affine::translate(-self.frame.origin().to_vec2()), out);
+            if self.el.keeps_taps() {
+                let forwarded = out.split_off(before);
+                out.extend(forwarded.into_iter().filter(|h| h.gesture.tap.is_none()));
+            }
         }
         let gesture = self.el.gesture(self).filter(|_| self.el.takes_touch_at(local));
-        if !child && !(inside && (gesture.is_some() || self.el.is_opaque())) {
+        if !child && !(inside && (gesture.is_some() || shaped == Some(true) || self.el.is_opaque())) {
             return !out.is_empty() && inside;
         }
         if let Some(gesture) = gesture {
             out.push(Hit { id: self.id, gesture, to_local: to_window.inverse(), size: self.frame.size(), rtl: self.rtl });
         }
         true
+    }
+
+    /// The shape that a view has for touches is also that of its gestures, which
+    /// are around it.
+    fn touch_shape(&self, p: Point) -> Option<bool> {
+        self.el.touch_shape(self, p).or_else(|| match &self.children[..] {
+            [only] if self.el.is_modifier() => only.touch_shape(p - only.frame.origin().to_vec2()),
+            _ => None,
+        })
     }
 
     /// The back action of the frontmost, innermost view that has one.
@@ -794,18 +825,20 @@ impl Node {
     pub(crate) fn row_gesture(&self) -> Option<Gesture> {
         let mut hits = Vec::new();
         self.first_gesture(Affine::IDENTITY, &mut hits);
-        hits.pop().map(|h| h.gesture)
+        hits.into_iter().map(|h| h.gesture).find(|g| g.tap.is_some())
     }
     fn first_gesture(&self, to_window: Affine, out: &mut Vec<Hit>) -> bool {
         if self.el.ignores_hits() {
             return false;
         }
         let to_window = to_window * Affine::translate(self.frame.origin().to_vec2());
-        if let Some(gesture) = self.el.gesture(self).filter(|g| g.fills_row) {
-            out.push(Hit { id: self.id, gesture, to_local: to_window.inverse(), size: self.frame.size(), rtl: self.rtl });
-            return true;
-        }
-        self.children.iter().enumerate().any(|(i, c)| self.el.child_takes_hits(self, i) && c.first_gesture(to_window, out))
+        let own = self.el.gesture(self).filter(|g| g.fills_row);
+        // A menu that opens when the row is held leaves taps to what is inside.
+        let is_tap = own.as_ref().is_some_and(|g| g.tap.is_some());
+        let inside = !is_tap && self.children.iter().enumerate().any(|(i, c)| self.el.child_takes_hits(self, i) && c.first_gesture(to_window, out));
+        let found = own.is_some();
+        out.extend(own.map(|gesture| Hit { id: self.id, gesture, to_local: to_window.inverse(), size: self.frame.size(), rtl: self.rtl }));
+        inside || found
     }
 
     #[cfg(test)]
@@ -981,7 +1014,15 @@ pub(crate) trait Element: 'static {
     fn clips_hits(&self) -> bool {
         false
     }
+    /// Whether a touch at this point is one of the view, whatever is there.
+    fn touch_shape(&self, n: &Node, p: Point) -> Option<bool> {
+        None
+    }
     fn forwards_hits(&self) -> bool {
+        false
+    }
+    /// Whether taps beside its content are for the view itself all the same.
+    fn keeps_taps(&self) -> bool {
         false
     }
     /// Wraps exactly one child and forwards its layout traits.

@@ -58,6 +58,7 @@ primitive!([C: View] GroupBox<C>, |this, cx| {
 pub struct ControlGroup<C> {
     content: C,
 }
+/// Buttons that belong together.
 #[allow(non_snake_case)]
 pub fn ControlGroup<C: View>(content: C) -> ControlGroup<C> {
     ControlGroup { content }
@@ -74,7 +75,7 @@ primitive!([C: View] ControlGroup<C>, |this, cx| {
     }
     let look = |e: &mut crate::env::Env| {
         (e.label_style, e.button_style) = (LabelStyle::IconOnly, ButtonStyle::custom(|c| {
-            let fill = if c.is_pressed { Color::FILL } else { Color::CLEAR };
+            let fill = if c.is_pressed { Color::SYSTEM_FILL } else { Color::CLEAR };
             c.label.frame(Frame::new().max_width(f64::INFINITY).height(32)).background(Capsule().fill(fill))
         }));
         e.foreground = Some(Color::PRIMARY);
@@ -82,7 +83,7 @@ primitive!([C: View] ControlGroup<C>, |this, cx| {
     };
     let kids = cx.with_env(look, |cx| cx.collect("group", |cx| this.content.build(cx)));
     let row = Node::new(cx.id.child("equal"), EqualEl { height: 32.0 }, kids);
-    cx.push(TrackEl(Color::TERTIARY_FILL.resolve(cx.env.look())), vec![row]);
+    cx.push(TrackEl(Color::TERTIARY_SYSTEM_FILL.resolve(cx.env.look())), vec![row]);
 });
 struct TrackEl([f32; 4]);
 impl Element for TrackEl {
@@ -124,16 +125,22 @@ impl Element for EqualEl {
 /// Says that there is nothing to show, and perhaps what to do about it.
 #[derive(Clone)]
 pub struct ContentUnavailableView {
-    title: LocalizedStringResource,
-    icon: Symbol,
+    label: AnyView,
     description: Option<AnyView>,
     actions: Option<AnyView>,
 }
+/// In `ui!`: `ContentUnavailableView("No mail", systemImage: "tray", description: "New
+/// messages show up here.")`.
 #[allow(non_snake_case)]
 pub fn ContentUnavailableView(title: impl Into<LocalizedStringResource>, icon: impl Into<Symbol>) -> ContentUnavailableView {
-    ContentUnavailableView { title: title.into(), icon: icon.into(), description: None, actions: None }
+    ContentUnavailableView::label(Label(title.into(), icon))
 }
 impl ContentUnavailableView {
+    /// With a label of any kind, usually a [`Label`]. In `ui!`:
+    /// `ContentUnavailableView { Label("Offline", systemImage: "wifi") } actions: { Button("Try again") { .. } }`.
+    pub fn label(label: impl View) -> Self {
+        ContentUnavailableView { label: AnyView::new(label), description: None, actions: None }
+    }
     /// For a search that found nothing.
     pub fn search(text: impl Into<String>) -> Self {
         let text = text.into();
@@ -144,6 +151,7 @@ impl ContentUnavailableView {
         };
         ContentUnavailableView(title, "magnifyingglass").description("Check the spelling or try a new search.")
     }
+    /// What more there is to say.
     pub fn description(mut self, description: impl IntoLabel) -> Self {
         self.description = Some(AnyView::new(description.into_label()));
         self
@@ -155,11 +163,14 @@ impl ContentUnavailableView {
     }
 }
 primitive!([] ContentUnavailableView, |this, cx| {
-    let icon = Image::symbol(this.icon).font(Font::system(48)).foreground_style(Color::GRAY).padding((Edge::BOTTOM, 14.0)).accessibility_hidden(true);
-    let title = Text(this.title).font(Font::TITLE2.bold()).multiline_text_alignment(TextAlignment::Center);
+    let style = LabelStyle::custom(|c| {
+        let icon = c.icon.font(Font::system(48)).foreground_style(Color::GRAY).padding((Edge::BOTTOM, 14.0)).accessibility_hidden(true);
+        VStack((icon, c.title)).spacing(4.0)
+    });
+    let label = this.label.label_style(style).font(Font::TITLE2.bold()).multiline_text_alignment(TextAlignment::Center);
     let about = this.description.map(|d| d.font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY).multiline_text_alignment(TextAlignment::Center));
     let actions = this.actions.map(|a| VStack(a).padding((Edge::TOP, 16.0)));
-    let all = VStack((icon, title, about, actions)).spacing(4.0).padding((Edge::HORIZONTAL, 32.0));
+    let all = VStack((label, about, actions)).spacing(4.0).padding((Edge::HORIZONTAL, 32.0));
     all.frame(Frame::new().max_width(f64::INFINITY).max_height(f64::INFINITY)).build(cx);
 });
 
@@ -169,9 +180,13 @@ primitive!([] ContentUnavailableView, |this, cx| {
 pub struct GaugeStyleConfiguration {
     /// From 0 to 1.
     pub value: f64,
+    /// What it is about.
     pub label: AnyView,
+    /// The value in words.
     pub current_value_label: Option<AnyView>,
+    /// What is at the start.
     pub minimum_value_label: Option<AnyView>,
+    /// What is at the end.
     pub maximum_value_label: Option<AnyView>,
 }
 /// How gauges look; set it with `.gauge_style(..)`.
@@ -197,6 +212,7 @@ impl GaugeStyle {
     pub const ACCESSORY_CIRCULAR_CAPACITY: Self = Self::AccessoryCircularCapacity;
     pub const ACCESSORY_LINEAR: Self = Self::AccessoryLinear;
     pub const ACCESSORY_LINEAR_CAPACITY: Self = Self::AccessoryLinearCapacity;
+    /// A look of your own: `.gaugeStyle(::custom(|c| ..))`.
     pub fn custom<V: View>(make_body: impl Fn(GaugeStyleConfiguration) -> V + 'static) -> Self {
         Self::Custom(MakeBody::new(make_body))
     }
@@ -210,6 +226,7 @@ pub struct Gauge {
     current: Option<AnyView>,
     ends: (Option<AnyView>, Option<AnyView>),
 }
+/// In `ui!`: `Gauge(value: self.speed.get(), in: 0.0..=200.0) { Text("Speed") }`.
 #[allow(non_snake_case)]
 pub fn Gauge<T: Number>(value: T, range: RangeInclusive<T>, label: impl IntoLabel) -> Gauge {
     let (low, high) = (range.start().to_f64(), range.end().to_f64());
@@ -217,14 +234,17 @@ pub fn Gauge<T: Number>(value: T, range: RangeInclusive<T>, label: impl IntoLabe
     Gauge { value, label: AnyView::new(label.into_label()), current: None, ends: (None, None) }
 }
 impl Gauge {
+    /// The value in words, in the middle or beside the bar.
     pub fn current_value_label(mut self, label: impl IntoLabel) -> Self {
         self.current = Some(AnyView::new(label.into_label()));
         self
     }
+    /// What is at the start of the range.
     pub fn minimum_value_label(mut self, label: impl IntoLabel) -> Self {
         self.ends.0 = Some(AnyView::new(label.into_label()));
         self
     }
+    /// What is at the end of the range.
     pub fn maximum_value_label(mut self, label: impl IntoLabel) -> Self {
         self.ends.1 = Some(AnyView::new(label.into_label()));
         self
@@ -292,7 +312,7 @@ struct GaugeMark {
 }
 primitive!([] GaugeMark, |this, cx| {
     let scheme = cx.env.look();
-    let track = if matches!(this.kind, Mark::Bar(_)) { Color::TERTIARY_FILL } else { this.color.opacity(0.35) };
+    let track = if matches!(this.kind, Mark::Bar(_)) { Color::TERTIARY_SYSTEM_FILL } else { this.color.opacity(0.35) };
     cx.push(GaugeEl { kind: this.kind, value: this.value, color: this.color.resolve(scheme), track: track.resolve(scheme) }, vec![]);
 });
 struct GaugeEl {
@@ -372,9 +392,11 @@ impl Element for GaugeEl {
 pub struct OpenUrlAction(Option<OpenUrl>);
 type OpenUrl = Rc<dyn Fn(&str)>;
 impl OpenUrlAction {
+    /// Opens addresses in another way, for the views that get it with `.environment(..)`.
     pub fn new(open: impl Fn(&str) + 'static) -> Self {
         OpenUrlAction(Some(Rc::new(open)))
     }
+    /// Opens an address.
     pub fn call(&self, url: impl AsRef<str>) {
         match &self.0 {
             Some(open) => open(url.as_ref()),
@@ -396,6 +418,7 @@ pub struct Link<L> {
     label: L,
     destination: String,
 }
+/// Opens an address when tapped: `Link("Help", destination: "https://example.com")`.
 #[allow(non_snake_case)]
 pub fn Link(label: impl IntoLabel, destination: impl Into<String>) -> Link<impl View> {
     Link { label: label.into_label(), destination: destination.into() }
@@ -411,7 +434,7 @@ primitive!([L: View] Link<L>, |this, cx| {
 #[allow(non_snake_case)]
 pub fn ShareLink(label: impl IntoLabel, items: impl platform::IntoShareItems) -> impl View {
     let items = items.into_items();
-    Button(label, move || platform::share(&items))
+    Button(label.into_label_with("square.and.arrow.up"), move || platform::share(&items))
 }
 /// The label of a [`ShareLink`] that has none.
 #[doc(hidden)]
@@ -429,11 +452,13 @@ pub struct ColorPicker<L> {
     selection: Binding<Color>,
     opacity: bool,
 }
+/// In `ui!`: `ColorPicker("Colour", selection: $color)`.
 #[allow(non_snake_case)]
 pub fn ColorPicker(label: impl IntoLabel, selection: impl Into<Binding<Color>>) -> ColorPicker<impl View> {
     ColorPicker { label: label.into_label(), selection: selection.into(), opacity: true }
 }
 impl<L> ColorPicker<L> {
+    /// Whether the colour can let something through.
     pub fn supports_opacity(mut self, supports: bool) -> Self {
         self.opacity = supports;
         self

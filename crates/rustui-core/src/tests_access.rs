@@ -457,7 +457,7 @@ fn what_is_presented_hides_the_rest_and_can_be_left() {
                     0 => AnyView(button.sheet(open, || Text("Inside"))),
                     1 => AnyView(button.alert("Inside", open, "", [])),
                     2 => AnyView(button.popover(open, Text("Inside"))),
-                    _ => AnyView(button.confirmation_dialog("Inside", open, Button("Yes", || {}), ())),
+                    _ => AnyView(button.confirmation_dialog("Inside", open, Button("Yes", || {}), Text("Inside"))),
                 }
             })
         });

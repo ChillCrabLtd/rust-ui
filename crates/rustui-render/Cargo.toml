@@ -4,6 +4,10 @@ description = "Draws rustui display lists on the GPU, with Metal on iOS and Vulk
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["ui", "ios", "android", "swiftui"]
+categories = ["gui"]
 
 [dependencies]
 rustui-core.workspace = true
@@ -23,3 +27,6 @@ wgpu = { workspace = true, features = ["vulkan", "gles"] }
 
 [target.'cfg(not(any(target_vendor = "apple", target_os = "android")))'.dependencies]
 wgpu = { workspace = true, features = ["vulkan", "gles", "dx12"] }
+
+[lints]
+workspace = true

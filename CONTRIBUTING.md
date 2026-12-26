@@ -1,0 +1,53 @@
+# Working on RustUI
+
+```sh
+cargo test --workspace                          # everything, without a window
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+cargo run -p showcase                           # all components, in a window
+cargo rustui ios --package showcase             # in a simulator
+```
+
+- The behaviour to match is that of SwiftUI on the newest iOS. When in doubt, write a small SwiftUI app, measure it, and note the numbers in [docs/ios-27-metrics.md](docs/ios-27-metrics.md).
+- A new view or modifier needs a test, an entry in `crates/rustui-macros/src/check.rs` if it has labels, a use in `crates/rustui/tests/labels.rs`, and a line in [docs/swiftui.md](docs/swiftui.md) and the [changelog](CHANGELOG.md).
+- `cargo test` compiles the code in `docs/guide`, and checks the names in `docs/swiftui.md`. After a change to how components look: `cargo run -p guide-check --example pictures`.
+- Every `unsafe` block says why it is sound, which clippy checks. What only exists on iOS is checked with `--target aarch64-apple-ios-sim`.
+- Comments and documentation are in plain English.
+
+Longer tests, before a release:
+
+```sh
+RUSTUI_FUZZ=100000 cargo test --release -p rustui --test fuzz
+RUSTUI_FUZZ=1000000 cargo test --release -p rustui-macros
+RUSTUI_FUZZ=5000 cargo test --release -p showcase --test random
+RUSTUI_ROUNDS=20000 cargo test --release -p rustui --test memory
+```
+
+## Versions
+
+All crates have the same version, and are released together.
+
+- **Before 1.0**, a new minor version (0.2, 0.3) can change the API, and a patch version (0.2.1) does not. The changelog says what to do about each change.
+- **From 1.0 on**, [semantic versioning](https://semver.org): what compiles goes on compiling until the next major version. How things look follows iOS, and can change in minor versions.
+- What is marked `#[doc(hidden)]`, and the modules `host`, `platform`, `render`, `scene` and `shell` that connect RustUI to a system, can change at any time.
+
+**Rust:** the oldest version that works is `rust-version` in `Cargo.toml`. It is never newer than the stable version of 12 weeks before, goes up only when RustUI or one of its dependencies needs that, and never in a patch version. Clippy finds uses of newer functions of the standard library. Before a release:
+
+```sh
+rustup toolchain install 1.96 --profile minimal
+cargo +1.96 check --workspace --all-targets
+```
+
+## Publishing
+
+`cargo package --workspace` builds every crate from what would be uploaded, in the right order. **Not possible yet:** the name `rustui` belongs to another project on crates.io, and so do `rust-ui` and `rust_ui`, so the main crate needs another name there. The library can still be called `rustui`:
+
+```toml
+[package]
+name = "the-new-name"
+
+[lib]
+name = "rustui"
+```
+
+Apps then write `rustui = { package = "the-new-name", version = "0.1" }`, and nothing else changes. The other crates' names are free.

@@ -208,6 +208,7 @@ impl<T> Clone for Observed<T> {
     }
 }
 impl<T: 'static> Observed<T> {
+    /// Starts with a value. The macros `#[state]` and `#[observable]` do this for you.
     pub fn new(value: T) -> Self {
         Self::comparing(value, None)
     }
@@ -234,6 +235,7 @@ impl<T: 'static> Observed<T> {
     }
 }
 impl<T: Clone + 'static> Observed<T> {
+    /// A copy of the value. A view that reads it runs again when it changes.
     pub fn get(&self) -> T {
         self.with(T::clone)
     }
@@ -245,6 +247,7 @@ impl<T: Clone + 'static> Observed<T> {
     }
 }
 impl Observed<bool> {
+    /// Turns true into false and back.
     pub fn toggle(&self) {
         self.update(|v| *v = !*v);
     }
@@ -262,6 +265,7 @@ impl<T> Clone for StateObject<T> {
     }
 }
 impl<T: 'static> StateObject<T> {
+    /// Makes the value when the view appears. `#[state_object]` does this for you.
     pub fn new(make: impl Fn() -> T + 'static) -> Self {
         StateObject { make: Rc::new(make), value: None }
     }
@@ -306,7 +310,9 @@ fn alloc(value: Rc<dyn Any>) -> SlotId {
 
 pub(crate) fn release(id: SlotId) {
     // The value is dropped outside the borrow: its destructor may touch state.
-    let _dropped = ARENA.with_borrow_mut(|a| {
+    // At the end of a thread all of it may be gone already.
+    let _dropped = ARENA.try_with(|a| {
+        let a = &mut *a.borrow_mut();
         let slot = a.slots.get_mut(id.index as usize)?;
         if slot.generation != id.generation {
             return None;
@@ -432,6 +438,7 @@ impl<T> Clone for State<T> {
 impl<T> Copy for State<T> {}
 
 impl<T: 'static> State<T> {
+    /// Starts with a value. The macros `#[state]` and `#[observable]` do this for you.
     pub fn new(value: T) -> Self {
         Self::comparing(value, None)
     }
@@ -473,6 +480,7 @@ impl<T: 'static> State<T> {
         self.id == other.id
     }
 
+    /// Whether the view that the state belongs to is still there.
     pub fn is_alive(&self) -> bool {
         lookup(self.id).is_some()
     }
@@ -501,6 +509,7 @@ impl<T: 'static> State<T> {
 }
 
 impl<T: Clone + 'static> State<T> {
+    /// A copy of the value. A view that reads it runs again when it changes.
     #[track_caller]
     pub fn get(&self) -> T {
         self.with(T::clone)
@@ -520,6 +529,7 @@ impl<T: Clone + 'static> State<T> {
     }
 }
 impl State<bool> {
+    /// Turns true into false and back.
     pub fn toggle(&self) {
         self.update(|v| *v = !*v);
     }
@@ -598,6 +608,8 @@ impl<T> Clone for Binding<T> {
 }
 
 impl<T: 'static> Binding<T> {
+    /// A binding to anything that can be read and written: `Binding::new(move || a.get(),
+    /// move |v| a.set(v))`.
     pub fn new(get: impl Fn() -> T + 'static, set: impl Fn(T) + 'static) -> Self {
         Binding { get: Rc::new(get), set: Rc::new(set), source: None }
     }
@@ -605,12 +617,15 @@ impl<T: 'static> Binding<T> {
     pub(crate) fn leading_to(self, source: &impl Hash) -> Self {
         Binding { source: Some(fingerprint(source)), ..self }
     }
+    /// A copy of the value. A view that reads it runs again when it changes.
     pub fn get(&self) -> T {
         (self.get)()
     }
+    /// Writes another value.
     pub fn set(&self, value: impl Into<T>) {
         (self.set)(value.into())
     }
+    /// Changes the value in place, and returns what the closure returns.
     pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let mut value = self.get();
         let result = f(&mut value);
@@ -653,6 +668,7 @@ impl<T: Clone + 'static> Binding<T> {
     }
 }
 impl Binding<bool> {
+    /// Turns true into false and back.
     pub fn toggle(&self) {
         self.update(|v| *v = !*v);
     }
@@ -717,6 +733,7 @@ impl ScaledMetric {
         let base = base.into();
         ScaledMetric { base, style, now: base }
     }
+    /// The size for the text size of the user.
     pub fn get(&self) -> f64 {
         self.now
     }

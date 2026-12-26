@@ -316,6 +316,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
+name = "chat"
+version = "0.1.0"
+dependencies = [
+ "rustui",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -867,6 +874,18 @@ dependencies = [
  "presser",
  "thiserror 2.0.24",
  "windows",
+]
+
+[[package]]
+name = "guide-check"
+version = "0.1.0"
+dependencies = [
+ "chat",
+ "news",
+ "notes",
+ "rustui",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1806,6 +1825,22 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
+
+[[package]]
+name = "news"
+version = "0.1.0"
+dependencies = [
+ "rustui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "notes"
+version = "0.1.0"
+dependencies = [
+ "rustui",
+]
 
 [[package]]
 name = "num-bigint"

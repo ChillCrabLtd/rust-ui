@@ -27,39 +27,47 @@ pub struct ZStack<C> {
     content: C,
     alignment: Alignment,
 }
+/// In `ui!`: `HStack(alignment: .top, spacing: 8) { .. }`.
 #[allow(non_snake_case)]
 pub fn HStack<C: View>(content: C) -> HStack<C> {
     HStack { content, spacing: None, alignment: VerticalAlignment::Center }
 }
+/// In `ui!`: `VStack(alignment: .leading, spacing: 8) { .. }`.
 #[allow(non_snake_case)]
 pub fn VStack<C: View>(content: C) -> VStack<C> {
     VStack { content, spacing: None, alignment: HorizontalAlignment::CENTER }
 }
+/// In `ui!`: `ZStack(alignment: .bottom) { .. }`.
 #[allow(non_snake_case)]
 pub fn ZStack<C: View>(content: C) -> ZStack<C> {
     ZStack { content, alignment: Alignment::CENTER }
 }
 impl<C> HStack<C> {
+    /// Space between the views. Without it, it depends on what they are.
     pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
-        self.spacing = Some(spacing.into());
+        self.spacing = Some(spacing.into()).filter(|s| s.is_finite());
         self
     }
+    /// Where views go that are smaller than others.
     pub fn alignment(mut self, alignment: VerticalAlignment) -> Self {
         self.alignment = alignment;
         self
     }
 }
 impl<C> VStack<C> {
+    /// Space between the views. Without it, it depends on what they are.
     pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
-        self.spacing = Some(spacing.into());
+        self.spacing = Some(spacing.into()).filter(|s| s.is_finite());
         self
     }
+    /// Where views go that are smaller than others.
     pub fn alignment(mut self, alignment: HorizontalAlignment) -> Self {
         self.alignment = alignment;
         self
     }
 }
 impl<C> ZStack<C> {
+    /// Where views go that are smaller than others.
     pub fn alignment(mut self, alignment: Alignment) -> Self {
         self.alignment = alignment;
         self
@@ -80,7 +88,10 @@ primitive!([C: View] ZStack<C>, |this, cx| {
 
 /// The element of a leading-aligned [`VStack`], for nodes already built.
 pub(crate) fn column() -> impl Element {
-    StackEl { axis: Axis::Vertical, spacing: None, cross: Cross::Horizontal(HorizontalAlignment::LEADING) }
+    column_of(HorizontalAlignment::LEADING, None)
+}
+pub(crate) fn column_of(alignment: HorizontalAlignment, spacing: Option<f64>) -> impl Element {
+    StackEl { axis: Axis::Vertical, spacing, cross: Cross::Horizontal(alignment) }
 }
 
 macro_rules! stack_layout {
@@ -91,15 +102,18 @@ macro_rules! stack_layout {
             spacing: Option<f64>,
             alignment: $alignment,
         }
+        /// The layout with its usual spacing and alignment.
         #[allow(non_snake_case)]
         pub fn $name() -> $name {
             $name { spacing: None, alignment: $center }
         }
         impl $name {
+            /// Space between the views. Without it, it depends on what they are.
             pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
-                self.spacing = Some(spacing.into());
+                self.spacing = Some(spacing.into()).filter(|s| s.is_finite());
                 self
             }
+            /// Where views go that are smaller than others.
             pub fn alignment(mut self, alignment: $alignment) -> Self {
                 self.alignment = alignment;
                 self
@@ -112,21 +126,21 @@ macro_rules! stack_layout {
     };
 }
 stack_layout!(
-    /// An [`HStack`] without content, for [`AnyLayout`](super::AnyLayout).
+    /// An [`struct@HStack`] without content, for [`AnyLayout`](struct@super::AnyLayout).
     HStackLayout,
     VerticalAlignment,
     VerticalAlignment::Center,
     |this| StackEl { axis: Axis::Horizontal, spacing: this.spacing, cross: Cross::Vertical(this.alignment) }
 );
 stack_layout!(
-    /// A [`VStack`] without content, for [`AnyLayout`](super::AnyLayout).
+    /// A [`struct@VStack`] without content, for [`AnyLayout`](struct@super::AnyLayout).
     VStackLayout,
     HorizontalAlignment,
     HorizontalAlignment::CENTER,
     |this| StackEl { axis: Axis::Vertical, spacing: this.spacing, cross: Cross::Horizontal(this.alignment) }
 );
 stack_layout!(
-    /// A [`ZStack`] without content, for [`AnyLayout`](super::AnyLayout).
+    /// A [`struct@ZStack`] without content, for [`AnyLayout`](struct@super::AnyLayout).
     ZStackLayout,
     Alignment,
     Alignment::CENTER,
@@ -333,13 +347,15 @@ impl Element for ZStackEl {
 pub struct Spacer {
     min_length: f64,
 }
+/// In `ui!`: `Spacer()`, or `Spacer(minLength: 20)`.
 #[allow(non_snake_case)]
 pub fn Spacer() -> Spacer {
     Spacer { min_length: DEFAULT_SPACING }
 }
 impl Spacer {
+    /// The least space that it leaves.
     pub fn min_length(mut self, length: impl Into<f64>) -> Self {
-        self.min_length = length.into();
+        self.min_length = crate::geometry::length(length).unwrap_or(0.0);
         self
     }
 }
@@ -372,6 +388,7 @@ impl Element for SpacerEl {
 /// A hairline that separates content.
 #[derive(Clone)]
 pub struct Divider {}
+/// See [`struct@Divider`].
 #[allow(non_snake_case)]
 pub fn Divider() -> Divider {
     Divider {}

@@ -3,7 +3,7 @@
 use crate::VideoPlayer;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
-use objc2::{DefinedClass, Encode, Encoding, MainThreadMarker, MainThreadOnly, class, define_class, extern_class, msg_send};
+use objc2::{DefinedClass, Encode, Encoding, MainThreadMarker, MainThreadOnly, class, define_class, extern_class, msg_send, sel};
 use objc2_foundation::{NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSString, NSURL};
 use objc2_ui_kit::{UIResponder, UIViewController};
 use rustui::prelude::*;
@@ -73,21 +73,25 @@ impl Player {
             let _ = self.observer.set(observer);
         }
     }
-    // SAFETY of all: methods of AVPlayer with the types that it declares.
     pub fn play(&self) {
+        // SAFETY: a method of AVPlayer without arguments.
         unsafe { msg_send![&*self.player, play] }
     }
     pub fn pause(&self) {
+        // SAFETY: a method of AVPlayer without arguments.
         unsafe { msg_send![&*self.player, pause] }
     }
     pub fn seek(&self, seconds: f64) {
+        // SAFETY: takes a CMTime, which `Time` is.
         unsafe { msg_send![&*self.player, seekToTime: Time::of(seconds)] }
     }
     pub fn current_time(&self) -> f64 {
+        // SAFETY: returns a CMTime, which `Time` is.
         let time: Time = unsafe { msg_send![&*self.player, currentTime] };
         time.seconds().unwrap_or(0.0)
     }
     pub fn duration(&self) -> Option<f64> {
+        // SAFETY: the player may have no item, and an item has a CMTime.
         unsafe {
             let item: Option<Retained<AnyObject>> = msg_send![&*self.player, currentItem];
             let time: Time = msg_send![&*item?, duration];
@@ -95,6 +99,7 @@ impl Player {
         }
     }
     pub fn set_muted(&self, muted: bool) {
+        // SAFETY: a property that is a BOOL.
         unsafe { msg_send![&*self.player, setMuted: muted] }
     }
 }
@@ -119,12 +124,32 @@ define_class!(
     impl Observer {
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn changed(&self, _: Option<&NSString>, player: Option<&AnyObject>, _: Option<&AnyObject>, _: *mut c_void) {
-            // SAFETY: a property of the player.
-            let status: isize = player.map_or(0, |p| unsafe { msg_send![p, timeControlStatus] });
-            self.ivars().set(status != 0);
+            // AVFoundation says that it calls this on the main thread. If it ever did
+            // not, the field, which belongs there, would be touched by two threads.
+            // SAFETY: a method of all objects, with one of this class that takes an
+            // object. Both are kept until it has run.
+            unsafe {
+                if MainThreadMarker::new().is_some() {
+                    self.tell(player);
+                } else {
+                    msg_send![self, performSelectorOnMainThread: sel!(refresh:), withObject: player, waitUntilDone: false]
+                }
+            }
+        }
+        #[unsafe(method(refresh:))]
+        fn refresh(&self, player: Option<&AnyObject>) {
+            self.tell(player);
         }
     }
 );
+
+impl Observer {
+    fn tell(&self, player: Option<&AnyObject>) {
+        // SAFETY: a property of the player.
+        let status: isize = player.map_or(0, |p| unsafe { msg_send![p, timeControlStatus] });
+        self.ivars().set(status != 0);
+    }
+}
 
 extern_class!(
     #[unsafe(super(UIViewController, UIResponder, NSObject))]
@@ -151,6 +176,7 @@ impl UIViewControllerRepresentable for VideoPlayer {
     }
     /// Another view may show the player next.
     fn dismantle_ui_view_controller(controller: &AVPlayerViewController, _: &()) {
+        // SAFETY: a property that can be null.
         unsafe { msg_send![controller, setPlayer: None::<&NSObject>] }
     }
 }

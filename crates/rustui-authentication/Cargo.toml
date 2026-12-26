@@ -4,6 +4,10 @@ description = "Face ID, Touch ID and passcodes for RustUI apps."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["ui", "ios", "android", "swiftui"]
+categories = ["gui"]
 
 [target.'cfg(target_os = "ios")'.dependencies]
 rustui.workspace = true
@@ -15,3 +19,6 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 [package.metadata.rustui]
 usage_descriptions = ["NSFaceIDUsageDescription"]
 permissions = ["android.permission.USE_BIOMETRIC"]
+
+[lints]
+workspace = true

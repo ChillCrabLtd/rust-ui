@@ -23,6 +23,7 @@ impl PermissionStatus {
     pub const AUTHORIZED: Self = Self::Authorized;
     pub const LIMITED: Self = Self::Limited;
     pub const UNAVAILABLE: Self = Self::Unavailable;
+    /// Whether the app can go ahead, perhaps with a part of it.
     pub fn is_allowed(self) -> bool {
         matches!(self, Self::Authorized | Self::Limited)
     }
@@ -52,7 +53,7 @@ pub trait Permission {
 /// Opens the page of the system's settings that is about this app.
 pub fn open_settings() {
     if cfg!(target_os = "ios") {
-        crate::views_api::OpenUrlAction::default().call("app-settings:");
+        crate::views::OpenUrlAction::default().call("app-settings:");
     } else {
         super::missing("Opening the settings of an app is");
     }

@@ -110,15 +110,15 @@ mod system {
     }
     const CAMERA: isize = 1;
 
-    // SAFETY of all: methods with the types that UIKit and AVFoundation declare,
-    // on the main thread.
     pub fn is_available() -> bool {
+        // SAFETY: a class method that takes a number.
         unsafe { msg_send![class!(UIImagePickerController), isSourceTypeAvailable: CAMERA] }
     }
     pub fn status() -> PermissionStatus {
         if !is_available() {
             return PermissionStatus::Unavailable;
         }
+        // SAFETY: a class method that takes one of AVFoundation's constants.
         let status: isize = unsafe { msg_send![class!(AVCaptureDevice), authorizationStatusForMediaType: AVMediaTypeVideo] };
         match status {
             0 => PermissionStatus::NotDetermined,
@@ -133,6 +133,7 @@ mod system {
         }
         with_checked_continuation(|done| {
             let answer = RcBlock::new(move |_: Bool| done.resume(()));
+            // SAFETY: the same. It copies the block, and calls it on any thread.
             unsafe { msg_send![class!(AVCaptureDevice), requestAccessForMediaType: AVMediaTypeVideo, completionHandler: &*answer] }
         })
         .await;
@@ -144,6 +145,8 @@ mod system {
             return done(Some(Err("This device has no camera".into())));
         }
         let mtm = MainThreadMarker::new().expect("actions run on the main thread");
+        // SAFETY: called on the main thread, with the properties of the controller.
+        // The delegate is kept for as long as that.
         unsafe {
             let camera: Retained<UIViewController> = msg_send![class!(UIImagePickerController), new];
             let _: () = msg_send![&*camera, setSourceType: CAMERA];
@@ -169,6 +172,8 @@ mod system {
             #[unsafe(method(imagePickerController:didFinishPickingMediaWithInfo:))]
             fn taken(&self, camera: &UIViewController, info: &NSDictionary<NSString, AnyObject>) {
                 camera.dismissViewControllerAnimated_completion(true, None);
+                // SAFETY: what is under this key is a UIImage. The function returns
+                // data that belongs to nobody yet, or null.
                 let data = unsafe {
                     let image = info.objectForKey(UIImagePickerControllerOriginalImage);
                     image.and_then(|i| Retained::retain(UIImageJPEGRepresentation(Retained::as_ptr(&i).cast_mut(), 0.9)))

@@ -467,7 +467,7 @@ impl View for AnimationScreen {
                 }
 
                 ZStack {
-                    Circle().stroke(.fill, lineWidth: 12)
+                    Circle().stroke(.systemFill, lineWidth: 12)
                     Circle().trim(0.0, self.progress.get()).stroke(.green, lineWidth: 12).rotationEffect(.degrees(-90))
                     Text("{self.progress.get() * 100.0:.0}%").font(.title2.bold())
                 }

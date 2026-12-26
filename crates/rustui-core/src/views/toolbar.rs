@@ -61,11 +61,13 @@ pub struct ToolbarItem<C> {
     content: C,
     placement: ToolbarItemPlacement,
 }
+/// In `ui!`: `ToolbarItem(placement: .bottomBar) { Button("Share") { .. } }`.
 #[allow(non_snake_case)]
 pub fn ToolbarItem<C: View>(content: C) -> ToolbarItem<C> {
     ToolbarItem { content, placement: ToolbarItemPlacement::Automatic }
 }
 impl<C> ToolbarItem<C> {
+    /// Which bar it goes to, and where.
     pub fn placement(mut self, placement: ToolbarItemPlacement) -> Self {
         self.placement = placement;
         self
@@ -78,6 +80,7 @@ primitive!([C: View] ToolbarItem<C>, |this, cx| {
     }
 });
 
+/// How much space a [`struct@ToolbarSpacer`] takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpacerSizing {
     Fixed,
@@ -92,11 +95,13 @@ impl SpacerSizing {
 pub struct ToolbarSpacer {
     slot: Slot,
 }
+/// In `ui!`: `ToolbarSpacer(.flexible, placement: .bottomBar)`.
 #[allow(non_snake_case)]
 pub fn ToolbarSpacer(sizing: SpacerSizing) -> ToolbarSpacer {
     ToolbarSpacer { slot: Slot { is_space: true, grows: sizing == SpacerSizing::Flexible, ..Slot::default() } }
 }
 impl ToolbarSpacer {
+    /// Which bar it goes to, and where.
     pub fn placement(mut self, placement: ToolbarItemPlacement) -> Self {
         self.slot.placement = placement;
         self

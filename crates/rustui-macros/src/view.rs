@@ -34,6 +34,7 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
     let mut params = Vec::new();
     let mut conversions = Vec::new();
     let mut states = Vec::new();
+    let mut objects = Vec::new();
     let mut values = Vec::new();
     let mut binds = Vec::new();
     let mut labels = Vec::new();
@@ -63,7 +64,7 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
             _ => {}
         }
         match kind {
-            Kind::Plain if is_text(&ty) => {
+            Kind::Plain if is_text(&ty) || is_number(&ty) => {
                 params.push(quote!(#name: impl ::core::convert::Into<#ty>));
                 conversions.push(quote!(let #name: #ty = #name.into();));
                 values.push(quote!(#name));
@@ -110,13 +111,15 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
                 // Made once, when the view first appears, from its own copies
                 // of the parameters it mentions.
                 let used: Vec<_> = names.iter().filter(|n| mentions(&make, n)).collect();
-                values.push(quote!(#name: {
+                // Before the parameters move into the struct.
+                objects.push(quote!(let #name = {
                     #(let #used = ::core::clone::Clone::clone(&#used);)*
                     ::rustui::state::StateObject::<#ty>::new(move || {
                         #(let #used = ::core::clone::Clone::clone(&#used);)*
                         #make
                     })
-                }));
+                };));
+                values.push(quote!(#name));
                 binds.push(quote!(cx.state_object(&mut self.#name);));
             }
             Kind::GestureState(initial, reset) => {
@@ -178,6 +181,7 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> Result<TokenStream> 
         #vis fn #name #impl_generics (#(#params),*) -> #name #ty_generics #bounds {
             #(#conversions)*
             #(#states)*
+            #(#objects)*
             #name { #(#values),* }
         }
 
@@ -222,6 +226,11 @@ pub fn is_string(ty: &Type) -> bool {
 fn is_text(ty: &Type) -> bool {
     let is_resource = |p: &syn::TypePath| p.path.segments.last().is_some_and(|s| s.ident == "LocalizedStringResource");
     is_string(ty) || matches!(ty, Type::Path(p) if is_resource(p))
+}
+
+/// `Face(size: 52)` is as good as `52.0`.
+fn is_number(ty: &Type) -> bool {
+    matches!(ty, Type::Path(p) if p.qself.is_none() && p.path.is_ident("f64"))
 }
 
 /// `Vec2::ZERO, reset: Animation::BOUNCY`
@@ -372,7 +381,7 @@ fn represent(mut item: syn::ItemImpl) -> Result<TokenStream> {
         }
         #[cfg(not(target_os = "ios"))]
         impl #impl_generics ::rustui::view::View for #ty #bounds {
-            fn body(self) -> impl ::rustui::view::View { ::rustui::views_api::Unavailable(#label) }
+            fn body(self) -> impl ::rustui::view::View { ::rustui::views::Unavailable(#label) }
         }
     })
 }

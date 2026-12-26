@@ -24,7 +24,7 @@ const DETAIL: f64 = 450.0;
 const MOVE: Animation = Animation::spring(0.4, 1.0);
 const PUSH: Animation = Animation::spring(0.3, 1.0);
 
-/// Which columns of a [`NavigationSplitView`] are in sight.
+/// Which columns of a [`struct@NavigationSplitView`] are in sight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NavigationSplitViewVisibility {
     /// As many as fit well: fewer in a window that is higher than wide.
@@ -41,7 +41,7 @@ impl NavigationSplitViewVisibility {
     pub const DOUBLE_COLUMN: Self = Self::DoubleColumn;
     pub const DETAIL_ONLY: Self = Self::DetailOnly;
 }
-/// A column of a [`NavigationSplitView`].
+/// A column of a [`struct@NavigationSplitView`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NavigationSplitViewColumn {
     #[default]
@@ -96,6 +96,8 @@ struct SplitState {
     shown: RefCell<[Option<Origin>; 2]>,
     /// The selections of the lists in the first two columns.
     selected: RefCell<[Option<Selected>; 2]>,
+    /// Which of them there were in the last run.
+    held: Cell<[bool; 2]>,
     /// Widths that the columns asked for.
     widths: Cell<[Option<f64>; 3]>,
     /// The column in front when there is only one, and the one it came from or
@@ -118,6 +120,7 @@ impl SplitState {
             covers: Cell::default(),
             shown: RefCell::default(),
             selected: RefCell::default(),
+            held: Cell::default(),
             widths: Cell::default(),
             front: Cell::default(),
             behind: Cell::default(),
@@ -200,6 +203,25 @@ impl SplitState {
         self.owner.refresh();
         request_repaint();
     }
+    /// Which lists have a selection.
+    fn holds(&self) -> [bool; 2] {
+        let selected = self.selected.borrow().clone();
+        selected.map(|s| s.is_some_and(|s| (s.0)()))
+    }
+    /// Where code leads by selecting something, or by dropping the selection.
+    /// Taps have done that by themselves.
+    fn follow(&self) -> Option<Column> {
+        let (now, front) = (self.holds(), self.front());
+        let before = self.held.replace(now);
+        [Column::Sidebar, Column::Content].into_iter().find_map(|c| {
+            let (is, was) = (now[c as usize], before[c as usize]);
+            match () {
+                () if is && !was && front == c => Some(self.after(c)),
+                () if was && !is && front > c && !self.leaving.get() => Some(c),
+                () => None,
+            }
+        })
+    }
     /// Goes back by one column, whose list has nothing selected then.
     fn go_back(&self) {
         let to = self.before(self.front());
@@ -274,7 +296,7 @@ impl SplitPlace {
 
 /// Views in two or three columns, where what is chosen in one is shown in the
 /// next. On iPhones and in narrow windows they come one after the other, as in a
-/// [`NavigationStack`]. They keep their state when the window changes.
+/// [`struct@NavigationStack`]. They keep their state when the window changes.
 ///
 /// ```ignore
 /// NavigationSplitView {
@@ -293,15 +315,18 @@ pub struct NavigationSplitView<S> {
     visible: Option<Binding<Visible>>,
     preferred: Option<Binding<Column>>,
 }
+/// See [`struct@NavigationSplitView`].
 #[allow(non_snake_case)]
 pub fn NavigationSplitView<S: View>(sidebar: S) -> NavigationSplitView<S> {
     NavigationSplitView { sidebar, content: None, detail: None, visible: None, preferred: None }
 }
 impl<S> NavigationSplitView<S> {
+    /// The column in the middle, for three columns.
     pub fn content(mut self, content: impl View) -> Self {
         self.content = Some(AnyView::new(content));
         self
     }
+    /// The last column.
     pub fn detail(mut self, detail: impl View) -> Self {
         self.detail = Some(AnyView::new(detail));
         self
@@ -356,6 +381,7 @@ component!([S: View] NavigationSplitView<S>, |this, cx| {
     column(cx, Column::Content, this.content);
     column(cx, Column::Detail, this.detail);
     // Lists have said by now what is selected in them.
+    let led_to = state.follow();
     if compact && (!was_compact || state.front.get().is_none()) {
         state.leaving.set(false);
         state.progress.set(Tween::at(1.0));
@@ -365,6 +391,9 @@ component!([S: View] NavigationSplitView<S>, |this, cx| {
     } else if compact && !state.leaving.get() && wanted.is_some_and(|w| w != state.front()) {
         let (state, wanted) = (state.clone(), wanted.unwrap_or_default());
         cx.store.callbacks.push(Rc::new(move || state.go_to(wanted)));
+    } else if let Some(column) = led_to.filter(|_| compact) {
+        let state = state.clone();
+        cx.store.callbacks.push(Rc::new(move || state.go_to(column)));
     }
     let look = cx.env.look();
     let el = SplitEl {

@@ -1,0 +1,2 @@
+greeting = "Hello, {name}!"
+"{count} guests" = { one = "{count} guest", other = "{count} guests" }

@@ -335,3 +335,52 @@ fn only_real_insertions_and_removals_fade() {
     (0..70).for_each(|_| _ = h.frame(tick()));
     assert_eq!(faded(&mut h), 0);
 }
+
+#[test]
+fn a_chat_starts_at_its_end_and_stays_there() {
+    let items = State::new((0..2000).collect::<Vec<usize>>());
+    let list = move || {
+        let rows = ForEach(items.get(), |i| color(i).frame(Frame::new().height(uneven(i))));
+        ScrollView(LazyVStack(rows).spacing(0)).default_scroll_anchor(Alignment::BOTTOM).ignores_safe_area()
+    };
+    let mut h = show(list);
+    let bottom = |h: &mut Host| rows(h).last().map(|r| (r.0, r.1.y1.round())).unwrap();
+    let end = bottom(&mut h);
+    assert_eq!(end.0, 1999, "the last row is there at once");
+
+    // More at the end moves the rest up, also in an animation.
+    items.update(|i| i.push(2000));
+    settle(&mut h);
+    assert_eq!(bottom(&mut h), (2000, end.1));
+    let before = rows(&mut h).iter().find(|r| r.0 == 1999).unwrap().1.y0;
+    with_animation(Animation::linear(1.0), || items.update(|i| i.push(2001)));
+    h.frame(tick());
+    let on_the_way = rows(&mut h).iter().find(|r| r.0 == 1999).unwrap().1.y0;
+    assert!(on_the_way > before - uneven(2001) * 0.5, "it does not jump: {before} to {on_the_way}");
+    settle(&mut h);
+    assert_eq!(bottom(&mut h), (2001, end.1));
+
+    // So does the keyboard.
+    h.set_keyboard_height(300.0);
+    settle(&mut h);
+    let raised = bottom(&mut h);
+    assert_eq!(raised.0, 2001);
+    h.set_keyboard_height(0.0);
+    settle(&mut h);
+
+    // Whoever reads further up is left alone.
+    wheel(&mut h, -900.0);
+    settle(&mut h);
+    let reading = rows(&mut h);
+    items.update(|i| i.push(2002));
+    settle(&mut h);
+    assert_eq!(rows(&mut h), reading);
+}
+
+#[test]
+fn short_content_goes_to_the_anchor_too() {
+    let list = || ScrollView(color(1).frame(Frame::new().height(100))).default_scroll_anchor(Alignment::BOTTOM);
+    let mut h = show(list);
+    let (at, height) = (rows(&mut h)[0].1, Snapshot::default().size.height);
+    assert!(at.y1 > height - 50.0, "{at:?}");
+}

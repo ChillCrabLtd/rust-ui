@@ -19,7 +19,7 @@ use crate::state::{Binding, Observed};
 use crate::style::*;
 use crate::task::{LocalFuture, Task, Tied};
 use crate::view::{AnyView, Dynamic, Never, View, primitive};
-use std::any::TypeId;
+use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -85,42 +85,51 @@ impl Default for Frame {
     }
 }
 impl Frame {
+    /// Changes nothing yet.
     pub fn new() -> Self {
         Self::default()
     }
+    /// Exactly this wide.
     pub fn width(mut self, v: impl Into<f64>) -> Self {
-        self.width = Some(v.into());
+        self.width = length(v);
         self
     }
+    /// Exactly this high.
     pub fn height(mut self, v: impl Into<f64>) -> Self {
-        self.height = Some(v.into());
+        self.height = length(v);
         self
     }
+    /// At least this wide.
     pub fn min_width(mut self, v: impl Into<f64>) -> Self {
-        self.min.0 = Some(v.into());
+        self.min.0 = length(v);
         self
     }
+    /// At least this high.
     pub fn min_height(mut self, v: impl Into<f64>) -> Self {
-        self.min.1 = Some(v.into());
+        self.min.1 = length(v);
         self
     }
+    /// This wide if the parent leaves it open.
     pub fn ideal_width(mut self, v: impl Into<f64>) -> Self {
-        self.ideal.0 = Some(v.into());
+        self.ideal.0 = length(v);
         self
     }
+    /// This high if the parent leaves it open.
     pub fn ideal_height(mut self, v: impl Into<f64>) -> Self {
-        self.ideal.1 = Some(v.into());
+        self.ideal.1 = length(v);
         self
     }
     /// `f64::INFINITY` makes the view take all the width it is offered.
     pub fn max_width(mut self, v: impl Into<f64>) -> Self {
-        self.max.0 = Some(v.into());
+        self.max.0 = Some(v.into()).filter(|v| *v >= 0.0);
         self
     }
+    /// At most this high, or as high as offered with `f64::INFINITY`.
     pub fn max_height(mut self, v: impl Into<f64>) -> Self {
-        self.max.1 = Some(v.into());
+        self.max.1 = Some(v.into()).filter(|v| *v >= 0.0);
         self
     }
+    /// Where a view goes that is smaller than its frame.
     pub fn alignment(mut self, alignment: Alignment) -> Self {
         self.alignment = alignment;
         self
@@ -212,7 +221,7 @@ impl AspectRatio {
     fn proposal(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Proposal {
         let ratio = self.ratio.unwrap_or_else(|| {
             let s = n.children[0].measure(Proposal::UNSPECIFIED, cx);
-            if s.height > 0.0 { s.width / s.height } else { 1.0 }
+            Some(s.width / s.height).filter(|r| r.is_finite() && *r > 0.0).unwrap_or(1.0)
         });
         let from_width = |w: f64| Size::new(w, w / ratio);
         let from_height = |h: f64| Size::new(h * ratio, h);
@@ -259,8 +268,15 @@ pub struct Layered<V, W> {
     alignment: Alignment,
     behind: bool,
 }
+/// The colour that a background fills everything with.
+fn page_color(background: &dyn Any) -> Option<Color> {
+    let past_edges = || background.downcast_ref::<Modified<Color, IgnoresSafeArea>>().map(|m| &m.content);
+    background.downcast_ref::<Color>().or_else(past_edges).copied().filter(Color::is_opaque)
+}
 primitive!([V: View, W: View] Layered<V, W>, |this, cx| {
-    let kids = cx.collect("p", |cx| this.content.build(cx));
+    // Bars over a scroll view look like what is behind it.
+    let page = page_color(&this.other).filter(|_| this.behind).unwrap_or(cx.env.backdrop);
+    let kids = cx.with_env(|e| e.backdrop = page, |cx| cx.collect("p", |cx| this.content.build(cx)));
     // Built once per node the primary view produces; almost always one.
     let single = kids.len() == 1;
     let mut other = cx.with_env(|e| e.stack = None, |cx| cx.collect("o", |cx| this.other.build(cx)));
@@ -430,21 +446,26 @@ impl Default for Shadow {
     }
 }
 impl Shadow {
+    /// Changes nothing yet.
     pub fn new() -> Self {
         Self::default()
     }
+    /// The colour of the shadow.
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
     }
+    /// How soft the shadow is.
     pub fn radius(mut self, radius: impl Into<f64>) -> Self {
         self.radius = radius.into();
         self
     }
+    /// How far to the side it falls.
     pub fn x(mut self, x: impl Into<f64>) -> Self {
         self.offset.x = x.into();
         self
     }
+    /// How far down it falls.
     pub fn y(mut self, y: impl Into<f64>) -> Self {
         self.offset.y = y.into();
         self
@@ -498,6 +519,15 @@ impl Element for Border {
     }
 }
 
+struct TouchShape<S>(S);
+impl<S: Shape> Element for TouchShape<S> {
+    fn touch_shape(&self, n: &Node, p: Point) -> Option<bool> {
+        Some(self.0.path(Rect::from_origin_size(Point::ZERO, n.frame.size())).contains(p))
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
 struct IgnoresSafeArea(Edge);
 impl Element for IgnoresSafeArea {
     fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
@@ -587,6 +617,7 @@ impl<V: View + PartialEq> View for Equatable<V> {
     }
 }
 
+/// A view with an identity of its own, made by `.id(..)`.
 #[derive(Clone)]
 pub struct Identified<V, K> {
     content: V,
@@ -616,7 +647,7 @@ pub enum ContentMode {
 }
 impl ContentMode {
     pub const FIT: Self = Self::Fit;
-    pub const FILL: Self = Self::Fill;
+    pub const SYSTEM_FILL: Self = Self::Fill;
 }
 
 /// What [`ViewExt::line_limit`] accepts: a number of lines, or a range of it.
@@ -798,6 +829,8 @@ pub trait ViewExt: View {
     fn padding(self, padding: impl IntoPadding) -> impl View {
         self.element(Padding(padding.into_insets()))
     }
+    /// Gives the view a size. In `ui!`: `.frame(width: 100, height: 44)`,
+    /// `.frame(maxWidth: .infinity, alignment: .leading)`.
     fn frame(self, frame: Frame) -> impl View {
         self.element(frame)
     }
@@ -805,6 +838,8 @@ pub trait ViewExt: View {
     fn fixed_size(self) -> impl View {
         self.element(FixedSize(true, true))
     }
+    /// The same along one axis. In `ui!`: `.fixedSize(horizontal: false, vertical:
+    /// true)`.
     fn fixed_size_axes(self, horizontal: bool, vertical: bool) -> impl View {
         self.element(FixedSize(horizontal, vertical))
     }
@@ -812,15 +847,21 @@ pub trait ViewExt: View {
     fn layout_priority(self, priority: impl Into<f64>) -> impl View {
         self.element(Priority(priority.into()))
     }
+    /// Keeps width / height at `ratio`, inside of the space (`.fit`) or filling all of it
+    /// (`.fill`).
     fn aspect_ratio(self, ratio: impl Into<f64>, mode: ContentMode) -> impl View {
-        self.element(AspectRatio { ratio: Some(ratio.into()), fill: mode == ContentMode::Fill })
+        self.element(AspectRatio { ratio: length(ratio).filter(|r| *r > 0.0), fill: mode == ContentMode::Fill })
     }
+    /// As large as possible while all of it is seen, in its own proportions.
     fn scaled_to_fit(self) -> impl View {
         self.element(AspectRatio { ratio: None, fill: false })
     }
+    /// Large enough to fill the space, in its own proportions. Follow it with
+    /// `.clipped()`.
     fn scaled_to_fill(self) -> impl View {
         self.element(AspectRatio { ratio: None, fill: true })
     }
+    /// Puts the middle of the view at a point of the space it is offered.
     fn position(self, x: impl Into<f64>, y: impl Into<f64>) -> impl View {
         self.element(Position(Point::new(x.into(), y.into())))
     }
@@ -835,9 +876,15 @@ pub trait ViewExt: View {
         self.element(layout::RelativeFrame { axes, alignment: Alignment::CENTER, count: count.max(1), span: span.max(1), spacing: spacing.into() })
     }
     /// Puts a bar at the top or the bottom. What scrolls in the view goes on
-    /// under it, and can be scrolled out from there.
+    /// under it, and can be scrolled out from there. There are 8 points between
+    /// them, as in SwiftUI.
     fn safe_area_inset(self, edge: Edge, bar: impl View) -> impl View {
-        layout::SafeAreaInset { content: self, bar, top: edge == Edge::TOP, spacing: 0.0 }
+        self.safe_area_inset_with(edge, HorizontalAlignment::CENTER, 8, bar)
+    }
+    /// The same with a bar at one side, and with space between it and the content.
+    /// In `ui!`: `.safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 8) { .. }`.
+    fn safe_area_inset_with(self, edge: Edge, alignment: HorizontalAlignment, spacing: impl Into<f64>, bar: impl View) -> impl View {
+        layout::SafeAreaInset { content: self, bar, top: edge == Edge::TOP, alignment: alignment.0, spacing: spacing.into() }
     }
     /// Says where this view lines up with others in a `VStack` of this alignment:
     /// `.alignmentGuide(HorizontalAlignment::LEADING) { |d| d.width / 2.0 }`.
@@ -849,36 +896,43 @@ pub trait ViewExt: View {
     fn layout_value<K: LayoutValueKey>(self, _: K, value: impl Into<K::Value>) -> impl View {
         self.element(layout::layout_value::<K>(value.into()))
     }
-    /// How many columns of a [`Grid`] this cell takes.
+    /// How many columns of a [`struct@Grid`] this cell takes.
     fn grid_cell_columns(self, count: usize) -> impl View {
         self.element(layout::cell_value::<layout::CellColumns>(count))
     }
-    /// Where this view is in its cell of a [`Grid`].
+    /// Where this view is in its cell of a [`struct@Grid`].
     fn grid_cell_anchor(self, anchor: UnitPoint) -> impl View {
         self.element(layout::cell_value::<layout::CellAnchor>(anchor))
     }
-    /// How the column of a [`Grid`] that this cell is in is aligned.
+    /// How the column of a [`struct@Grid`] that this cell is in is aligned.
     fn grid_column_alignment(self, alignment: HorizontalAlignment) -> impl View {
         self.element(layout::cell_value::<layout::ColumnAlignment>(alignment))
     }
+    /// Lets the view go on under bars, to the edges of the screen.
     fn ignores_safe_area(self) -> impl View {
         self.element(IgnoresSafeArea(Edge::ALL))
     }
+    /// The same at some edges: `.ignoresSafeArea(edges: .bottom)`.
     fn ignores_safe_area_edges(self, edges: Edge) -> impl View {
         self.element(IgnoresSafeArea(edges))
     }
 
     // Layers and appearance
 
+    /// Puts something behind the view, as large as it. In `ui!`: `.background(.yellow)`,
+    /// `.background { .. }`, `.background(.yellow, in: .capsule)`.
     fn background<W: View>(self, background: W) -> Layered<Self, W> {
         self.background_aligned(Alignment::CENTER, background)
     }
+    /// The same at one side: `.background(alignment: .top) { .. }`.
     fn background_aligned<W: View>(self, alignment: Alignment, background: W) -> Layered<Self, W> {
         Layered { content: self, other: background, alignment, behind: true }
     }
+    /// Puts something in front of the view, without changing its size.
     fn overlay<W: View>(self, overlay: W) -> Layered<Self, W> {
         self.overlay_aligned(Alignment::CENTER, overlay)
     }
+    /// The same at one side: `.overlay(alignment: .topTrailing) { .. }`.
     fn overlay_aligned<W: View>(self, alignment: Alignment, overlay: W) -> Layered<Self, W> {
         Layered { content: self, other: overlay, alignment, behind: false }
     }
@@ -887,7 +941,7 @@ pub trait ViewExt: View {
     fn glass_effect(self, glass: Glass, outline: impl Into<GlassOutline>) -> impl View {
         GlassModified { content: self, glass, outline: outline.into() }
     }
-    /// Names the glass of this view in a [`GlassEffectContainer`](super::GlassEffectContainer).
+    /// Names the glass of this view in a [`GlassEffectContainer`](struct@super::GlassEffectContainer).
     /// When a piece takes the place of another one with this id, its glass
     /// changes from one shape to the other. In `ui!`:
     /// `.glassEffect().glassEffectID("menu", in: self.space)`.
@@ -895,21 +949,33 @@ pub trait ViewExt: View {
         let key = MatchKey(within.0, hash_of(&id));
         EnvModified { content: self, change: move |e: &mut Env| e.glass_id = Some(key) }
     }
+    /// Where the view can be touched, which is otherwise all of its frame:
+    /// `.contentShape(Circle())` in `ui!`.
+    fn content_shape(self, shape: impl Shape) -> impl View {
+        self.element(TouchShape(shape))
+    }
+    /// Cuts the view to a shape: `.clipShape(Circle())`.
     fn clip_shape(self, shape: impl Shape) -> impl View {
         self.element(Clip(shape))
     }
+    /// Cuts off what is outside of the frame.
     fn clipped(self) -> impl View {
         self.element(Clip(Rectangle()))
     }
+    /// Cuts the view to a rectangle with round corners.
     fn corner_radius(self, radius: impl Into<f64>) -> impl View {
         self.element(Clip(RoundedRectangle(radius)))
     }
+    /// A shadow in the shape of the view. In `ui!`: `.shadow(color: .black.opacity(0.2),
+    /// radius: 8, y: 4)`.
     fn shadow(self, shadow: Shadow) -> impl View {
         ShadowModified { content: self, shadow }
     }
+    /// A line inside the edges of the frame.
     fn border(self, style: impl Into<Fill>, width: impl Into<f64>) -> impl View {
         BorderModified { content: self, fill: style.into(), width: width.into() }
     }
+    /// 0 is not seen at all, and 1 as usual.
     fn opacity(self, opacity: impl Into<f64>) -> impl View {
         self.element(Opacity(opacity.into()))
     }
@@ -917,9 +983,11 @@ pub trait ViewExt: View {
     fn hidden(self) -> impl View {
         self.element(Opacity(0.0))
     }
+    /// Draws the view somewhere else, while its place stays empty.
     fn offset(self, x: impl Into<f64>, y: impl Into<f64>) -> impl View {
         self.element(Transform { offset: Vec2::new(x.into(), y.into()), ..Transform::default() })
     }
+    /// Draws the view larger or smaller around its middle, without changing its place.
     fn scale_effect(self, scale: impl Into<f64>) -> impl View {
         self.scale_effect_anchor(scale, Alignment::CENTER)
     }
@@ -932,9 +1000,11 @@ pub trait ViewExt: View {
     fn scale_effect_xy(self, x: impl Into<f64>, y: impl Into<f64>, anchor: UnitPoint) -> impl View {
         self.element(Transform::scale(x.into(), y.into(), anchor))
     }
+    /// Turns the view around its middle: `.rotationEffect(.degrees(45))`.
     fn rotation_effect(self, degrees: impl Into<f64>) -> impl View {
         self.rotation_effect_anchor(degrees, Alignment::CENTER)
     }
+    /// The same around another point.
     fn rotation_effect_anchor(self, degrees: impl Into<f64>, anchor: UnitPoint) -> impl View {
         self.element(Transform { degrees: degrees.into(), anchor, ..Transform::default() })
     }
@@ -977,12 +1047,15 @@ pub trait ViewExt: View {
     fn grayscale(self, amount: impl Into<f64>) -> impl View {
         self.saturation(1.0 - amount.into())
     }
+    /// Moves all colours along the colour circle.
     fn hue_rotation(self, degrees: impl Into<f64>) -> impl View {
         self.element(ToneEl(Tone::Hue, degrees.into()))
     }
+    /// Black becomes white, and red becomes cyan.
     fn color_invert(self) -> impl View {
         self.element(ToneEl(Tone::Invert, 1.0))
     }
+    /// Multiplies all colours with this one, which makes them darker.
     fn color_multiply(self, color: Color) -> impl View {
         Multiplied(self, color)
     }
@@ -999,6 +1072,7 @@ pub trait ViewExt: View {
     fn mask(self, mask: impl View) -> impl View {
         self.mask_aligned(Alignment::CENTER, mask)
     }
+    /// The same at one side.
     fn mask_aligned(self, alignment: Alignment, mask: impl View) -> impl View {
         Masked { content: self, mask, alignment }
     }
@@ -1006,10 +1080,15 @@ pub trait ViewExt: View {
     // Environment
 
     env_modifiers! {
+        /// The font of the text inside that sets none itself: `.font(.title)`.
         font(font: Font) |e| e.font = font;
+        /// How bold the text inside is.
         font_weight(weight: FontWeight) |e| e.weight = Some(weight);
+        /// Makes the text inside bold.
         bold() |e| e.weight = Some(FontWeight::BOLD);
+        /// Slants the text inside.
         italic() |e| e.italic = true;
+        /// The colour of text, icons and shapes: `.foregroundStyle(.secondary)`.
         foreground_style(color: Color) |e| e.foreground = Some(color);
         /// The accent colour of controls.
         tint(color: Color) |e| (e.tint, e.tinted) = (color, true);
@@ -1019,12 +1098,16 @@ pub trait ViewExt: View {
         /// The same, taking the space of all lines if `reserves_space` is true. In
         /// `ui!`: `.lineLimit(3, reservesSpace: true)`.
         line_limit_reserving(lines: usize, reserves_space: bool) |e| (e.min_lines, e.line_limit) = (if reserves_space { lines } else { 1 }, Some(lines));
+        /// Which side the lines of a text start at.
         multiline_text_alignment(alignment: TextAlignment) |e| e.text_alignment = alignment;
         /// Other letters than those of the default font: with serifs, rounded, or
         /// all as wide as each other.
         font_design(design: FontDesign) |e| e.text.attributes.font_design = Some(design);
+        /// Narrow or wide letters, where the system's font has them.
         font_width(width: FontWidth) |e| e.text.attributes.font_width = Some(width);
+        /// Letters that are all as wide.
         monospaced() |e| e.text.attributes.font_design = Some(FontDesign::Monospaced);
+        /// Digits that are all as wide, for numbers that change.
         monospaced_digit() |e| e.text.attributes.monospaced_digit = Some(true);
         /// Adds space between lines.
         line_spacing(spacing: impl Into<f64> + Clone + 'static) |e| e.text.line_spacing = spacing.into();
@@ -1034,11 +1117,14 @@ pub trait ViewExt: View {
         tracking(space: impl Into<f64> + Clone + 'static) |e| e.text.attributes.tracking = Some(space.into());
         /// Moves text up, or down if below zero.
         baseline_offset(offset: impl Into<f64> + Clone + 'static) |e| e.text.attributes.baseline_offset = Some(offset.into());
+        /// A line under the text inside.
         underline() |e| e.text.attributes.underline_style = Some(Some(LineStyle::SINGLE));
         /// The same with a pattern and a colour, or `None` for no line. In `ui!`:
         /// `.underline(pattern: .dot, color: .red)`.
         underline_style(line: impl Into<Option<LineStyle>> + Clone + 'static) |e| e.text.attributes.underline_style = Some(line.into());
+        /// A line through the text inside.
         strikethrough() |e| e.text.attributes.strikethrough_style = Some(Some(LineStyle::SINGLE));
+        /// The same with a pattern and a colour, or `None` for no line.
         strikethrough_style(line: impl Into<Option<LineStyle>> + Clone + 'static) |e| e.text.attributes.strikethrough_style = Some(line.into());
         /// Lets text get smaller to fit its space, down to this part of its size.
         minimum_scale_factor(factor: impl Into<f64> + Clone + 'static) |e| e.text.minimum_scale = Some(factor.into());
@@ -1048,25 +1134,40 @@ pub trait ViewExt: View {
         text_case(case: impl Into<Option<TextCase>> + Clone + 'static) |e| e.text.case = case.into();
         /// Lets people select text by holding it, to copy it.
         text_selection(selectability: TextSelectability) |e| e.text.selectable = selectability == TextSelectability::Enabled;
+        /// How buttons inside look: `.buttonStyle(.borderedProminent)`.
         button_style(style: ButtonStyle) |e| e.button_style = style;
+        /// How pickers inside look: `.pickerStyle(.segmented)`.
         picker_style(style: PickerStyle) |e| e.picker_style = style;
+        /// How large controls inside are.
         control_size(size: ControlSize) |e| e.control_size = size;
         /// The outline of buttons with a border, or of glass.
         button_border_shape(shape: super::ButtonBorderShape) |e| e.button_border_shape = shape;
         /// Decides whether holding a button runs its action again and again.
         button_repeat_behavior(behavior: super::ButtonRepeatBehavior) |e| e.button_repeat_behavior = behavior;
+        /// How toggles inside look.
         toggle_style(style: ToggleStyle) |e| e.toggle_style = style;
+        /// Whether labels inside show the icon, the title or both.
         label_style(style: LabelStyle) |e| e.label_style = style;
+        /// How progress inside looks: a bar or a ring.
         progress_view_style(style: ProgressViewStyle) |e| e.progress_view_style = style;
+        /// How gauges inside look.
         gauge_style(style: GaugeStyle) |e| e.gauge_style = style;
+        /// How date pickers inside look: compact, a calendar or wheels.
         date_picker_style(style: DatePickerStyle) |e| e.date_picker_style = style;
+        /// How lists inside look: `.listStyle(.plain)`.
         list_style(style: ListStyle) |e| e.list_style = style;
+        /// How the tab view inside switches: with a bar, a sidebar, or `.page` for
+        /// swiping.
         tab_view_style(style: TabViewStyle) |e| e.tab_view_style = style;
         /// Decides in which order the rows of a menu are.
         menu_order(order: super::MenuOrder) |e| e.menu_order = order;
-        /// Decides whether the columns of a [`NavigationSplitView`] push the last
+        /// Decides whether the columns of a [`struct@NavigationSplitView`] push the last
         /// one aside or cover it.
         navigation_split_view_style(style: super::NavigationSplitViewStyle) |e| e.split_style = style;
+        /// Keeps fingers from scrolling the scroll views inside. Code still can.
+        scroll_disabled(disabled: bool) |e| e.scroll_disabled = disabled;
+        /// Shows or hides how far the scroll views inside have scrolled.
+        scroll_indicators(visibility: Visibility) |e| e.indicators_hidden = visibility == Visibility::Hidden;
         /// Leaves out the labels of controls that are next to them.
         labels_hidden() |e| e.labels_hidden = true;
         /// Sets the text size, or a range such as `..=.xxxLarge` that the
@@ -1083,13 +1184,17 @@ pub trait ViewExt: View {
     env_modifiers! {
         /// `.chartXAxis(.hidden)` leaves out the lines and what is written there.
         chart_x_axis(visibility: Visibility) |e| Rc::make_mut(&mut e.chart).axis_hidden[0] = visibility == Visibility::Hidden;
+        /// The same for the axis at the side.
         chart_y_axis(visibility: Visibility) |e| Rc::make_mut(&mut e.chart).axis_hidden[1] = visibility == Visibility::Hidden;
+        /// Whether the names of the colours are shown.
         chart_legend(visibility: Visibility) |e| Rc::make_mut(&mut e.chart).legend_hidden = visibility == Visibility::Hidden;
         /// What an axis stands for, written at its end.
         chart_x_axis_label(label: impl Into<LocalizedStringResource> + Clone + 'static) |e| Rc::make_mut(&mut e.chart).labels[0] = Some(label.into());
+        /// The same for the axis at the side.
         chart_y_axis_label(label: impl Into<LocalizedStringResource> + Clone + 'static) |e| Rc::make_mut(&mut e.chart).labels[1] = Some(label.into());
         /// The first and the last number on an axis. In `ui!`: `.chartYScale(domain: 0..=100)`.
         chart_x_scale(domain: std::ops::RangeInclusive<impl Into<f64> + Copy + 'static>) |e| Rc::make_mut(&mut e.chart).domains[0] = Some(((*domain.start()).into(), (*domain.end()).into()));
+        /// The same for the axis at the side.
         chart_y_scale(domain: std::ops::RangeInclusive<impl Into<f64> + Copy + 'static>) |e| Rc::make_mut(&mut e.chart).domains[1] = Some(((*domain.start()).into(), (*domain.end()).into()));
     }
     /// The colours of values by their names: `.chartForegroundStyleScale([("Tea", Color::GREEN)])`.
@@ -1155,8 +1260,11 @@ pub trait ViewExt: View {
         submit_label(label: SubmitLabel) |e| e.input.submit_label = label;
         /// What the fields inside are for, so that the system can fill them in.
         text_content_type(content: TextContentType) |e| e.input.content = Some(content);
+        /// Keeps the system from correcting words in the fields inside.
         autocorrection_disabled(disabled: bool) |e| e.input.autocorrection = !disabled;
+        /// Which letters the keyboard starts with a capital.
         text_input_autocapitalization(letters: TextInputAutocapitalization) |e| e.input.capitalization = letters;
+        /// Whether the fields inside have a border.
         text_field_style(style: TextFieldStyle) |e| e.text_field_style = style;
         /// When scrolling puts the keyboard away.
         scroll_dismisses_keyboard(mode: ScrollDismissesKeyboardMode) |e| e.scroll_dismisses = mode;
@@ -1198,6 +1306,8 @@ pub trait ViewExt: View {
     fn simultaneous_gesture(self, gesture: impl crate::gesture::Gesture) -> impl View {
         attached(self, Attached::new(gesture, Rank::Simultaneous))
     }
+    /// Runs an action when the view is tapped. Use a [`Button`](super::Button()) where
+    /// that is what it is.
     fn on_tap_gesture(self, action: impl FnMut() + 'static) -> impl View {
         self.on_tap_gesture_count(1, action)
     }
@@ -1206,6 +1316,7 @@ pub trait ViewExt: View {
         let action = shared(action);
         self.gesture(TapGesture().count(count).on_ended(move |()| action()))
     }
+    /// Runs an action when a finger rests on the view for half a second.
     fn on_long_press_gesture(self, action: impl FnMut() + 'static) -> impl View {
         self.on_long_press_gesture_with(0.5, 10.0, action, |_| {})
     }
@@ -1223,6 +1334,7 @@ pub trait ViewExt: View {
         let press = LongPressGesture().minimum_duration(minimum_duration).maximum_distance(maximum_distance).pressing(on_pressing_changed);
         self.gesture(press.on_ended(move |_| action()))
     }
+    /// Lets touches go through to what is behind.
     fn allows_hit_testing(self, enabled: bool) -> impl View {
         self.element(HitTesting(enabled))
     }
@@ -1267,6 +1379,7 @@ pub trait ViewExt: View {
             })
         })
     }
+    /// Runs an action when the view is gone.
     fn on_disappear(self, action: impl Fn() + 'static) -> impl View {
         let action = Rc::new(action);
         self.hook(move |cx| cx.scope("disappear", |cx| cx.on_disappear(action)))
@@ -1332,6 +1445,7 @@ pub trait ViewExt: View {
     fn list_row_separator(self, visibility: Visibility) -> impl View {
         self.list_row_separator_edges(visibility, Edge::VERTICAL)
     }
+    /// The same for one of them: `.listRowSeparator(.hidden, edges: .bottom)`.
     fn list_row_separator_edges(self, visibility: Visibility, edges: Edge) -> impl View {
         WithTrait(self, RowTrait::Separator(visibility, edges))
     }
@@ -1395,6 +1509,12 @@ pub trait ViewExt: View {
     fn scroll_position_goal(self, position: impl Into<Binding<super::ScrollPosition>>) -> impl View {
         scroll::WithGoal(self, position.into())
     }
+    /// Which part of the content the scroll views inside show first, such as the
+    /// end of a chat: `.defaultScrollAnchor(.bottom)` in `ui!`. They stay there
+    /// when the content or the keyboard changes, until the user scrolls away.
+    fn default_scroll_anchor(self, anchor: UnitPoint) -> impl View {
+        EnvModified { content: self, change: move |e: &mut Env| e.scroll_anchor = Some(anchor) }
+    }
     /// Space around the content of the scroll views inside.
     fn content_margins(self, margins: impl IntoPadding) -> impl View {
         let margins = margins.into_insets();
@@ -1421,6 +1541,8 @@ pub trait ViewExt: View {
     fn animation<T: PartialEq + Clone + 'static>(self, animation: Animation, value: T) -> impl View {
         Animated { content: self, animation, value }
     }
+    /// How the view comes and goes when that is animated: `.transition(.move(edge:
+    /// .bottom))`. Otherwise it fades.
     fn transition(self, transition: Transition) -> impl View {
         self.element(TransitionEl(transition))
     }
@@ -1493,6 +1615,7 @@ pub trait ViewExt: View {
     fn navigation_split_view_column_width(self, width: impl Into<f64>) -> impl View {
         super::split::ColumnWidth(self, width.into())
     }
+    /// The title of the page this view is on.
     fn navigation_title(self, title: impl Into<LocalizedStringResource>) -> impl View {
         let title = title.into();
         self.hook(move |cx| {
@@ -1500,6 +1623,7 @@ pub trait ViewExt: View {
             cx.tell_page(Some(hash(&title)), move |nav| title.clone_into(&mut nav.title.borrow_mut()));
         })
     }
+    /// A large title that shrinks when scrolling, or always a small one.
     fn navigation_bar_title_display_mode(self, mode: TitleDisplayMode) -> impl View {
         let inline = mode == TitleDisplayMode::Inline;
         self.hook(move |cx| cx.tell_page(Some(hash(&inline)), move |nav| nav.inline.set(inline)))
@@ -1556,7 +1680,7 @@ pub trait ViewExt: View {
         self.hook(move |cx| cx.tell_page(None, move |nav| *nav.scopes.borrow_mut() = Some(scopes.clone())))
     }
     /// Fills the page's bars. Items go to the trailing end of the navigation
-    /// bar unless a [`ToolbarItem`] says otherwise.
+    /// bar unless a [`struct@ToolbarItem`] says otherwise.
     fn toolbar(self, items: impl View) -> impl View {
         self.hook(move |cx| cx.tell_page(None, move |nav| *nav.toolbar.borrow_mut() = Some(AnyView::new(items.clone()))))
     }
@@ -1573,7 +1697,7 @@ pub trait ViewExt: View {
     fn navigation_bar_back_button_hidden(self, hidden: bool) -> impl View {
         self.hook(move |cx| cx.tell_page(Some(hash(&hidden)), move |nav| nav.hides_back.set(hidden)))
     }
-    /// Names this child of a [`TabView`](super::TabView) in its tab bar.
+    /// Names this child of a [`TabView`](struct@super::TabView) in its tab bar.
     fn tab_item(self, title: impl Into<LocalizedStringResource>, icon: impl Into<Symbol>) -> impl View {
         let (title, icon) = (title.into(), icon.into());
         self.hook(move |cx| {
@@ -1600,6 +1724,7 @@ pub trait ViewExt: View {
     fn full_screen_cover<V: View>(self, is_presented: impl Into<Binding<bool>>, content: impl Fn() -> V + 'static) -> impl View {
         self.full_screen_cover_dismissed(is_presented, || {}, content)
     }
+    /// The same, and calls `on_dismiss` once it is gone.
     fn full_screen_cover_dismissed<V: View>(
         self,
         is_presented: impl Into<Binding<bool>>,
@@ -1608,6 +1733,7 @@ pub trait ViewExt: View {
     ) -> impl View {
         presented(self, true, is_presented.into(), Rc::new(on_dismiss), content)
     }
+    /// Covers the screen while there is an item, with a view for it.
     fn full_screen_cover_item<T: Clone + 'static, V: View>(self, item: impl Into<Binding<Option<T>>>, content: impl Fn(T) -> V + 'static) -> impl View {
         presented_item(self, true, item.into(), content)
     }
@@ -1683,7 +1809,8 @@ pub trait ViewExt: View {
         self.presenter(move |cx| presentation::build_alert(cx, binding.clone(), title.clone(), actions.clone(), message.clone()))
     }
     /// Asks before doing something that matters, next to the view that asks.
-    /// Any button closes the dialog; so does a tap outside it.
+    /// Any button closes the dialog; so does a tap outside it. As in SwiftUI, the
+    /// title is not shown: see [`ViewExt::confirmation_dialog_with`].
     fn confirmation_dialog(
         self,
         title: impl Into<LocalizedStringResource>,
@@ -1691,7 +1818,20 @@ pub trait ViewExt: View {
         actions: impl View,
         message: impl View,
     ) -> impl View {
-        popups::confirmation_dialog(self, title.into(), is_presented.into(), actions, message)
+        self.confirmation_dialog_with(title, is_presented, Visibility::Automatic, actions, message)
+    }
+    /// The same, and says whether the title is shown. In `ui!`:
+    /// `.confirmationDialog("Delete it?", isPresented: $asks, titleVisibility: .visible) { .. }`.
+    fn confirmation_dialog_with(
+        self,
+        title: impl Into<LocalizedStringResource>,
+        is_presented: impl Into<Binding<bool>>,
+        title_visibility: Visibility,
+        actions: impl View,
+        message: impl View,
+    ) -> impl View {
+        let title = (title_visibility == Visibility::Visible).then(|| title.into());
+        popups::confirmation_dialog(self, title, is_presented.into(), actions, message)
     }
     /// Shows `content` in a pane that points at this view.
     fn popover(self, is_presented: impl Into<Binding<bool>>, content: impl View) -> impl View {

@@ -50,7 +50,7 @@ impl ListStyle {
 
 /// Whether the rows of lists can be deleted, moved and selected.
 ///
-/// Every page of a `NavigationStack` has a mode of its own, which [`EditButton`]
+/// Every page of a `NavigationStack` has a mode of its own, which [`struct@EditButton`]
 /// switches. Read it with `#[environment] mode: EditMode`, and keep it yourself
 /// with `.edit_mode($mode)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,6 +62,7 @@ pub enum EditMode {
 impl EditMode {
     pub const INACTIVE: Self = Self::Inactive;
     pub const ACTIVE: Self = Self::Active;
+    /// Whether rows can be deleted, moved and chosen.
     pub fn is_editing(self) -> bool {
         self == Self::Active
     }
@@ -70,6 +71,7 @@ impl EditMode {
 /// Switches the [`EditMode`] of the page it is on.
 #[derive(Clone)]
 pub struct EditButton {}
+/// A button that starts and ends the edit mode of the lists around it.
 #[allow(non_snake_case)]
 pub fn EditButton() -> EditButton {
     EditButton {}
@@ -91,8 +93,10 @@ component!([] EditButton, |_this, cx| {
 /// or an optional one. A row stands for what `.tag(..)` says, or else for the id
 /// that `ForEach` gives it.
 pub trait IntoSelection {
+    /// How the list keeps it.
     fn into_selection(self) -> ListSelection;
 }
+/// Which rows of a list are chosen.
 #[derive(Clone)]
 #[allow(clippy::type_complexity)]
 pub struct ListSelection {
@@ -137,6 +141,7 @@ impl ListSelection {
     }
 }
 impl<T: Clone + Eq + Hash + 'static> IntoSelection for Binding<HashSet<T>> {
+    /// How the list keeps it.
     fn into_selection(self) -> ListSelection {
         let holds = |s: &HashSet<T>, v: &dyn Any| v.downcast_ref::<T>().is_some_and(|v| s.contains(v));
         let choose = |s: &mut HashSet<T>, v: &dyn Any| {
@@ -150,6 +155,7 @@ impl<T: Clone + Eq + Hash + 'static> IntoSelection for Binding<HashSet<T>> {
     }
 }
 impl<T: Clone + PartialEq + 'static> IntoSelection for Binding<Option<T>> {
+    /// How the list keeps it.
     fn into_selection(self) -> ListSelection {
         let holds = |s: &Option<T>, v: &dyn Any| s.is_some() && s.as_ref() == v.downcast_ref::<T>();
         let choose = |s: &mut Option<T>, v: &dyn Any| {
@@ -164,6 +170,7 @@ impl<S: Clone + 'static> IntoSelection for State<S>
 where
     Binding<S>: IntoSelection,
 {
+    /// How the list keeps it.
     fn into_selection(self) -> ListSelection {
         self.binding().into_selection()
     }
@@ -176,16 +183,19 @@ where
 fn header_height(text: f64) -> f64 {
     HEADER.max(text + 2.0 * HEADER_RIM)
 }
+/// Rows in the look of the platform, made as they come into view. In `ui!`: `List(notes)
+/// { |note| Text(note.title) }`, or any rows and sections in braces.
 #[derive(Clone)]
 pub struct List<C> {
     content: C,
     selection: Option<ListSelection>,
 }
+/// See [`struct@List`].
 #[allow(non_snake_case)]
 pub fn List<C: View>(content: C) -> List<C> {
     List { content, selection: None }
 }
-/// A [`List`] of settings; the two look the same.
+/// A [`struct@List`] of settings; the two look the same.
 #[allow(non_snake_case)]
 pub fn Form<C: View>(content: C) -> List<C> {
     List { content, selection: None }
@@ -210,7 +220,7 @@ primitive!([C: View] List<C>, |this, cx| {
         _ if is_pane => Color::CLEAR,
         ListStyle::Plain if cx.env.in_sheet => cx.env.backdrop,
         ListStyle::Plain => Color::SYSTEM_BACKGROUND,
-        _ => Color::GROUPED_BACKGROUND,
+        _ => Color::SYSTEM_GROUPED_BACKGROUND,
     };
     if let (Some(place), Some(s)) = (place, this.selection.clone().filter(|s| !s.many)) {
         place.selects(Rc::new(move || !(s.is_empty)()), s.clear);
@@ -343,8 +353,8 @@ impl ListLook {
         ListLook {
             style,
             top,
-            card: if plain || pane { Color::CLEAR } else { Color::SECONDARY_GROUPED_BACKGROUND }.resolve(scheme),
-            glass_card: if plain || pane { Color::CLEAR } else { Color::SECONDARY_FILL }.resolve(scheme),
+            card: if plain || pane { Color::CLEAR } else { Color::SECONDARY_SYSTEM_GROUPED_BACKGROUND }.resolve(scheme),
+            glass_card: if plain || pane { Color::CLEAR } else { Color::SECONDARY_SYSTEM_FILL }.resolve(scheme),
             separator: Color::SEPARATOR.resolve(scheme),
             edge: super::navigation::edge_line(scheme),
             swiped: gray(0xE5E5EA, 0x2C2C2E),
@@ -528,10 +538,13 @@ pub struct Section<C> {
 pub fn Section<C: View>(header: impl IntoHeader, content: C) -> Section<C> {
     Section { header: header.into_header(), footer: None, content, expanded: None }
 }
+/// What can be the header or the footer of a section: text, or a view.
 pub trait IntoHeader {
+    /// The view, or nothing.
     fn into_header(self) -> Option<AnyView>;
 }
 impl<V: View> IntoHeader for V {
+    /// The view, or nothing.
     fn into_header(self) -> Option<AnyView> {
         (TypeId::of::<V>() != TypeId::of::<()>()).then(|| AnyView::new(self))
     }
@@ -545,6 +558,7 @@ macro_rules! text_headers {
 }
 text_headers!(&str, String, LocalizedStringResource);
 impl<C> Section<C> {
+    /// What is below the rows.
     pub fn footer(mut self, footer: impl IntoHeader) -> Self {
         self.footer = footer.into_header();
         self
@@ -712,6 +726,7 @@ pub fn EdgeInsets(top: impl Into<f64>, leading: impl Into<f64>, bottom: impl Int
 
 /// What `.badge(..)` shows: a number, of which 0 is not shown, or text.
 pub trait IntoBadge {
+    /// The text of the badge. 0 has none.
     fn into_badge(self) -> Option<LocalizedStringResource>;
 }
 macro_rules! badges {
@@ -723,21 +738,25 @@ macro_rules! badges {
 }
 badges!(i32, u32, usize, i64, u64);
 impl IntoBadge for &str {
+    /// The text of the badge. 0 has none.
     fn into_badge(self) -> Option<LocalizedStringResource> {
         Some(self.into())
     }
 }
 impl IntoBadge for String {
+    /// The text of the badge. 0 has none.
     fn into_badge(self) -> Option<LocalizedStringResource> {
         Some(self.into())
     }
 }
 impl IntoBadge for LocalizedStringResource {
+    /// The text of the badge. 0 has none.
     fn into_badge(self) -> Option<LocalizedStringResource> {
         Some(self)
     }
 }
 impl<T: IntoBadge> IntoBadge for Option<T> {
+    /// The text of the badge. 0 has none.
     fn into_badge(self) -> Option<LocalizedStringResource> {
         self.and_then(T::into_badge)
     }
@@ -748,7 +767,7 @@ primitive!([V: View] Badged<V>, |this, cx| {
     if cx.env.row.is_some() {
         let Some(badge) = this.1 else { return this.0.build(cx) };
         let text = Text(badge.clone()).foreground_style(Color::SECONDARY).accessibility_hidden(true);
-        return HStack((this.0.accessibility_value(badge), Spacer(), text)).build(cx);
+        return HStack((super::accessibility::valued(this.0, badge), Spacer(), text)).build(cx);
     }
     this.0.build(cx);
     let text = this.1.map(|t| t.plain(&cx.env.locale));

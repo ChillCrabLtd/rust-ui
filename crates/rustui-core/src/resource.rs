@@ -31,11 +31,13 @@ pub struct Locale {
 thread_local! {
     static CURRENT: RefCell<Option<Locale>> = const { RefCell::new(None) };
 }
+/// A language by its identifier: `Locale("vi")`, `Locale("en-GB")`.
 #[allow(non_snake_case)]
 pub fn Locale(identifier: impl AsRef<str>) -> Locale {
     Locale { identifier: identifier.as_ref().replace('_', "-").into(), twelve_hours: None }
 }
 impl Locale {
+    /// Such as `en-GB`.
     pub fn identifier(&self) -> &str {
         &self.identifier
     }
@@ -149,7 +151,7 @@ fn parts(identifier: &str) -> (&str, Option<&str>) {
 /// - a `&str`, which is looked up in the app's translations and shown as it
 ///   is when it is not there
 /// - a `String`, which is shown as it is. Use this for the user's own data.
-/// - an [`AttributedString`], or an [`Image`] among the words
+/// - an [`struct@AttributedString`], or an [`struct@Image`] among the words
 ///
 /// The first two can have Markdown in them: `"**Bold** and [a link](https://..)"`.
 #[derive(Clone, Debug, PartialEq)]

@@ -331,7 +331,7 @@ impl View for TreeScreen {
                         for name in ["Name", "Street and number", "City"] {
                             HStack {
                                 Measured(name, width)
-                                RoundedRectangle(cornerRadius: 6).fill(.tertiaryFill).frame(height: 28)
+                                RoundedRectangle(cornerRadius: 6).fill(.tertiarySystemFill).frame(height: 28)
                             }
                         }
                     }

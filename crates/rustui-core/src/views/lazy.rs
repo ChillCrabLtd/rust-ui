@@ -349,17 +349,36 @@ pub enum GridItem {
     /// As many columns as fit, each at least this wide.
     Adaptive(f64),
 }
+impl GridItem {
+    /// As wide as the others of this kind.
+    pub const FLEXIBLE: Self = Self::Flexible;
+    /// Exactly this wide: `GridItem(.fixed(80))` in `ui!`.
+    pub fn fixed(width: impl Into<f64>) -> Self {
+        Self::Fixed(width.into())
+    }
+    /// As many columns as fit: `GridItem(.adaptive(minimum: 100))` in `ui!`.
+    pub fn adaptive(minimum: impl Into<f64>) -> Self {
+        Self::Adaptive(minimum.into())
+    }
+}
+/// A column of a grid. In `ui!`: `LazyVGrid(columns: [GridItem(.flexible()), GridItem(.fixed(80))])`.
+#[allow(non_snake_case)]
+pub fn GridItem(size: GridItem) -> GridItem {
+    size
+}
 fn column_widths(items: &[GridItem], spacing: f64, total: f64) -> Vec<f64> {
-    let fixed: f64 = items.iter().map(|c| if let GridItem::Fixed(w) = c { *w } else { 0.0 }).sum();
+    let known = |w: f64| length(w).unwrap_or(0.0);
+    let fixed: f64 = items.iter().map(|c| if let GridItem::Fixed(w) = c { known(*w) } else { 0.0 }).sum();
     let flexible = items.iter().filter(|c| !matches!(c, GridItem::Fixed(_))).count();
     let gaps = spacing * items.len().saturating_sub(1) as f64;
     let share = ((total - fixed - gaps) / flexible.max(1) as f64).max(0.0);
     let mut out = Vec::new();
     for c in items {
         match *c {
-            GridItem::Fixed(w) => out.push(w),
+            GridItem::Fixed(w) => out.push(known(w)),
             GridItem::Flexible => out.push(share),
             GridItem::Adaptive(min) => {
+                let min = known(min);
                 let count = ((share + spacing) / (min.max(1.0) + spacing)).floor().max(1.0);
                 let w = (share - spacing * (count - 1.0)) / count;
                 out.extend(std::iter::repeat_n(w, count as usize));
@@ -372,7 +391,7 @@ fn column_widths(items: &[GridItem], spacing: f64, total: f64) -> Vec<f64> {
 #[derive(Clone)]
 pub(crate) enum Arrangement {
     Stack { spacing: f64, alignment: f64, pinned: PinnedScrollableViews },
-    Grid { items: Rc<Vec<GridItem>>, spacing: f64 },
+    Grid { items: Rc<Vec<GridItem>>, spacing: f64, alignment: f64 },
     List(Rc<ListLook>),
 }
 
@@ -431,7 +450,7 @@ impl LazyEl {
     /// The size of each cell of a line, across the axis.
     fn cells(&self, across: f64) -> Vec<f64> {
         match &self.arrangement {
-            Arrangement::Grid { items, spacing } => column_widths(items, *spacing, across),
+            Arrangement::Grid { items, spacing, .. } => column_widths(items, *spacing, across),
             _ => vec![across],
         }
     }
@@ -663,15 +682,17 @@ impl Element for LazyEl {
                     }
                     length
                 }
-                Arrangement::Grid { spacing, .. } => {
+                Arrangement::Grid { spacing, alignment, .. } => {
                     let mut length: f64 = 0.0;
                     for (range, width) in ranges.iter().zip(&cells) {
                         length = n.children[range.clone()].iter().map(|c| self.split(c.measure(self.proposal(*width), cx)).0).fold(length, f64::max);
                     }
-                    let mut x = 0.0;
+                    let taken = cells.iter().sum::<f64>() + spacing * cells.len().saturating_sub(1) as f64;
+                    let mut x = (across - taken).max(0.0) * alignment;
                     for (range, width) in ranges.iter().zip(&cells) {
                         for c in &mut n.children[range.clone()] {
-                            let q = self.proposal(*width);
+                            // Those that can be as long as the longest of the line are.
+                            let q = if self.axis == Axis::Vertical { Proposal::new(*width, length) } else { Proposal::new(length, *width) };
                             let (long, wide) = self.split(c.measure(q, cx));
                             c.place(self.point(at + (length - long) / 2.0, x + (width - wide) / 2.0), q, cx);
                         }
@@ -909,15 +930,19 @@ macro_rules! lazy_stack {
             alignment: $alignment,
             pinned: PinnedScrollableViews,
         }
+        /// In `ui!` its views go in braces, after `alignment:`, `spacing:` and
+        /// `pinnedViews:`.
         #[allow(non_snake_case)]
         pub fn $name<C: View>(content: C) -> $name<C> {
             $name { content, spacing: DEFAULT_SPACING, alignment: $center, pinned: PinnedScrollableViews::default() }
         }
         impl<C> $name<C> {
+            /// Space between the views.
             pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
-                self.spacing = spacing.into();
+                self.spacing = length(spacing).unwrap_or(0.0);
                 self
             }
+            /// Where views go that are smaller than others.
             pub fn alignment(mut self, alignment: $alignment) -> Self {
                 self.alignment = alignment;
                 self
@@ -935,9 +960,9 @@ macro_rules! lazy_stack {
     };
 }
 lazy_stack!(
-    /// A [`VStack`](super::VStack) that builds its rows as they come into view.
+    /// A [`VStack`](struct@super::VStack) that builds its rows as they come into view.
     ///
-    /// Use it inside a [`ScrollView`](super::ScrollView), with a `ForEach` for
+    /// Use it inside a [`ScrollView`](struct@super::ScrollView), with a `ForEach` for
     /// the rows. They can have any height.
     LazyVStack,
     Axis::Vertical,
@@ -946,40 +971,52 @@ lazy_stack!(
     |a| a.0
 );
 lazy_stack!(
-    /// An [`HStack`](super::HStack) that builds its columns as they come into
-    /// view, for use in a horizontal [`ScrollView`](super::ScrollView).
+    /// An [`HStack`](struct@super::HStack) that builds its columns as they come into
+    /// view, for use in a horizontal [`ScrollView`](struct@super::ScrollView).
     LazyHStack,
     Axis::Horizontal,
     VerticalAlignment,
     VerticalAlignment::Center,
-    |a| match a {
+    |a| across_share(a)
+);
+fn across_share(alignment: VerticalAlignment) -> f64 {
+    match alignment {
         VerticalAlignment::Top | VerticalAlignment::FirstTextBaseline => 0.0,
         VerticalAlignment::Center => 0.5,
         VerticalAlignment::Bottom | VerticalAlignment::LastTextBaseline => 1.0,
     }
-);
+}
 
 macro_rules! lazy_grid {
-    ($(#[$doc:meta])* $name:ident($items:ident), $axis:expr) => {
+    ($(#[$doc:meta])* $name:ident($items:ident), $axis:expr, $alignment:ty, |$a:ident| $fraction:expr) => {
         $(#[$doc])*
         #[derive(Clone)]
         pub struct $name<C> {
             $items: Rc<Vec<GridItem>>,
             content: C,
             spacing: f64,
+            alignment: $alignment,
         }
+        /// In `ui!` its views go in braces, after the sizes of the cells across.
         #[allow(non_snake_case)]
         pub fn $name<C: View>($items: impl Into<Vec<GridItem>>, content: C) -> $name<C> {
-            $name { $items: Rc::new($items.into()), content, spacing: DEFAULT_SPACING }
+            $name { $items: Rc::new($items.into()), content, spacing: DEFAULT_SPACING, alignment: <$alignment>::CENTER }
         }
         impl<C> $name<C> {
+            /// Where the grid goes if it does not need all the space.
+            pub fn alignment(mut self, alignment: $alignment) -> Self {
+                self.alignment = alignment;
+                self
+            }
+            /// Space between the views.
             pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
-                self.spacing = spacing.into();
+                self.spacing = length(spacing).unwrap_or(0.0);
                 self
             }
         }
         component!([C: View] $name<C>, |this, cx| {
-            build_lazy(cx, $axis, Arrangement::Grid { items: this.$items, spacing: this.spacing }, this.content);
+            let $a = this.alignment;
+            build_lazy(cx, $axis, Arrangement::Grid { items: this.$items, spacing: this.spacing, alignment: $fraction }, this.content);
         });
     };
 }
@@ -987,11 +1024,15 @@ lazy_grid!(
     /// A grid that fills its rows from left to right, and builds them as they
     /// come into view.
     LazyVGrid(columns),
-    Axis::Vertical
+    Axis::Vertical,
+    HorizontalAlignment,
+    |a| a.0
 );
 lazy_grid!(
     /// A grid that fills its columns from top to bottom, and builds them as
     /// they come into view.
     LazyHGrid(rows),
-    Axis::Horizontal
+    Axis::Horizontal,
+    VerticalAlignment,
+    |a| across_share(a)
 );

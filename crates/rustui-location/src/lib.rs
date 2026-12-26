@@ -30,6 +30,7 @@ impl Permission for Location {
 /// A place, and how sure it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LocationReading {
+    /// Where it is.
     pub coordinate: Coordinate,
     /// The place is within this many metres.
     pub horizontal_accuracy: f64,
@@ -140,8 +141,8 @@ mod system {
     impl Manager {
         fn new(hear: impl Fn(News) + 'static) -> Self {
             let mtm = MainThreadMarker::new().expect("places are found from the main thread");
-            // SAFETY of all: CLLocationManager and its methods with the types that it
-            // declares, on the main thread. The delegate lives as long as it.
+            // SAFETY: called on the main thread. The manager does not keep its delegate,
+            // which lives as long as this does.
             unsafe {
                 let system: Retained<NSObject> = msg_send![class!(CLLocationManager), new];
                 let delegate = Delegate::alloc(mtm).set_ivars(Box::new(hear));
@@ -151,6 +152,7 @@ mod system {
             }
         }
         fn status(&self) -> PermissionStatus {
+            // SAFETY: a property of the manager.
             let status: i32 = unsafe { msg_send![&*self.system, authorizationStatus] };
             match status {
                 0 => PermissionStatus::NotDetermined,
@@ -162,6 +164,7 @@ mod system {
     }
     impl Drop for Manager {
         fn drop(&mut self) {
+            // SAFETY: a method without arguments, and a property that can be null.
             unsafe {
                 let _: () = msg_send![&*self.system, stopUpdatingLocation];
                 let _: () = msg_send![&*self.system, setDelegate: None::<&NSObject>];
@@ -190,6 +193,7 @@ mod system {
         }
         with_checked_continuation(|done| {
             waiting.replace(Some(done));
+            // SAFETY: a method without arguments.
             unsafe { msg_send![&*manager.system, requestWhenInUseAuthorization] }
         })
         .await
@@ -203,6 +207,7 @@ mod system {
                 News::Allowed(_) => {}
             });
             const HUNDRED_METERS: f64 = 100.0;
+            // SAFETY: a property that is a double, and a method without arguments.
             unsafe {
                 let _: () = msg_send![&*new.system, setDesiredAccuracy: HUNDRED_METERS];
                 let _: () = msg_send![&*new.system, requestLocation];
@@ -227,6 +232,7 @@ mod system {
                 News::Failed(why) => error.set(Some(why)),
                 News::Allowed(_) => {}
             });
+            // SAFETY: a method without arguments.
             unsafe { msg_send![&*manager.system, startUpdatingLocation] }
             let _ = self.0.set(manager);
         }
@@ -251,6 +257,7 @@ mod system {
             }
             #[unsafe(method(locationManager:didFailWithError:))]
             fn failed(&self, _: &AnyObject, error: &AnyObject) {
+                // SAFETY: called with an NSError, and all of those have these.
                 let (code, words): (isize, Retained<NSString>) = unsafe { (msg_send![error, code], msg_send![error, localizedDescription]) };
                 // kCLErrorLocationUnknown: it goes on looking.
                 if code != 0 {
@@ -259,6 +266,7 @@ mod system {
             }
             #[unsafe(method(locationManagerDidChangeAuthorization:))]
             fn allowed(&self, manager: &AnyObject) {
+                // SAFETY: called with the manager.
                 let status: i32 = unsafe { msg_send![manager, authorizationStatus] };
                 self.ivars()(News::Allowed(match status {
                     0 => PermissionStatus::NotDetermined,
@@ -272,6 +280,7 @@ mod system {
     /// What a CLLocation says. Numbers below zero mean that it does not know.
     fn read(place: &AnyObject) -> LocationReading {
         let known = |v: f64| (v >= 0.0).then_some(v);
+        // SAFETY: called with a CLLocation, which has these.
         unsafe {
             let at: Spot = msg_send![place, coordinate];
             let vertical: f64 = msg_send![place, verticalAccuracy];

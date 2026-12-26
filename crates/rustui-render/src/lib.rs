@@ -67,6 +67,7 @@ struct CachedImage {
 }
 
 impl Renderer {
+    /// For textures of this format.
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
         let config = vello_gpu::RenderTargetConfig { format, width: 1, height: 1 };
         let (vello, resources) = vello_gpu::Renderer::new(&gpu.device, &gpu.queue, &config);
@@ -783,9 +784,13 @@ fn set_brush(cx: &mut vello_gpu::Scene, brush: &Brush) {
 /// An off-screen device for tests, previews and documentation.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
+    /// In points.
     pub size: Size,
+    /// How far the clock, the corners and the like reach into it.
     pub safe_area: Insets,
+    /// Pixels for each point.
     pub scale: f64,
+    /// Light or dark.
     pub color_scheme: ColorScheme,
     /// The user's language, used if the app is translated into it.
     pub locale: Locale,

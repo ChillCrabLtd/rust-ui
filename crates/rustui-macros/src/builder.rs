@@ -3,7 +3,8 @@
 use crate::check;
 use proc_macro2::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree as T};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use syn::{Error, Result};
 
 pub fn expand(input: TokenStream) -> TokenStream {
@@ -135,13 +136,17 @@ fn views(ts: TokenStream) -> Result<TokenStream> {
 }
 fn sequence(ts: TokenStream, item: fn(&mut Parser) -> Result<TokenStream>) -> Result<TokenStream> {
     let mut p = Parser::new(ts);
+    let before = BOUND.with_borrow(Vec::len);
     let mut lets = TokenStream::new();
     let mut items = Vec::new();
     while !p.done() {
         if is_punct(p.peek(), ';') || is_punct(p.peek(), ',') {
             p.at += 1;
         } else if p.word("let") {
-            lets.extend(rust(statement(&mut p))?);
+            let statement = statement(&mut p);
+            let pattern = statement.clone().into_iter().skip(1).take_while(|t| !is_punct(Some(t), '=')).collect();
+            lets.extend(rust(statement)?);
+            bind(&pattern);
         } else {
             let from = p.at;
             items.push(item(&mut p).unwrap_or_else(|e| {
@@ -150,6 +155,7 @@ fn sequence(ts: TokenStream, item: fn(&mut Parser) -> Result<TokenStream>) -> Re
             }));
         }
     }
+    BOUND.with_borrow_mut(|b| b.truncate(before));
     let combined = combine(items);
     Ok(if lets.is_empty() { combined } else { quote!({ #lets #combined }) })
 }
@@ -212,8 +218,9 @@ fn view(p: &mut Parser) -> Result<TokenStream> {
         p.at += 1;
         let items = rust(p.until_brace())?;
         // Plain loops have nothing but the position to identify items by.
-        let f = closure(quote!(|(_, #pattern)|), block(p, "for")?);
-        return Ok(quote!(::rustui::views_api::ForEachBy(::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#items)), |(i, _)| *i, #f)));
+        let content = binding(&pattern, || block(p, "for"))?;
+        let f = closure(quote!(|(_, #pattern)|), content);
+        return Ok(quote!(::rustui::views::ForEachBy(::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#items)), |(i, _)| *i, #f)));
     }
     if let Some(g) = p.group(Delimiter::Brace) {
         let inner = g.stream();
@@ -249,7 +256,7 @@ fn block(p: &mut Parser, what: &str) -> Result<TokenStream> {
 fn conditional(p: &mut Parser) -> Result<TokenStream> {
     p.at += 1;
     let condition = rust(p.until_brace())?;
-    let yes = block(p, "if")?;
+    let yes = binding(&bound_by_condition(&condition), || block(p, "if"))?;
     if !p.word("else") {
         return Ok(quote!(if #condition { ::core::option::Option::Some(#yes) } else { ::core::option::Option::None }));
     }
@@ -270,10 +277,10 @@ fn match_view(p: &mut Parser) -> Result<TokenStream> {
             pattern.extend([q.next().ok_or_else(|| Error::new(body.span(), "expected `=>`"))?]);
         }
         q.at += 2;
-        let value = match q.group(Delimiter::Brace) {
-            Some(g) => views(g.stream())?,
-            None => item(&mut q)?,
-        };
+        let value = binding(&pattern, || match q.group(Delimiter::Brace) {
+            Some(g) => views(g.stream()),
+            None => item(&mut q),
+        })?;
         if is_punct(q.peek(), ',') {
             q.at += 1;
         }
@@ -317,6 +324,15 @@ fn primary(p: &mut Parser) -> Result<TokenStream> {
         return Ok(ts);
     }
     let args = p.group(Delimiter::Parenthesis);
+    // `layout { .. }`, where `layout` is an `AnyLayout`.
+    if args.is_none()
+        && !is_type_name(&last)
+        && last != "self"
+        && let Some(content) = p.group(Delimiter::Brace)
+    {
+        let content = views(content.stream())?;
+        return Ok(quote!(#path.clone().content(#content)));
+    }
     if !is_type_name(&last) {
         // A local variable, `self`, or a function that returns a view.
         return Ok(match args {
@@ -444,7 +460,7 @@ fn member(ty: TokenStream, name: &Ident, args: Option<Group>) -> Result<TokenStr
         _ => f,
     };
     let own = own.iter().map(|a| a.value(if a.label.is_none() && f == "from" { "font" } else { "" }, "")).collect::<Result<Vec<_>>>()?;
-    let (names, looks) = (rest.iter().map(|a| format_ident!("{}", a.name())), rest.iter().map(|a| a.value("", "")).collect::<Result<Vec<_>>>()?);
+    let (names, looks) = (rest.iter().map(Arg::setter).collect::<Result<Vec<_>>>()?, rest.iter().map(|a| a.value("", "")).collect::<Result<Vec<_>>>()?);
     Ok(quote!(#ty::#f(#(#own),*)#(.#names(#looks))*))
 }
 
@@ -495,6 +511,13 @@ impl Arg {
     fn label(&self, l: &str) -> bool {
         self.label.as_ref().is_some_and(|i| snake(&i.to_string()) == l)
     }
+    /// The method that sets it.
+    fn setter(&self) -> Result<Ident> {
+        match self.name() {
+            n if n.is_empty() => Err(Error::new(self.span(), "this value needs a label")),
+            n => Ok(format_ident!("{}", n)),
+        }
+    }
     fn name(&self) -> String {
         self.label.as_ref().map(|i| snake(&i.to_string())).unwrap_or_default()
     }
@@ -509,6 +532,13 @@ impl Arg {
     /// The argument as Rust, resolving `.name` for the position it is in.
     fn value(&self, callee: &str, label: &str) -> Result<TokenStream> {
         let label = if label.is_empty() { self.name() } else { label.to_string() };
+        // Seconds and shares can be whole numbers, as in Swift.
+        if ["duration", "response", "damping_fraction", "bounce"].contains(&label.as_str())
+            && let Ok(number) = syn::parse2::<syn::LitInt>(self.value.clone())
+            && number.suffix().is_empty()
+        {
+            return Ok(syn::LitFloat::new(&format!("{number}.0"), number.span()).to_token_stream());
+        }
         let value = argument(self.value.clone(), dot_type(callee, &label)).unwrap_or_else(check::wrong);
         // As with views, a label that is none spoils nothing else.
         let is_label =
@@ -601,13 +631,16 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         }
         ("Image", "") => "ImageResource",
         ("Color", "") => "Color",
-        ("VStack", "alignment") | ("grid_column_alignment" | "alignment_guide", _) => "HorizontalAlignment",
-        ("HStack" | "GridRow", "alignment") => "VerticalAlignment",
+        ("GridItem", "") => "GridItem",
+        ("VStack" | "LazyVStack" | "LazyVGrid", "alignment") | ("grid_column_alignment" | "alignment_guide", _) => "HorizontalAlignment",
+        ("HStack" | "LazyHStack" | "LazyHGrid" | "GridRow", "alignment") => "VerticalAlignment",
         ("grid_cell_anchor", _) => "Alignment",
         ("swipe_actions", "edge") => "HorizontalEdge",
         ("safe_area_inset", "edge") => "Edge",
+        ("safe_area_inset", "alignment") => "HorizontalAlignment",
         ("list_row_background", _) => "Color",
-        ("list_row_separator" | "presentation_drag_indicator", "") => "Visibility",
+        ("confirmation_dialog", "title_visibility") => "Visibility",
+        ("list_row_separator" | "presentation_drag_indicator" | "scroll_indicators", "") => "Visibility",
         ("list_style", _) => "ListStyle",
         ("tab_view_style", _) => "TabViewStyle",
         ("menu_order", _) => "MenuOrder",
@@ -619,6 +652,7 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("date_picker_style", _) => "DatePickerStyle",
         (_, "displayed_components") => "DatePickerComponents",
         ("scroll_target_behavior", _) => "ScrollTargetBehavior",
+        ("default_scroll_anchor", _) => "Alignment",
         ("container_relative_frame", "") | ("ViewThatFits", "in") => "Axis",
         ("Text", "format") => "FormatStyle",
         (_, "date") => "DateStyle",
@@ -697,6 +731,7 @@ pub fn is_setter(callee: &str, label: &str) -> bool {
         || matches!(label, "horizontal_spacing" | "vertical_spacing" | "supports_opacity" | "total")
         || matches!(label, "trigger" | "repeating" | "minimum_distance" | "maximum_distance" | "coordinate_space" | "minimum_duration")
         || matches!(label, "minimum_scale_delta" | "minimum_angle_delta" | "line_width" | "line_cap" | "line_join" | "miter_limit" | "dash" | "dash_phase")
+        || matches!((callee, label), ("Tab", "value") | ("TextField" | "SecureField", "prompt"))
         || matches!((callee, label), ("TapGesture" | "SpatialTapGesture", "count") | ("SpringKeyframe", "spring"))
         || matches!((callee, label), ("AngularGradient", "start_angle" | "end_angle" | "angle"))
         || callee == "UnevenRoundedRectangle" && label.ends_with("_radius")
@@ -709,6 +744,11 @@ pub fn is_setter(callee: &str, label: &str) -> bool {
 
 fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<TokenStream>, blocks: Vec<(String, TokenStream)>) -> Result<TokenStream> {
     let has = |l: &str| args.iter().any(|a| a.label(l));
+    if name == "Color" && has("red") {
+        let part = |l: &str| args.iter().find(|a| a.label(l)).map_or(Ok(quote!(1)), |a| a.value(name, ""));
+        let (red, green, blue, opacity) = (part("red")?, part("green")?, part("blue")?, part("opacity")?);
+        return Ok(quote!(#path::rgba((#red) as f32, (#green) as f32, (#blue) as f32, (#opacity) as f32)));
+    }
     let mut path = path;
     let mut positional = Vec::new();
     let mut setters = TokenStream::new();
@@ -737,12 +777,15 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             ("TextField", "format") => {
                 let v = a.value("Text", "format")?;
                 positional.push(v);
-                path = quote!(::rustui::views_api::FormattedField);
+                path = quote!(::rustui::views::FormattedField);
             }
             ("Tab", "role") => {
-                positional.extend([quote!("Search"), quote!("magnifyingglass")]);
+                if positional.is_empty() {
+                    positional.extend([quote!("Search"), quote!("magnifyingglass")]);
+                }
                 setters.extend(quote!(.searches()));
             }
+            ("Button", "action") => positional.push(a.action()?),
             ("Button", "role") => {
                 if a.value.to_string().contains("destructive") {
                     setters.extend(quote!(.destructive()));
@@ -796,11 +839,19 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
         // A title and a system image.
         if positional.len() == 2 {
             let (title, icon) = (positional.remove(0), positional.remove(0));
-            positional.push(quote!(::rustui::views_api::Label(#title, #icon)));
+            positional.push(quote!(::rustui::views::Label(#title, #icon)));
         }
         positional
     };
     match (name, body) {
+        ("AnyLayout", Some(body)) => {
+            let content = views(body)?;
+            Ok(quote!(#path(#(#positional),*).content(#content)))
+        }
+        ("ContentUnavailableView", Some(body)) => {
+            let label = views(body)?;
+            Ok(quote!(#path::label(#label)#setters))
+        }
         ("Canvas", Some(body)) => {
             let f = action(body, "_, _")?;
             Ok(quote!(#path(#(#positional,)* #f)#setters))
@@ -826,7 +877,7 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             let v = value.map_or(quote!(::core::option::Option::None), |v| quote!(::core::option::Option::Some(#v)));
             Ok(quote!(#path(#v)#label #setters))
         }
-        ("Picker", None) if has("options") => Ok(quote!(::rustui::views_api::PickerOptions(#(#positional),*)#setters)),
+        ("Picker", None) if has("options") => Ok(quote!(::rustui::views::PickerOptions(#(#positional),*)#setters)),
         ("Picker", Some(body)) => {
             if positional.len() == 1 {
                 positional.insert(0, quote!(::std::string::String::new()));
@@ -845,8 +896,8 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             let label = views(body)?;
             Ok(quote!(#path(#(#positional),*).label(#label)#setters))
         }
-        ("Stepper", _) if has("on_increment") => Ok(quote!(::rustui::views_api::StepperActions(#(#positional),*)#setters)),
-        ("Stepper", _) if has("value") && !has("in") => Ok(quote!(::rustui::views_api::StepperUnbounded(#(#positional),*)#setters)),
+        ("Stepper", _) if has("on_increment") => Ok(quote!(::rustui::views::StepperActions(#(#positional),*)#setters)),
+        ("Stepper", _) if has("value") && !has("in") => Ok(quote!(::rustui::views::StepperUnbounded(#(#positional),*)#setters)),
         ("NavigationLink", body) if has("value") => {
             if let Some(body) = body {
                 positional.insert(0, views(body)?);
@@ -855,7 +906,7 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
         }
         ("ShareLink", body) => {
             if positional.len() == 1 {
-                let label = body.map_or(Ok(quote!(::rustui::views_api::ShareLabel())), views)?;
+                let label = body.map_or(Ok(quote!(::rustui::views::ShareLabel())), views)?;
                 positional.insert(0, label);
             }
             Ok(quote!(#path(#(#positional),*)))
@@ -863,7 +914,7 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
         ("List", Some(body)) if !positional.is_empty() && !has("children") => {
             let f = view_closure(body)?;
             let each = if has("id") { quote!(ForEachBy) } else { quote!(ForEach) };
-            Ok(quote!(#path(::rustui::views_api::#each(#(#positional,)* #f))#setters))
+            Ok(quote!(#path(::rustui::views::#each(#(#positional,)* #f))#setters))
         }
         ("Menu", Some(body)) => {
             positional = match label {
@@ -896,8 +947,9 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
         // Data goes by its order: two sales can be equal.
         ("Chart", Some(body)) if !positional.is_empty() => {
             let (params, marks) = parameters(body);
-            let f = closure(quote!(|(_, #params)|), views(marks)?);
-            Ok(quote!(#path(::rustui::views_api::ForEachBy(
+            let marks = binding(&params.to_token_stream(), || views(marks))?;
+            let f = closure(quote!(|(_, #params)|), marks);
+            Ok(quote!(#path(::rustui::views::ForEachBy(
                 ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#(#positional),*)),
                 |(i, _)| *i,
                 #f
@@ -915,12 +967,12 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
         }
         ("List", Some(body)) if has("children") => {
             let f = view_closure(body)?;
-            Ok(quote!(#path(::rustui::views_api::OutlineGroup(#(#positional,)* #f))#setters))
+            Ok(quote!(#path(::rustui::views::OutlineGroup(#(#positional,)* #f))#setters))
         }
         ("ForEach" | "GeometryReader" | "ScrollViewReader", Some(body)) => {
             let f = view_closure(body)?;
             if keyed {
-                path = quote!(::rustui::views_api::ForEachBy);
+                path = quote!(::rustui::views::ForEachBy);
             }
             Ok(quote!(#path(#(#positional,)* #f)#setters))
         }
@@ -932,6 +984,12 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             let content = views(body)?;
             let header = header.or(label).or(positional.pop()).unwrap_or_else(|| quote!(()));
             Ok(quote!(#path(#header, #content)#setters))
+        }
+        // `Composer { |text| self.send(text) }`, or `Rows { |item| Text(item) }`.
+        ("", Some(body)) if is_punct(body.clone().into_iter().next().as_ref(), '|') => {
+            let shows = parameters(body.clone()).1;
+            let f = if is_views(shows) { view_closure(body)? } else { closure_with(body, "")? };
+            Ok(quote!(#path(#(#positional,)* #f)#setters))
         }
         (_, Some(body)) => {
             let content = views(body)?;
@@ -1014,7 +1072,7 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let ty = if name == "frame" { quote!(Frame) } else { quote!(Shadow) };
             let mut spec = quote!(#ty::new());
             for a in &args {
-                let (l, v) = (format_ident!("{}", a.name()), a.value(&name, "")?);
+                let (l, v) = (a.setter()?, a.value(&name, "")?);
                 spec.extend(quote!(.#l(#v)));
             }
             quote!(#out.#f(#spec))
@@ -1028,10 +1086,14 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             }
         }
         "alert" | "confirmation_dialog" if body.is_some() => {
-            let shown = args.iter().filter(|a| !a.label("title_visibility")).map(|a| a.value(&name, "")).collect::<Result<Vec<_>>>()?;
+            let shown = args.iter().filter(|a| !a.label("message")).map(|a| a.value(&name, "")).collect::<Result<Vec<_>>>()?;
             let actions = views(body.unwrap_or_default())?;
-            let message = views(message.map(|g| g.stream()).unwrap_or_default())?;
-            let f = if name == "alert" { format_ident!("alert_with") } else { f.clone() };
+            // `message: { Text("..") }`, or `message: ".."` among the arguments.
+            let message = match args.iter().find(|a| a.label("message")) {
+                Some(text) => text.value(&name, "").map(|t| quote!(::rustui::views::Text(#t)))?,
+                None => views(message.map(|g| g.stream()).unwrap_or_default())?,
+            };
+            let f = if name == "alert" || shown.len() == 3 { format_ident!("{}_with", name) } else { f.clone() };
             quote!(#out.#f(#(#shown,)* #actions, #message))
         }
         // `.underline(self.on, pattern: .dot, color: .red)`
@@ -1058,7 +1120,7 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let (Some(fill), Some(shape)) = (pick(false)?, pick(true)?) else {
                 return Err(Error::new(f.span(), "`.background(in:)` needs a colour and a shape"));
             };
-            quote!(#out.#f(::rustui::views_api::Shape::fill(#shape, #fill)))
+            quote!(#out.#f(::rustui::views::Shape::fill(#shape, #fill)))
         }
         "background" | "overlay" => {
             let content = match body {
@@ -1261,6 +1323,13 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             let (count, span, spacing) = (pick("count", quote!(1))?, pick("span", quote!(1))?, pick("spacing", quote!(0))?);
             quote!(#out.container_relative_part(#axis, #count, #span, #spacing))
         }
+        "safe_area_inset" if args.len() > 1 => {
+            let pick = |l: &str, otherwise: TokenStream| args.iter().find(|a| a.label(l)).map_or(Ok(otherwise), |a| a.value(&name, ""));
+            let edge = pick("edge", quote!(Edge::BOTTOM))?;
+            let (alignment, spacing) = (pick("alignment", quote!(HorizontalAlignment::CENTER))?, pick("spacing", quote!(8))?);
+            let bar = views(body.unwrap_or_default())?;
+            quote!(#out.safe_area_inset_with(#edge, #alignment, #spacing, #bar))
+        }
         "alignment_guide" if body.is_some() => {
             // `.top` and the like belong to the other direction.
             let words = args.first().map(|a| a.value.to_string()).unwrap_or_default();
@@ -1399,6 +1468,71 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
     })
 }
 
+// Names
+
+thread_local! {
+    /// The names that `ui!` has bound around the code that is being translated:
+    /// those of `ForEach { |note| .. }`, `if let`, `match` and `let`.
+    static BOUND: RefCell<Vec<Ident>> = const { RefCell::new(Vec::new()) };
+}
+/// Translates something in which the names of a pattern can be used.
+fn binding<R>(pattern: &TokenStream, f: impl FnOnce() -> R) -> R {
+    let before = BOUND.with_borrow(Vec::len);
+    bind(pattern);
+    let result = f();
+    BOUND.with_borrow_mut(|b| b.truncate(before));
+    result
+}
+fn bind(pattern: &TokenStream) {
+    let mut names = Vec::new();
+    names_of(pattern.clone(), false, &mut names);
+    BOUND.with_borrow_mut(|b| b.extend(names));
+}
+/// The names that a pattern, or the parameters of a closure, bind.
+fn names_of(pattern: TokenStream, in_fields: bool, out: &mut Vec<Ident>) {
+    let tokens: Vec<T> = pattern.into_iter().collect();
+    let mut i = 0;
+    while i < tokens.len() {
+        let is_colon = |i: usize| is_punct(tokens.get(i), ':');
+        match &tokens[i] {
+            // The condition of a match arm.
+            T::Ident(w) if w == "if" => return,
+            T::Ident(w) if ["ref", "mut", "_"].iter().any(|k| w == k) => {}
+            T::Ident(name) => {
+                let is_path = is_colon(i + 1) && is_colon(i + 2) || i > 0 && is_colon(i - 1) && i > 1 && is_colon(i - 2);
+                let is_field = in_fields && is_colon(i + 1);
+                let has_parts = matches!(tokens.get(i + 1), Some(T::Group(_)));
+                if !is_path && !is_field && !has_parts && !is_type_name(name) {
+                    out.push(name.clone());
+                }
+                // `|index: usize|`
+                if !in_fields && is_colon(i + 1) && !is_colon(i + 2) {
+                    while i < tokens.len() && !is_punct(tokens.get(i), ',') {
+                        i += 1;
+                    }
+                }
+            }
+            T::Group(g) => names_of(g.stream(), g.delimiter() == Delimiter::Brace, out),
+            _ => {}
+        }
+        i += 1;
+    }
+}
+/// The patterns of `if let Some(a) = x && let Some(b) = y`.
+fn bound_by_condition(condition: &TokenStream) -> TokenStream {
+    let mut out = TokenStream::new();
+    let mut in_pattern = false;
+    for t in condition.clone() {
+        match &t {
+            T::Ident(i) if i == "let" => in_pattern = true,
+            T::Punct(p) if p.as_char() == '=' => in_pattern = false,
+            _ if in_pattern => out.extend([t]),
+            _ => {}
+        }
+    }
+    out
+}
+
 // Closures
 
 /// Splits `|a, b| body` or Swift's `a, b in body`.
@@ -1451,28 +1585,52 @@ fn tracks_closure(body: TokenStream) -> Result<TokenStream> {
     Ok(closure(quote!(|#params|), quote!(::std::vec![#(#tracks),*])))
 }
 
+/// Whether the braces of a view of the app hold views, and not something to do.
+fn is_views(ts: TokenStream) -> bool {
+    let tokens: Vec<T> = ts.into_iter().collect();
+    let Some(first) = ident(tokens.first()) else { return false };
+    if ["if", "for", "match"].iter().any(|w| first == w) {
+        // Those that depend on something are as those inside.
+        let inner = tokens.iter().find_map(|t| match t {
+            T::Group(g) if g.delimiter() == Delimiter::Brace => Some(g.stream()),
+            _ => None,
+        });
+        let arm = |ts: TokenStream| ts.into_iter().skip_while(|t| !matches!(t, T::Punct(p) if p.as_char() == '>')).skip(1).collect();
+        return inner.is_some_and(|ts| is_views(if first == "match" { arm(ts) } else { ts }));
+    }
+    if first == "let" {
+        let after = tokens.iter().position(|t| is_punct(Some(t), ';')).unwrap_or(tokens.len() - 1) + 1;
+        return is_views(tokens[after..].iter().cloned().collect());
+    }
+    is_type_name(first) && matches!(tokens.get(1), Some(T::Group(_))) && !is_rust_constructor(first)
+}
 fn view_closure(body: TokenStream) -> Result<TokenStream> {
     let (params, body) = parameters(body);
-    let body = views(body)?;
+    let body = binding(&params.to_token_stream(), || views(body))?;
     Ok(closure(quote!(|#params|), body))
 }
 
-/// A `move` closure with its own copies of the fields of `self` it mentions, so
-/// several closures can use the same field and each can run more than once.
+/// A `move` closure with its own copies of what it mentions, so that several
+/// closures can use the same thing and each can run more than once. That goes for
+/// the fields of `self`, for `self` as a whole, and for names that `ui!` has bound.
 fn closure(bars: TokenStream, body: TokenStream) -> TokenStream {
     // An editor knows what follows `self.` if that is still there.
     if check::in_editor() {
         return quote!(move #bars #body);
     }
-    let mut fields = BTreeMap::new();
-    let body = capture(body, &mut fields);
-    if fields.is_empty() {
+    let mut own = Vec::new();
+    names_of(bars.clone(), false, &mut own);
+    let bound = BOUND.with_borrow(|b| b.iter().filter(|n| !own.contains(n)).map(Ident::to_string).collect());
+    let mut used = Used { bound, copies: BTreeMap::new() };
+    let body = capture(body, &mut used);
+    if used.copies.is_empty() {
         return quote!(move #bars #body);
     }
-    let names: Vec<Ident> = fields.into_values().collect();
-    let locals: Vec<Ident> = names.iter().map(local).collect();
+    let (locals, sources): (Vec<Ident>, Vec<TokenStream>) = used.copies.into_values().unzip();
+    // Where it is used is where Rust says that it is gone, if it is.
+    let copies = locals.iter().zip(&sources).map(|(l, s)| quote_spanned!(Span::call_site().located_at(l.span())=> let #l = ::core::clone::Clone::clone(&#s);));
     quote!({
-        #(let #locals = ::core::clone::Clone::clone(&self.#names);)*
+        #(#copies)*
         #[allow(unused_variables)]
         move #bars {
             #(let #locals = ::core::clone::Clone::clone(&#locals);)*
@@ -1480,29 +1638,56 @@ fn closure(bars: TokenStream, body: TokenStream) -> TokenStream {
         }
     })
 }
-fn local(field: &Ident) -> Ident {
-    format_ident!("__self_{}", field, span = field.span())
+/// What a closure mentions.
+struct Used {
+    /// The names that it may copy.
+    bound: BTreeSet<String>,
+    /// The names of the copies, and what they are made of.
+    copies: BTreeMap<String, (Ident, TokenStream)>,
 }
 
-fn capture(ts: TokenStream, fields: &mut BTreeMap<String, Ident>) -> TokenStream {
+fn capture(ts: TokenStream, used: &mut Used) -> TokenStream {
     let tokens: Vec<T> = ts.into_iter().collect();
     let mut out = Vec::with_capacity(tokens.len());
     let mut i = 0;
     while i < tokens.len() {
-        let is_field = matches!(&tokens[i], T::Ident(s) if s == "self")
-            && is_punct(tokens.get(i + 1), '.')
-            && ident(tokens.get(i + 2)).is_some()
-            && !matches!(tokens.get(i + 3), Some(T::Group(g)) if g.delimiter() == Delimiter::Parenthesis);
-        if is_field && let Some(name) = ident(tokens.get(i + 2)) {
-            fields.entry(name.to_string()).or_insert_with(|| name.clone());
-            out.push(T::Ident(local(name)));
-            i += 3;
-            continue;
+        // `.name` and `path::name` are something else.
+        let is_part = i > 0 && is_punct(tokens.get(i - 1), '.') && !(i > 1 && is_punct(tokens.get(i - 2), '.'))
+            || i > 1 && is_punct(tokens.get(i - 1), ':') && is_punct(tokens.get(i - 2), ':');
+        match &tokens[i] {
+            T::Ident(this) if this == "self" => {
+                let field = ident(tokens.get(i + 2)).filter(|_| is_punct(tokens.get(i + 1), '.'));
+                let is_call = matches!(tokens.get(i + 3), Some(T::Group(g)) if g.delimiter() == Delimiter::Parenthesis);
+                let (copy, source) = match field.filter(|_| !is_call) {
+                    Some(name) => {
+                        i += 2;
+                        (format_ident!("__self_{}", name, span = name.span()), quote!(self.#name))
+                    }
+                    None => (format_ident!("__self", span = this.span()), quote!(self)),
+                };
+                used.copies.entry(copy.to_string()).or_insert_with(|| (copy.clone(), source));
+                out.push(T::Ident(copy));
+            }
+            T::Ident(name) if !is_part && used.bound.contains(&name.to_string()) => {
+                // Only the part of it that is used, as another may be gone.
+                let field = tokens.get(i + 2).filter(|_| is_punct(tokens.get(i + 1), '.')).filter(|t| match t {
+                    T::Ident(_) => !matches!(tokens.get(i + 3), Some(T::Group(g)) if g.delimiter() == Delimiter::Parenthesis),
+                    T::Literal(l) => l.to_string().bytes().all(|b| b.is_ascii_digit()),
+                    _ => false,
+                });
+                let (copy, source) = match field {
+                    Some(field) => {
+                        i += 2;
+                        (format_ident!("__{}_{}", name, field.to_string(), span = name.span()), quote!(#name.#field))
+                    }
+                    None => (name.clone(), quote!(#name)),
+                };
+                used.copies.entry(copy.to_string()).or_insert_with(|| (copy.clone(), source));
+                out.push(T::Ident(copy));
+            }
+            T::Group(g) => out.push(regroup(g, capture(g.stream(), used))),
+            t => out.push(t.clone()),
         }
-        out.push(match &tokens[i] {
-            T::Group(g) => regroup(g, capture(g.stream(), fields)),
-            t => t.clone(),
-        });
         i += 1;
     }
     out.into_iter().collect()
@@ -1676,7 +1861,17 @@ fn interpolate(l: &Literal, translate: bool) -> Result<TokenStream> {
 /// Separates `:.2` from the expression before it, ignoring `::`.
 fn split_spec(code: &str) -> (&str, &str) {
     let b = code.as_bytes();
-    let at = (0..b.len()).rev().find(|&i| b[i] == b':' && b.get(i + 1) != Some(&b':') && (i == 0 || b[i - 1] != b':'));
+    // `{Image(systemName: "star")}` has none.
+    let (mut depth, mut quoted) = (0, false);
+    let outside: Vec<bool> = b
+        .iter()
+        .map(|c| {
+            quoted ^= *c == b'"';
+            depth += i32::from(!quoted && b"([{".contains(c)) - i32::from(!quoted && b")]}".contains(c));
+            depth == 0 && !quoted
+        })
+        .collect();
+    let at = (0..b.len()).rev().find(|&i| outside[i] && b[i] == b':' && b.get(i + 1) != Some(&b':') && (i == 0 || b[i - 1] != b':'));
     match at {
         Some(i) => code.split_at(i),
         None => (code, ""),
@@ -1753,7 +1948,8 @@ fn rust(ts: TokenStream) -> Result<TokenStream> {
                 }
             }
             T::Ident(i) if is_punct(p.peek(), '.') => match static_member(i, &mut p)? {
-                Some(ts) => out.extend(ts),
+                // `Color.red.ignoresSafeArea()`
+                Some(ts) => out.extend(postfix(&mut p, ts)?),
                 None => out.extend([t]),
             },
             T::Group(g) => {

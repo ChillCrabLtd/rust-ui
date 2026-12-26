@@ -135,6 +135,6 @@ impl View for Unavailable {
         use crate::style::{Color, Font};
         let words = super::Text(format!("{} is not available on this platform yet", self.0));
         let words = words.font(Font::FOOTNOTE).foreground_style(Color::SECONDARY).multiline_text_alignment(crate::style::TextAlignment::Center);
-        words.padding(8.0).frame(super::Frame::new().max_width(f64::INFINITY).max_height(f64::INFINITY)).background(Color::TERTIARY_FILL)
+        words.padding(8.0).frame(super::Frame::new().max_width(f64::INFINITY).max_height(f64::INFINITY)).background(Color::TERTIARY_SYSTEM_FILL)
     }
 }

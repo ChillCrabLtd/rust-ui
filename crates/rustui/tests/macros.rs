@@ -254,7 +254,7 @@ fn menus_and_dialogs_read_like_swift() {
         },
         move || {
             let ask = Text("Ask").padding(4).background(GlassOutline::rect(8).fill(Color::YELLOW));
-            let ask = ask.confirmation_dialog("Sure?", open, Button("Delete", || {}).destructive(), Text("Really?"));
+            let ask = ask.confirmation_dialog_with("Sure?", open, Visibility::Visible, Button("Delete", || {}).destructive(), Text("Really?"));
             VStack((Menu("More", Button(Label("Copy", "doc.on.doc"), || {})), ask))
         },
     );

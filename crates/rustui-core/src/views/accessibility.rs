@@ -36,6 +36,8 @@ enum Change {
     Element(AccessibilityChildBehavior),
     Label(LocalizedStringResource),
     Value(LocalizedStringResource),
+    /// The same for the first element only.
+    First(LocalizedStringResource),
     Hint(LocalizedStringResource),
     Identifier(String),
     Add(AccessibilityTraits),
@@ -62,6 +64,10 @@ primitive!([V: View] Described<V>, rows |this, to| {
     super::modifiers::ElementExt::element(this.content, el).build(cx);
 });
 
+/// Adds a value to what a row of a list says, once.
+pub(super) fn valued(content: impl View, value: LocalizedStringResource) -> impl View {
+    Described { content, change: Change::First(value) }
+}
 /// Says whether what a view opens and closes is open.
 pub(super) fn opens(content: impl View, open: bool) -> impl View {
     Described { content, change: Change::Expanded(open) }
@@ -75,7 +81,7 @@ impl DescribedEl {
         match &self.change {
             Change::Nothing | Change::Hidden | Change::Element(_) => {}
             Change::Label(text) => e.label = text.plain(&self.locale),
-            Change::Value(text) => e.value = text.plain(&self.locale),
+            Change::Value(text) | Change::First(text) => e.value = text.plain(&self.locale),
             Change::Hint(text) => e.hint = text.plain(&self.locale),
             Change::Identifier(name) => e.identifier.clone_from(name),
             Change::Add(traits) => e.traits.insert(*traits),
@@ -112,8 +118,11 @@ impl Element for DescribedEl {
         if parts.is_empty() {
             parts.push(cx.element(n));
         }
-        for mut p in parts {
-            self.apply(&mut p);
+        let only_first = matches!(self.change, Change::First(_));
+        for (i, mut p) in parts.into_iter().enumerate() {
+            if i == 0 || !only_first {
+                self.apply(&mut p);
+            }
             cx.push(p);
         }
     }
@@ -151,9 +160,11 @@ pub trait AccessibilityExt: View {
     fn accessibility_element(self, children: AccessibilityChildBehavior) -> impl View {
         Described { content: self, change: Change::Element(children) }
     }
+    /// Says what a view is: `.accessibilityAddTraits(.isHeader)`.
     fn accessibility_add_traits(self, traits: impl Into<AccessibilityTraits>) -> impl View {
         Described { content: self, change: Change::Add(traits.into()) }
     }
+    /// Takes back what a view says that it is.
     fn accessibility_remove_traits(self, traits: impl Into<AccessibilityTraits>) -> impl View {
         Described { content: self, change: Change::Remove(traits.into()) }
     }

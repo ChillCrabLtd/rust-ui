@@ -2,6 +2,14 @@
 
 Build iOS and Android apps from one Rust codebase, with syntax in the style of SwiftUI and the same interface on both platforms.
 
+<p>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/app-notes-dark.png"><img src="docs/pictures/app-notes.png" width="200" alt="A list of notes"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/app-news-dark.png"><img src="docs/pictures/app-news.png" width="200" alt="Articles with pictures"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/app-chat-dark.png"><img src="docs/pictures/app-chat.png" width="200" alt="A chat"></picture>
+</p>
+
+[Guides](docs/guide/README.md) · [Components in pictures](docs/components.md) · [RustUI for people who know SwiftUI](docs/swiftui.md) · [Example apps](examples)
+
 ## Why RustUI
 
 I wanted a UI framework that does all of this:
@@ -45,33 +53,6 @@ impl View for Counter {
 
 When `count` changes, the interface updates to match. RustUI draws every pixel itself on the GPU, which is why the app looks the same on iOS and Android.
 
-## Images, colours and languages
-
-Put a `resources` folder next to `Cargo.toml`. Everything in it is a plain file that any editor can open:
-
-```text
-resources/
-  colors.toml            brand = { light = "#FF6600", dark = "#FF8A5B" }
-  images/                logo.png  logo@2x.png  logo.dark.png  map.svg  ball.gif
-  icons/                 crab.svg
-  fonts/                 Pacifico-Regular.ttf
-  strings/en.toml        greeting = "Hello"
-  strings/vi.toml        greeting = "Xin chào"
-                         "{count} guests" = { other = "{count} khách" }
-```
-
-Add `rustui::resources!();` to the app, and all of it has names that the compiler checks:
-
-```rust
-Image(.logo)
-Label("Crab", image: .crab)
-Text("Hello").font(.custom("Pacifico", size: 28))
-Text(.greeting).foregroundStyle(.brand)
-Text("{self.count} guests")
-```
-
-Images and colours follow light and dark mode, icons take the size, weight and colour of the text around them, and text follows the user's language, without any code. A `&str` is translated if there is a translation for it; a `String`, such as something the user typed, never is. `.environment(Locale("vi"))` sets the language of one view or of the whole app.
-
 ## Start an app
 
 ```sh
@@ -84,65 +65,22 @@ cargo rustui ios --hot           # in an iOS simulator
 cargo rustui android             # on a connected device or emulator
 ```
 
-With `--hot`, what you save shows up in the running app in about a second, and the app keeps its state, its pages and its scroll positions. That goes for the bodies of views and all other functions, and for colours, translations and images. When the fields of a type have changed, the app starts again by itself. `--hot` needs a Mac; `--watch` works everywhere, and always starts the app again. If the app panics in a debug build, it shows the message and the line, and goes on once the code is right.
-
-Without `--hot` and `--watch`, `ios` and `android` make optimised builds. The title, identifier, orientations, permissions and `url_schemes` for links that open the app are in `Cargo.toml`, and the icon is `resources/icon.png`. There is no Xcode or Gradle project to maintain.
+With `--hot`, what you save shows up in the running app in about a second, and the app keeps its state, its pages and its scroll positions. It needs a Mac; `--watch` works everywhere, and starts the app again. There is no Xcode or Gradle project to maintain: the name, the icon and permissions are in [`Cargo.toml`](docs/guide/shipping.md).
 
 | Platform | Needs |
 | --- | --- |
+| All | Rust 1.96 or later |
 | iOS simulator | Xcode, `rustup target add aarch64-apple-ios-sim` |
 | Android | SDK, NDK and build tools, a JDK, `rustup target add aarch64-linux-android` |
 
-### Look at a screen without running the app
+The [first guide](docs/guide/start.md) goes on from here. Some of what the others are about:
 
-A function with `#[preview]` returns a view with examples in it. It is not part of release builds.
+- [Resources](docs/guide/resources.md): put pictures, colours, icons, fonts and translations into a folder, and use them as `Image(.logo)`, `.foregroundStyle(.brand)` and `Text(.greeting)`. The compiler checks the names, and light mode, dark mode and languages need no code.
+- [Testing](docs/guide/testing.md): `app.tap("New note")`, `app.type_text("Milk")`, `assert!(app.shows("1 note"))`, without a window. `cargo rustui preview` and `snapshot` draw screens into files, for you or for CI.
+- [Network and storage](docs/guide/network.md): requests, pictures, files, settings and secrets.
+- [Calling iOS from Rust](docs/native.md): functions of the system, and views of UIKit between your own.
 
-```rust
-#[preview]
-fn empty_list() -> impl View {
-    NoteList(vec![])
-}
-```
-
-```sh
-cargo rustui preview --watch     # draws all previews, light and dark, after each change
-cargo rustui preview empty --window --hot
-cargo rustui snapshot --size iphone,ipad --scheme light,dark --language en,vi
-cargo rustui snapshot --do 'tap "Add"; type "Milk"; return; scroll down' --tree
-```
-
-`snapshot` draws the app itself, after the steps you give it, into PNG files whose paths it prints. `--tree` or `--json` describe what is on screen, and `--views` lists the views with their state and how often each has run. `cargo rustui help` has the rest.
-
-### Test it
-
-Tests use the app like a person does. They find views by their label or `.accessibilityIdentifier`, and need no window:
-
-```rust
-use rustui::TestApp;
-
-#[test]
-fn adding_a_note() {
-    let mut app = TestApp::new(|| App());
-    app.tap("New note");
-    app.type_text("Milk\n");
-    assert!(app.shows("1 note"));
-    app.scroll_to("Settings");
-    app.assert_picture("tests/pictures/notes.png");
-}
-```
-
-`TestApp::on` takes another device, language, appearance or text size. `app.save("notes.png")` writes a screenshot, `app.wait_for("Loaded")` waits for work on other threads, and `RUSTUI_UPDATE=1 cargo test` makes the pictures to compare with.
-
-### Use what the phone has
-
-```rust
-PhotosPicker("Choose a photo", selection: $photo, matching: .images)
-Button("Open") { self.opening = true }
-    .fileImporter(isPresented: $opening, allowedContentTypes: [.pdf]) { |file| self.show(file) }
-
-let request = UrlRequest("https://example.com/notes").method("POST").body(json);
-let (data, response) = UrlSession::shared().data(request).await?;
-```
+### Crates
 
 Pickers, sharing, notifications, the keychain, folders, requests and the state of the network come with RustUI. Some things are crates of their own, so that only the apps that use them get them, and are asked for a reason if iOS wants one:
 
@@ -155,11 +93,18 @@ Pickers, sharing, notifications, the keychain, folders, requests and the state o
 | [rustui-location](crates/rustui-location) | where the device is, once or as it moves |
 | [rustui-authentication](crates/rustui-authentication) | Face ID, Touch ID and passcode |
 
-For everything else, [an app or a crate can call iOS from Rust](docs/native.md), and put views of UIKit between its own with `UIViewRepresentable`. All of this is for iOS so far; on Android it compiles, and says that it is not available yet.
+All of this is for iOS so far; on Android it compiles, and says that it is not available yet.
 
-### Showcase
+### Examples
 
-The [showcase](examples/showcase) app shows what RustUI can do so far. In a copy of this repository, run it with `cargo run -p showcase` or `cargo rustui ios`.
+| App | Shows |
+| --- | --- |
+| [notes](examples/notes) | Files on the device, search, swipe actions, an editor that saves by itself |
+| [news](examples/news) | The network with pictures, errors and no connection at all; pages that grow out of a card |
+| [chat](examples/chat) | A long list that starts at its end, bubbles, a field above the keyboard |
+| [showcase](examples/showcase) | Everything that RustUI can do so far |
+
+Each works on phones and iPads, in light and dark mode, in English and Vietnamese, and has tests. In a copy of this repository, run one with `cargo run -p notes` or `cargo rustui ios --package notes`.
 
 ## What is included
 

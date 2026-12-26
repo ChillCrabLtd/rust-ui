@@ -16,11 +16,15 @@ use std::rc::{Rc, Weak};
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NotificationContent {
+    /// The first line, in bold.
     pub title: String,
+    /// The second line.
     pub subtitle: String,
+    /// The text.
     pub body: String,
     /// The number on the app's icon; 0 removes it, and `None` leaves it.
     pub badge: Option<u32>,
+    /// Whether it can be heard.
     pub plays_sound: bool,
     /// Notifications with the same thread are shown as a group.
     pub thread_identifier: String,
@@ -38,14 +42,17 @@ pub fn NotificationContent(title: impl Into<String>) -> NotificationContent {
     NotificationContent { title: title.into(), ..Default::default() }
 }
 impl NotificationContent {
+    /// The second line.
     pub fn subtitle(mut self, text: impl Into<String>) -> Self {
         self.subtitle = text.into();
         self
     }
+    /// The text.
     pub fn body(mut self, text: impl Into<String>) -> Self {
         self.body = text.into();
         self
     }
+    /// The number on the icon of the app; 0 takes it away.
     pub fn badge(mut self, count: u32) -> Self {
         self.badge = Some(count);
         self
@@ -55,18 +62,22 @@ impl NotificationContent {
         self.plays_sound = true;
         self
     }
+    /// Notifications with the same thread are shown as a group.
     pub fn thread(mut self, identifier: impl Into<String>) -> Self {
         self.thread_identifier = identifier.into();
         self
     }
+    /// The [`NotificationCategory`](struct@NotificationCategory) whose buttons it has.
     pub fn category(mut self, identifier: impl Into<String>) -> Self {
         self.category_identifier = identifier.into();
         self
     }
+    /// An address that `.onOpenURL` gets when it is tapped.
     pub fn url(mut self, url: impl Into<String>) -> Self {
         self.url = Some(url.into());
         self
     }
+    /// Something for the app, which the response has as well.
     pub fn user_info(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.user_info.push((key.into(), value.into()));
         self
@@ -76,13 +87,19 @@ impl NotificationContent {
 /// Parts of a date. Those that are missing can be anything.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DateComponents {
+    /// `None` for every year.
     pub year: Option<i32>,
+    /// `None` for every month.
     pub month: Option<u32>,
+    /// `None` for every day.
     pub day: Option<u32>,
     /// From 1, which is Sunday.
     pub weekday: Option<u32>,
+    /// `None` for every hour.
     pub hour: Option<u32>,
+    /// `None` for every minute.
     pub minute: Option<u32>,
+    /// `None` for the start of the minute.
     pub second: Option<u32>,
 }
 
@@ -92,11 +109,22 @@ pub enum NotificationTrigger {
     /// Right away.
     Now,
     /// After so many seconds. iOS repeats it no faster than every minute.
-    TimeInterval { seconds: f64, repeats: bool },
+    TimeInterval {
+        /// From now.
+        seconds: f64,
+        /// Again after as long, until it is taken back.
+        repeats: bool,
+    },
     /// Whenever the clock and the calendar say this, or only the next time.
-    DateMatching { components: DateComponents, repeats: bool },
+    DateMatching {
+        /// What the clock and the calendar have to show.
+        components: DateComponents,
+        /// Every time that they do.
+        repeats: bool,
+    },
 }
 impl NotificationTrigger {
+    /// In so many seconds, once or again and again. To repeat, it takes at least 60.
     pub fn time_interval(seconds: f64, repeats: bool) -> Self {
         Self::TimeInterval { seconds, repeats }
     }
@@ -110,10 +138,14 @@ impl NotificationTrigger {
 /// A notification with a name, by which it can be replaced or taken back.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NotificationRequest {
+    /// A name of your own.
     pub identifier: String,
+    /// What it says.
     pub content: NotificationContent,
+    /// When it comes.
     pub trigger: NotificationTrigger,
 }
+/// A notification by a name of your own; a new one with the same name replaces it.
 #[allow(non_snake_case)]
 pub fn NotificationRequest(identifier: impl Into<String>, content: NotificationContent, trigger: NotificationTrigger) -> NotificationRequest {
     NotificationRequest { identifier: identifier.into(), content, trigger }
@@ -122,27 +154,34 @@ pub fn NotificationRequest(identifier: impl Into<String>, content: NotificationC
 /// A button of a notification, or a field to answer in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NotificationAction {
+    /// A name of your own.
     pub identifier: String,
+    /// The first line, in bold.
     pub title: String,
+    /// Whether it is red.
     pub is_destructive: bool,
     /// Opens the app, instead of telling it in the background.
     pub opens_app: bool,
     /// Lets the user type, and shows this until they do.
     pub placeholder: Option<String>,
 }
+/// A button below a notification.
 #[allow(non_snake_case)]
 pub fn NotificationAction(identifier: impl Into<String>, title: impl Into<String>) -> NotificationAction {
     NotificationAction { identifier: identifier.into(), title: title.into(), is_destructive: false, opens_app: false, placeholder: None }
 }
 impl NotificationAction {
+    /// Makes it red, for what cannot be taken back.
     pub fn destructive(mut self) -> Self {
         self.is_destructive = true;
         self
     }
+    /// Opens the app when it is tapped.
     pub fn foreground(mut self) -> Self {
         self.opens_app = true;
         self
     }
+    /// Lets the user type an answer.
     pub fn text_input(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = Some(placeholder.into());
         self
@@ -151,9 +190,12 @@ impl NotificationAction {
 /// The buttons of notifications whose content has this category.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NotificationCategory {
+    /// A name of your own.
     pub identifier: String,
+    /// The buttons.
     pub actions: Vec<NotificationAction>,
 }
+/// A kind of notification with these buttons.
 #[allow(non_snake_case)]
 pub fn NotificationCategory(identifier: impl Into<String>, actions: impl Into<Vec<NotificationAction>>) -> NotificationCategory {
     NotificationCategory { identifier: identifier.into(), actions: actions.into() }
@@ -168,7 +210,9 @@ pub struct NotificationResponse {
     pub action_identifier: Option<String>,
     /// What the user typed, if the button asks for that.
     pub user_text: Option<String>,
+    /// The address that the notification had.
     pub url: Option<String>,
+    /// What the notification had for the app.
     pub user_info: Vec<(String, String)>,
 }
 
@@ -183,6 +227,7 @@ pub struct NotificationResponse {
 #[derive(Clone, Copy, Debug)]
 pub struct UserNotificationCenter(());
 impl UserNotificationCenter {
+    /// The notifications of this app.
     pub fn current() -> Self {
         system::connect();
         UserNotificationCenter(())
@@ -195,9 +240,11 @@ impl UserNotificationCenter {
     pub async fn pending_requests(&self) -> Vec<String> {
         system::pending().await
     }
+    /// Takes back notifications that have not come yet, by their names.
     pub fn remove_pending_requests(&self, identifiers: &[&str]) {
         system::remove_pending(identifiers);
     }
+    /// Takes back all notifications that have not come yet.
     pub fn remove_all_pending_requests(&self) {
         system::remove_all_pending();
     }
@@ -317,6 +364,7 @@ mod system {
         Err(missing(WHAT))
     }
     pub fn remove_pending(_: &[&str]) {}
+    /// Takes back all notifications that have not come yet.
     pub fn remove_all_pending() {}
     pub fn remove_all_delivered() {}
     pub fn set_badge(_: u32) {}
@@ -451,10 +499,13 @@ mod ios {
     pub async fn pending() -> Vec<String> {
         with_checked_continuation(|done| {
             let answer = RcBlock::new(move |all: *mut NSArray<AnyObject>| {
-                // SAFETY: called with an array of requests.
-                let name = |r: Retained<AnyObject>| -> Retained<NSString> { unsafe { msg_send![&*r, identifier] } };
-                done.resume(unsafe { all.as_ref() }.map_or(Vec::new(), |all| all.iter().map(|r| name(r).to_string()).collect()));
+                // SAFETY: called with an array of requests, each of which has a name.
+                done.resume(unsafe {
+                    let name = |r: Retained<AnyObject>| -> Retained<NSString> { msg_send![&*r, identifier] };
+                    all.as_ref().map_or(Vec::new(), |all| all.iter().map(|r| name(r).to_string()).collect())
+                });
             });
+            // SAFETY: it copies the block, and calls it once, on any thread.
             unsafe { msg_send![&*center(), getPendingNotificationRequestsWithCompletionHandler: &*answer] }
         })
         .await
@@ -510,17 +561,21 @@ mod ios {
     );
     pub fn remove_pending(identifiers: &[&str]) {
         let names: Vec<_> = identifiers.iter().map(|i| text(i)).collect();
-        // SAFETY: a list of strings, and methods without arguments.
+        // SAFETY: takes a list of strings.
         unsafe { msg_send![&*center(), removePendingNotificationRequestsWithIdentifiers: &*NSArray::from_retained_slice(&names)] }
     }
+    /// Takes back all notifications that have not come yet.
     pub fn remove_all_pending() {
+        // SAFETY: a method without arguments.
         unsafe { msg_send![&*center(), removeAllPendingNotificationRequests] }
     }
     pub fn remove_all_delivered() {
+        // SAFETY: a method without arguments.
         unsafe { msg_send![&*center(), removeAllDeliveredNotifications] }
     }
     pub fn set_badge(count: u32) {
         let nothing = RcBlock::new(|_: *mut AnyObject| {});
+        // SAFETY: takes a number and a block, which it copies.
         unsafe { msg_send![&*center(), setBadgeCount: count as isize, withCompletionHandler: &*nothing] }
     }
     pub fn set_shows_in_foreground(shows: bool) {
@@ -573,6 +628,7 @@ mod ios {
                     _ => PermissionStatus::Limited,
                 });
             });
+            // SAFETY: it copies the block, and calls it once, on any thread.
             unsafe { msg_send![&*center(), getNotificationSettingsWithCompletionHandler: &*answer] }
         })
         .await
@@ -583,6 +639,7 @@ mod ios {
         const ALL: usize = 1 | 2 | 4;
         with_checked_continuation(|done| {
             let answer = RcBlock::new(move |_: Bool, _: *mut AnyObject| done.resume(()));
+            // SAFETY: it copies the block, and calls it once, on any thread.
             unsafe { msg_send![&*center(), requestAuthorizationWithOptions: ALL, completionHandler: &*answer] }
         })
         .await;

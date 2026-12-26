@@ -3,7 +3,7 @@
 use rustui::Snapshot;
 use rustui::prelude::*;
 use rustui::scene::DrawOp;
-use rustui::views_api::{Native, NativeEnv, NativeHandle, NativeView};
+use rustui::views::{Native, NativeEnv, NativeHandle, NativeView};
 use std::cell::RefCell;
 
 thread_local! {

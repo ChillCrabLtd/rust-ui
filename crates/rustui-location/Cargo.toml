@@ -4,6 +4,10 @@ description = "Where the device is, for RustUI apps."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["ui", "ios", "android", "swiftui"]
+categories = ["gui"]
 
 [dependencies]
 rustui.workspace = true
@@ -16,3 +20,6 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 [package.metadata.rustui]
 usage_descriptions = ["NSLocationWhenInUseUsageDescription"]
 permissions = ["android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"]
+
+[lints]
+workspace = true

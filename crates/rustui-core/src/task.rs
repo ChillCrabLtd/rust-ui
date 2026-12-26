@@ -161,6 +161,7 @@ impl Drop for Tied {
 pub fn sleep(duration: Duration) -> Sleep {
     Sleep { duration, until: None, thread: PhantomData }
 }
+/// What [`sleep`] returns.
 pub struct Sleep {
     duration: Duration,
     until: Option<f64>,

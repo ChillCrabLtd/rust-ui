@@ -6,6 +6,7 @@ use rustui::accessibility::AccessibilityTraits;
 use rustui::geometry::{Insets, Point, Rect, Size, Vec2};
 use rustui::host::{Host, NextFrame};
 use rustui::prelude::*;
+use rustui::scene::DrawOp;
 
 struct App {
     host: Host,
@@ -748,14 +749,26 @@ impl View for Typing {
         }
     }
 }
+/// Where the lowest piece of glass is drawn.
+fn lowest_glass(app: &mut App) -> Rect {
+    let (scene, _) = app.host.frame(app.time);
+    let shapes = scene.ops.iter().filter_map(|op| if let DrawOp::Glass(glass) = op { Some(&glass.shapes) } else { None }).flatten();
+    shapes.map(|s| s.transform.transform_rect_bbox(s.rect)).max_by(|a, b| a.y0.total_cmp(&b.y0)).unwrap()
+}
 #[test]
 fn a_bar_sits_on_the_keyboard() {
     let mut app = App::new(PHONE, Typing);
     assert!(app.has("Below") && !app.has("Done"));
     app.press("Name");
     app.host.set_keyboard_height(336.0);
+    // It comes up with the keyboard, and does not grow or move sideways.
+    app.wait(0.1);
+    let rising = lowest_glass(&mut app);
     app.settle();
     assert!(!app.has("Below"));
+    let there = lowest_glass(&mut app);
+    assert_eq!((rising.x0, rising.size()), (there.x0, there.size()));
+    assert!(rising.y0 > there.y0 && rising.y0 < 874.0, "{rising:?}");
     let (done, bottom) = (app.frame_of("Done"), app.frame_of("Bottom"));
     // As measured: 48 points high, right on the keyboard, and the page ends above it.
     assert_eq!((done.x0, done.y0, done.y1), (20.0, 874.0 - 336.0 - 48.0, 874.0 - 336.0));

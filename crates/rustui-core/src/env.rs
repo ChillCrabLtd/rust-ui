@@ -3,7 +3,7 @@
 use crate::accessibility::AccessibilitySettings;
 use crate::attributed::AttributeContainer;
 use crate::editing::{FocusLink, InputTraits};
-use crate::geometry::{Insets, Size};
+use crate::geometry::{Insets, Size, UnitPoint};
 use crate::resource::Locale;
 use crate::state::{Binding, Observed};
 use crate::style::*;
@@ -120,6 +120,11 @@ pub struct Env {
     /// For the next scroll view inside.
     pub(crate) content_margins: Insets,
     pub(crate) scroll_targets: Option<crate::views::ScrollTargetBehavior>,
+    pub(crate) scroll_anchor: Option<UnitPoint>,
+    /// Fingers do not scroll the scroll views inside, and these show no
+    /// indicators.
+    pub(crate) scroll_disabled: bool,
+    pub(crate) indicators_hidden: bool,
     pub(crate) scroll_position: Option<Rc<dyn crate::views::Position>>,
     pub(crate) scroll_goal: Option<Binding<crate::views::ScrollPosition>>,
     pub(crate) scroll_reader: Option<crate::views::ScrollViewProxy>,
@@ -209,6 +214,9 @@ impl Default for Env {
             tab_top: None,
             content_margins: Insets::ZERO,
             scroll_targets: None,
+            scroll_anchor: None,
+            scroll_disabled: false,
+            indicators_hidden: false,
             scroll_position: None,
             scroll_goal: None,
             scroll_reader: None,
@@ -439,6 +447,9 @@ impl PartialEq for Env {
             tab_top,
             content_margins,
             scroll_targets,
+            scroll_anchor,
+            scroll_disabled,
+            indicators_hidden,
             scroll_position,
             scroll_goal,
             scroll_reader,
@@ -497,6 +508,7 @@ impl PartialEq for Env {
                 (Some(a), Some(b)) => a.same(b),
                 (a, b) => a.is_none() && b.is_none(),
             }
+            && (scroll_anchor, scroll_disabled, indicators_hidden) == (&other.scroll_anchor, &other.scroll_disabled, &other.indicators_hidden)
             && (scroll_targets, scroll_ids, tinted, labels_hidden, content_transition, glass_id)
                 == (&other.scroll_targets, &other.scroll_ids, &other.tinted, &other.labels_hidden, &other.content_transition, &other.glass_id)
             && (toggle_style, label_style, progress_view_style) == (&other.toggle_style, &other.label_style, &other.progress_view_style)
@@ -546,7 +558,9 @@ impl PartialEq for Dismiss {
 /// Read it with `#[environment(Density)] density: f64`, and supply another with
 /// `.environment_value(Density, 0.8)`, or `.environment(Density, 0.8)` in `ui!`.
 pub trait EnvironmentKey: 'static {
+    /// The type of the value.
     type Value: Clone + PartialEq + 'static;
+    /// What views get if no view around them sets it.
     fn default_value() -> Self::Value;
 }
 macro_rules! settings {
@@ -591,12 +605,14 @@ pub struct HorizontalSizeClass;
 pub struct VerticalSizeClass;
 impl EnvironmentKey for HorizontalSizeClass {
     type Value = UserInterfaceSizeClass;
+    /// What views get if no view around them sets it.
     fn default_value() -> UserInterfaceSizeClass {
         UserInterfaceSizeClass::Compact
     }
 }
 impl EnvironmentKey for VerticalSizeClass {
     type Value = UserInterfaceSizeClass;
+    /// What views get if no view around them sets it.
     fn default_value() -> UserInterfaceSizeClass {
         UserInterfaceSizeClass::Regular
     }
@@ -604,7 +620,9 @@ impl EnvironmentKey for VerticalSizeClass {
 /// Both directions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SizeClasses {
+    /// Regular where there is room for columns.
     pub horizontal: UserInterfaceSizeClass,
+    /// Compact on a phone that is held sideways.
     pub vertical: UserInterfaceSizeClass,
 }
 impl Default for SizeClasses {
@@ -674,6 +692,7 @@ impl<C: 'static> MakeBody<C> {
 #[derive(Clone)]
 pub struct Dismiss(pub(crate) Option<Rc<dyn Fn()>>);
 impl Dismiss {
+    /// Closes the sheet or the page that this view is on. Does nothing elsewhere.
     pub fn call(&self) {
         if let Some(f) = &self.0 {
             f();

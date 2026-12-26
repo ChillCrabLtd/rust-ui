@@ -1,31 +1,38 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/*"]
-default-members = ["crates/*", "examples/*"]
+members = ["crates/*", "examples/*", "docs/check"]
+default-members = ["crates/*", "examples/*", "docs/check"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/ChillCrabLtd/rust-ui"
+# What the text engine needs. CONTRIBUTING.md says when this changes.
+rust-version = "1.96"
 
 [workspace.dependencies]
-rustui = { path = "crates/rustui" }
-rustui-core = { path = "crates/rustui-core" }
-rustui-macros = { path = "crates/rustui-macros" }
-rustui-render = { path = "crates/rustui-render" }
-rustui-shell = { path = "crates/rustui-shell" }
-rustui-web = { path = "crates/rustui-web" }
-rustui-authentication = { path = "crates/rustui-authentication" }
-rustui-camera = { path = "crates/rustui-camera" }
-rustui-location = { path = "crates/rustui-location" }
-rustui-map = { path = "crates/rustui-map" }
-rustui-video = { path = "crates/rustui-video" }
+rustui = { path = "crates/rustui", version = "0.1.0" }
+rustui-core = { path = "crates/rustui-core", version = "0.1.0" }
+rustui-macros = { path = "crates/rustui-macros", version = "0.1.0" }
+rustui-render = { path = "crates/rustui-render", version = "0.1.0" }
+rustui-shell = { path = "crates/rustui-shell", version = "0.1.0" }
+rustui-web = { path = "crates/rustui-web", version = "0.1.0" }
+rustui-authentication = { path = "crates/rustui-authentication", version = "0.1.0" }
+rustui-camera = { path = "crates/rustui-camera", version = "0.1.0" }
+rustui-location = { path = "crates/rustui-location", version = "0.1.0" }
+rustui-map = { path = "crates/rustui-map", version = "0.1.0" }
+rustui-video = { path = "crates/rustui-video", version = "0.1.0" }
 kurbo = "0.13.2"
 peniko = "0.6.1"
 parley = "0.14.0"
 vello_gpu = { version = "0.5.0", default-features = false, features = ["std", "text", "wgpu", "blurred_rounded_rect", "full_image_support", "gradient_sweep"] }
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl"] }
 winit = { version = "0.30.13", features = ["android-native-activity"] }
+
+# Every unsafe block says why it is sound.
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
 
 # Path processing is slow unoptimised, so dependencies are always optimised.
 [profile.dev.package."*"]

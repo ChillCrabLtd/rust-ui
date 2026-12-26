@@ -237,6 +237,21 @@ struct History {
     text: String,
 }
 
+impl History {
+    /// Forgets the oldest changes, as each keeps all of the text, which can be long.
+    fn shorten(&mut self) {
+        const STEPS: usize = 200;
+        const BYTES: usize = 4 << 20;
+        let mut bytes = 0;
+        let kept = self.undo.iter().rev().take(STEPS).take_while(|m| {
+            bytes += m.text.len();
+            bytes <= BYTES
+        });
+        let kept = kept.count().max(1);
+        self.undo.drain(..self.undo.len() - kept);
+    }
+}
+
 /// Keeps a field in step with a `#[focus_state]`.
 #[derive(Clone)]
 pub(crate) struct FocusLink {
@@ -455,6 +470,7 @@ impl Editor {
             let goes_on = h.last.is_some_and(|(k, at)| k == kind && kind != Change::Other && (kind == Change::Composing || at == range.end));
             if !goes_on {
                 h.undo.push(before);
+                h.shorten();
             }
             h.redo.clear();
             h.last = Some((kind, ends.1));

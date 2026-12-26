@@ -13,11 +13,12 @@ use std::rc::Rc;
 /// The size of a view and where it is.
 #[derive(Clone, Copy, Debug)]
 pub struct GeometryProxy {
+    /// The size of the view.
     pub size: Size,
-    /// How far system UI and bars intrude past the edges of a [`GeometryReader`].
+    /// How far system UI and bars intrude past the edges of a [`struct@GeometryReader`].
     /// Zero elsewhere.
     pub safe_area_insets: Insets,
-    /// The view's frame in the window. In a [`GeometryReader`] it does not
+    /// The view's frame in the window. In a [`struct@GeometryReader`] it does not
     /// follow scrolling, as that does not build the content again.
     pub frame: Rect,
 }
@@ -29,6 +30,7 @@ type Builder = Rc<dyn Fn(GeometryProxy, &mut BuildCx)>;
 pub struct GeometryReader {
     build: Builder,
 }
+/// In `ui!`: `GeometryReader { |g| Text("{g.size.width} points") }`.
 #[allow(non_snake_case)]
 pub fn GeometryReader<V: View>(content: impl Fn(GeometryProxy) -> V + 'static) -> GeometryReader {
     GeometryReader { build: Rc::new(move |g, cx| content(g).build(cx)) }
@@ -152,14 +154,17 @@ impl VisualEffect {
         turn: None,
     };
 
+    /// Draws it somewhere else.
     pub fn offset(mut self, x: impl Into<f64>, y: impl Into<f64>) -> Self {
         self.offset += Vec2::new(x.into(), y.into());
         self
     }
+    /// Draws it larger or smaller.
     pub fn scale_effect(mut self, scale: impl Into<f64>) -> Self {
         self.scale *= scale.into();
         self
     }
+    /// Turns it.
     pub fn rotation_effect(mut self, degrees: impl Into<f64>) -> Self {
         self.degrees += degrees.into();
         self
@@ -174,29 +179,36 @@ impl VisualEffect {
         self.turn = Some(Turn { degrees: degrees.into(), axis, anchor: self.anchor, anchor_z: 0.0, perspective: 1.0 });
         self
     }
+    /// 0 is not seen at all, and 1 as usual.
     pub fn opacity(mut self, opacity: impl Into<f64>) -> Self {
         self.opacity *= opacity.into();
         self
     }
+    /// Makes it unsharp.
     pub fn blur(mut self, radius: impl Into<f64>) -> Self {
         self.blur += radius.into();
         self
     }
+    /// Adds light.
     pub fn brightness(mut self, amount: impl Into<f64>) -> Self {
         self.brightness += amount.into();
         self
     }
+    /// 1 changes nothing, and 0 makes everything grey.
     pub fn contrast(mut self, amount: impl Into<f64>) -> Self {
         self.contrast *= amount.into();
         self
     }
+    /// 1 changes nothing, and 0 takes the colour away.
     pub fn saturation(mut self, amount: impl Into<f64>) -> Self {
         self.saturation *= amount.into();
         self
     }
+    /// 0 changes nothing, and 1 takes the colour away.
     pub fn grayscale(self, amount: impl Into<f64>) -> Self {
         self.saturation(1.0 - amount.into())
     }
+    /// Moves all colours along the colour circle.
     pub fn hue_rotation(mut self, degrees: impl Into<f64>) -> Self {
         self.hue += degrees.into();
         self

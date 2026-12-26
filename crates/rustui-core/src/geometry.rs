@@ -6,16 +6,20 @@ pub use kurbo::{Affine, BezPath, Insets, Point, Rect, Shape as KurboShape, Size,
 /// zero for its minimum and infinity for its maximum.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Proposal {
+    /// `None` if the parent leaves it open.
     pub width: Option<f64>,
+    /// `None` if the parent leaves it open.
     pub height: Option<f64>,
 }
 impl Proposal {
     pub const ZERO: Self = Self { width: Some(0.0), height: Some(0.0) };
     pub const INFINITY: Self = Self { width: Some(f64::INFINITY), height: Some(f64::INFINITY) };
     pub const UNSPECIFIED: Self = Self { width: None, height: None };
+    /// From a width and a height, each of which can be `None`.
     pub fn new(width: impl Into<Option<f64>>, height: impl Into<Option<f64>>) -> Self {
         Proposal { width: width.into(), height: height.into() }
     }
+    /// Exactly this much.
     pub fn exact(size: Size) -> Self {
         Proposal { width: Some(size.width), height: Some(size.height) }
     }
@@ -28,7 +32,12 @@ impl Proposal {
     }
 }
 
-/// Where views in a [`VStack`](crate::views::VStack) line up: a fraction of
+/// A length that a view can have. As in SwiftUI, others are ignored: they are
+/// mistakes, and lead to places that are nowhere.
+pub(crate) fn length(v: impl Into<f64>) -> Option<f64> {
+    Some(v.into()).filter(|v| v.is_finite() && *v >= 0.0)
+}
+/// Where views in a [`VStack`](struct@crate::views::VStack) line up: a fraction of
 /// their width, unless `.alignment_guide(..)` says something else.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HorizontalAlignment(pub(crate) f64, pub(crate) Option<std::any::TypeId>);
@@ -43,6 +52,7 @@ impl HorizontalAlignment {
     }
 }
 
+/// Where views in an [`HStack`](crate::views::HStack()) line up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VerticalAlignment {
     Top,
@@ -103,6 +113,7 @@ impl Edge {
     pub const HORIZONTAL: Self = Self(10);
     pub const VERTICAL: Self = Self(5);
     pub const ALL: Self = Self(15);
+    /// Whether these edges include all of the others.
     pub fn contains(self, other: Edge) -> bool {
         self.0 & other.0 == other.0
     }
@@ -121,35 +132,42 @@ impl std::ops::BitOr for Edge {
 /// What `.padding(..)` accepts: nothing, a length, edges, edges and a length,
 /// or explicit insets.
 pub trait IntoPadding {
+    /// The space at each side.
     fn into_insets(self) -> Insets;
 }
 const DEFAULT_PADDING: f64 = 16.0;
 impl IntoPadding for () {
+    /// The space at each side.
     fn into_insets(self) -> Insets {
         Insets::uniform(DEFAULT_PADDING)
     }
 }
 impl IntoPadding for f64 {
+    /// The space at each side.
     fn into_insets(self) -> Insets {
         Insets::uniform(self)
     }
 }
 impl IntoPadding for i32 {
+    /// The space at each side.
     fn into_insets(self) -> Insets {
         Insets::uniform(self.into())
     }
 }
 impl IntoPadding for Edge {
+    /// The space at each side.
     fn into_insets(self) -> Insets {
         self.insets(DEFAULT_PADDING)
     }
 }
 impl<N: Into<f64>> IntoPadding for (Edge, N) {
+    /// The space at each side.
     fn into_insets(self) -> Insets {
         self.0.insets(self.1.into())
     }
 }
 impl IntoPadding for Insets {
+    /// The space at each side.
     fn into_insets(self) -> Insets {
         self
     }
@@ -158,9 +176,11 @@ impl IntoPadding for Insets {
 /// Angles, as `f64` degrees.
 pub struct Angle;
 impl Angle {
+    /// `.degrees(90)` in `ui!`. Angles are in degrees everywhere.
     pub fn degrees(degrees: impl Into<f64>) -> f64 {
         degrees.into()
     }
+    /// `.radians(1.57)` in `ui!`, as degrees.
     pub fn radians(radians: impl Into<f64>) -> f64 {
         radians.into().to_degrees()
     }

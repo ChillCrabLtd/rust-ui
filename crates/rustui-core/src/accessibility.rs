@@ -43,12 +43,15 @@ traits! {
     IS_DISABLED = 17,
 }
 impl AccessibilityTraits {
+    /// Whether all of the other traits are among these.
     pub fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }
+    /// Adds traits.
     pub fn insert(&mut self, other: Self) {
         self.0 |= other.0;
     }
+    /// Takes traits away.
     pub fn remove(&mut self, other: Self) {
         self.0 &= !other.0;
     }
@@ -95,13 +98,19 @@ pub struct AccessibilityNode {
     pub frame: Rect,
     /// Where to touch it, when that is not in the middle.
     pub point: Option<Point>,
+    /// What VoiceOver says first.
     pub label: String,
+    /// Such as what a field contains, or how far a slider is.
     pub value: String,
+    /// What happens when it is used.
     pub hint: String,
+    /// What tests call it; nobody hears it.
     pub identifier: String,
+    /// What it is: a button, a header, chosen.
     pub traits: AccessibilityTraits,
     /// Whether what it opens and closes is open. The system says so itself.
     pub expanded: Option<bool>,
+    /// What is in it, if it is a container.
     pub children: Vec<AccessibilityNode>,
     /// The text field that this is.
     pub field: Option<Rc<Editor>>,
@@ -144,9 +153,11 @@ impl AccessibilityNode {
             priority: 0.0,
         }
     }
+    /// Whether VoiceOver stops at it, and not only at what is in it.
     pub fn is_element(&self) -> bool {
         self.container.is_none()
     }
+    /// Whether swiping up and down changes its value.
     pub fn is_adjustable(&self) -> bool {
         self.adjust.is_some()
     }
@@ -183,12 +194,14 @@ impl AccessibilityNode {
 /// Everything on screen as of one frame.
 #[derive(Clone)]
 pub struct AccessibilityTree {
+    /// The outermost ones, in the order in which they are read.
     pub nodes: Vec<AccessibilityNode>,
     /// Which screen this is. It changes with the tab, the page and what is
     /// presented, and not with what happens on them.
     pub screen: Id,
 }
 impl AccessibilityTree {
+    /// Visits every node, containers before what is in them.
     pub fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a AccessibilityNode)) {
         self.nodes.iter().for_each(|n| n.walk(f));
     }
@@ -198,6 +211,7 @@ impl AccessibilityTree {
         self.walk(&mut |n| out.extend(n.is_element().then_some(n)));
         out
     }
+    /// The node of a view, by its identity.
     pub fn node(&self, id: Id) -> Option<&AccessibilityNode> {
         self.find(|n| n.id == id)
     }
@@ -230,24 +244,30 @@ impl AccessibilityTree {
     }
 }
 /// One line for each node, indented like the tree.
+/// One line, without what is inside a container.
+impl std::fmt::Debug for AccessibilityNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.container {
+            Some(kind) => write!(f, "{kind:?} {:?}", self.label)?,
+            None => write!(f, "{:?} {:?}", self.label, self.traits)?,
+        }
+        for (name, text) in [("value", &self.value), ("hint", &self.hint), ("id", &self.identifier)] {
+            if !text.is_empty() {
+                write!(f, " {name}={text:?}")?;
+            }
+        }
+        for a in self.actions() {
+            write!(f, " action={a:?}")?;
+        }
+        let r = self.frame;
+        write!(f, " ({:.0},{:.0} {:.0}x{:.0})", r.x0, r.y0, r.width(), r.height())
+    }
+}
+/// A line for each element, those of a container further to the right.
 impl std::fmt::Debug for AccessibilityTree {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         fn line(n: &AccessibilityNode, depth: usize, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "{:depth$}", "", depth = depth * 2)?;
-            match n.container {
-                Some(kind) => write!(f, "{kind:?} {:?}", n.label)?,
-                None => write!(f, "{:?} {:?}", n.label, n.traits)?,
-            }
-            for (name, text) in [("value", &n.value), ("hint", &n.hint), ("id", &n.identifier)] {
-                if !text.is_empty() {
-                    write!(f, " {name}={text:?}")?;
-                }
-            }
-            for a in n.actions() {
-                write!(f, " action={a:?}")?;
-            }
-            let r = n.frame;
-            writeln!(f, " ({:.0},{:.0} {:.0}x{:.0})", r.x0, r.y0, r.width(), r.height())?;
+            writeln!(f, "{:depth$}{n:?}", "", depth = depth * 2)?;
             n.children.iter().try_for_each(|c| line(c, depth + 1, f))
         }
         self.nodes.iter().try_for_each(|n| line(n, 0, f))
@@ -257,10 +277,15 @@ impl std::fmt::Debug for AccessibilityTree {
 /// What the user has chosen in the system's settings, for [`Host`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AccessibilitySettings {
+    /// The text size.
     pub dynamic_type_size: DynamicTypeSize,
+    /// Fades instead of movement.
     pub reduce_motion: bool,
+    /// Glass and materials let nothing through.
     pub reduce_transparency: bool,
+    /// Stronger colours and lines around controls.
     pub increase_contrast: bool,
+    /// All text is a little bolder.
     pub bold_text: bool,
     /// Whether VoiceOver, or something else that goes from element to element,
     /// is running.
@@ -308,6 +333,7 @@ impl AccessibilityNotification {
     pub fn Announcement(text: impl Into<LocalizedStringResource>) -> Self {
         Self::Says(text.into())
     }
+    /// Says it now, if VoiceOver is running.
     pub fn post(self) {
         POSTED.with_borrow_mut(|p| p.push(self));
         state::request_repaint();

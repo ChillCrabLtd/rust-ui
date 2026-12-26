@@ -21,6 +21,7 @@ pub enum NetworkInterface {
 pub struct NetworkMonitor {
     /// True until the system says otherwise.
     pub is_connected: bool,
+    /// How it is connected.
     pub interface: NetworkInterface,
     /// Over cellular or a hotspot, which can cost the user money.
     pub is_expensive: bool,

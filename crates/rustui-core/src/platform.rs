@@ -138,14 +138,17 @@ impl From<crate::views::Image> for ShareItem {
 }
 /// One thing to share, or several.
 pub trait IntoShareItems {
+    /// All of them, in order.
     fn into_items(self) -> Vec<ShareItem>;
 }
 impl<T: Into<ShareItem>> IntoShareItems for T {
+    /// All of them, in order.
     fn into_items(self) -> Vec<ShareItem> {
         vec![self.into()]
     }
 }
 impl<T: Into<ShareItem>> IntoShareItems for Vec<T> {
+    /// All of them, in order.
     fn into_items(self) -> Vec<ShareItem> {
         self.into_iter().map(Into::into).collect()
     }
@@ -177,12 +180,15 @@ pub fn feedback(feedback: SensoryFeedback) {
 /// What to ask of which server, and what may answer instead of it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct UrlRequest {
+    /// The address.
     pub url: String,
+    /// Whether older data is good enough.
     pub cache_policy: CachePolicy,
     /// Such as "GET", which is the default, or "POST".
     pub method: String,
     /// Header fields, such as `("Authorization", "Bearer ..")`.
     pub headers: Vec<(String, String)>,
+    /// What is sent along.
     pub body: Option<Vec<u8>>,
     /// How long the server may be silent.
     pub timeout: Duration,
@@ -206,6 +212,7 @@ impl CachePolicy {
     pub const RETURN_CACHE_DATA_ELSE_LOAD: Self = Self::ReturnCacheDataElseLoad;
     pub const RETURN_CACHE_DATA_DONT_LOAD: Self = Self::ReturnCacheDataDontLoad;
 }
+/// Asks for what is at an address, without a body and with a timeout of 60 seconds.
 #[allow(non_snake_case)]
 pub fn UrlRequest(url: impl Into<String>) -> UrlRequest {
     UrlRequest {
@@ -218,14 +225,17 @@ pub fn UrlRequest(url: impl Into<String>) -> UrlRequest {
     }
 }
 impl UrlRequest {
+    /// Says whether data that was loaded before is good enough.
     pub fn cache_policy(mut self, policy: CachePolicy) -> Self {
         self.cache_policy = policy;
         self
     }
+    /// Adds a header field: `.header("Accept", "application/json")`.
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.push((name.into(), value.into()));
         self
     }
+    /// Such as `"POST"`.
     pub fn method(mut self, method: impl Into<String>) -> Self {
         self.method = method.into();
         self
@@ -236,6 +246,7 @@ impl UrlRequest {
         self.body = Some(body.into());
         self
     }
+    /// Gives up when the server is silent for this long.
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
@@ -248,6 +259,7 @@ pub struct UrlResponse {
     pub url: String,
     /// Such as 200, or 404 if there is nothing at the address.
     pub status_code: u16,
+    /// Header fields, as names and values.
     pub headers: Vec<(String, String)>,
 }
 impl UrlResponse {
@@ -263,10 +275,12 @@ impl UrlResponse {
 /// Why there was no answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UrlError {
+    /// What to tell apart in code.
     pub kind: UrlErrorKind,
     /// In the user's language.
     pub message: String,
 }
+/// Why there was no answer, as far as an app may want to know.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UrlErrorKind {
     BadUrl,
@@ -298,6 +312,7 @@ pub fn set_fetch(fetch: Fetch) {
 /// Loads data, like Swift's `URLSession`.
 pub struct UrlSession(());
 impl UrlSession {
+    /// The session that all of the app uses.
     pub fn shared() -> Self {
         UrlSession(())
     }

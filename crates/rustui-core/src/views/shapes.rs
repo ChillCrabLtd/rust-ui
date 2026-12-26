@@ -36,8 +36,10 @@ fills!(Color Color, LinearGradient Linear, RadialGradient Radial, AngularGradien
 pub struct Gradient {
     stops: Vec<GradientStop>,
 }
+/// A colour of a gradient, and where it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GradientStop {
+    /// The colour there.
     pub color: Color,
     /// From 0 to 1.
     pub location: f64,
@@ -173,18 +175,22 @@ pub fn StrokeStyle() -> StrokeStyle {
     StrokeStyle { width: 1.0, cap: LineCap::Butt, join: LineJoin::Miter, miter_limit: 10.0, dash: Vec::new(), dash_phase: 0.0 }
 }
 impl StrokeStyle {
+    /// How wide the line is.
     pub fn line_width(mut self, width: impl Into<f64>) -> Self {
         self.width = width.into();
         self
     }
+    /// What the ends of the line look like.
     pub fn line_cap(mut self, cap: LineCap) -> Self {
         self.cap = cap;
         self
     }
+    /// What the corners of the line look like.
     pub fn line_join(mut self, join: LineJoin) -> Self {
         self.join = join;
         self
     }
+    /// How long a sharp corner may get before it is cut off.
     pub fn miter_limit(mut self, limit: impl Into<f64>) -> Self {
         self.miter_limit = limit.into();
         self
@@ -231,6 +237,7 @@ stroke_width!(f64, f32, i32);
 /// Something whose numbers follow an animation when they change: a [`Shape`], or
 /// a view made with `#[animatable]`, whose body then runs for every frame.
 pub trait Animatable: Clone + 'static {
+    /// The numbers that an animation moves.
     fn animatable_data(&self) -> Vec<f64> {
         Vec::new()
     }
@@ -300,6 +307,7 @@ impl<T: AnimatableValue> AnimatableValue for Vec<T> {
 /// }
 /// ```
 pub trait Shape: Animatable {
+    /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath;
     /// The size the shape takes for a proposal; all of it by default.
     fn size_that_fits(&self, proposal: Proposal) -> Size {
@@ -319,6 +327,7 @@ pub trait Shape: Animatable {
         None
     }
 
+    /// Fills the shape with a colour, a gradient or a material.
     fn fill(self, fill: impl Into<Fill>) -> ShapeView<Self> {
         ShapeView { shape: self, fill: Some(fill.into()), stroke: None }
     }
@@ -335,6 +344,7 @@ pub trait Shape: Animatable {
     fn trim(self, from: impl Into<f64>, to: impl Into<f64>) -> Trimmed<Self> {
         Trimmed { shape: self, from: from.into(), to: to.into() }
     }
+    /// The same shape, smaller by this much on all sides.
     fn inset(self, by: impl Into<f64>) -> Inset<Self> {
         Inset { shape: self, by: by.into() }
     }
@@ -351,8 +361,10 @@ impl<S: Shape> View for S {
     }
 }
 
+/// A shape that fills its frame.
 #[derive(Clone, Copy)]
 pub struct Rectangle {}
+/// See [`struct@Rectangle`].
 #[allow(non_snake_case)]
 pub fn Rectangle() -> Rectangle {
     Rectangle {}
@@ -362,6 +374,7 @@ impl Shape for Rectangle {
     fn mirrors(&self) -> bool {
         false
     }
+    /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath {
         rect.to_path(0.1)
     }
@@ -375,6 +388,7 @@ impl Shape for Rectangle {
 pub struct RoundedRectangle {
     radius: f64,
 }
+/// In `ui!`: `RoundedRectangle(cornerRadius: 12)`.
 #[allow(non_snake_case)]
 pub fn RoundedRectangle(corner_radius: impl Into<f64>) -> RoundedRectangle {
     RoundedRectangle { radius: corner_radius.into() }
@@ -385,6 +399,7 @@ impl RoundedRectangle {
     }
 }
 impl Animatable for RoundedRectangle {
+    /// The numbers that an animation moves.
     fn animatable_data(&self) -> Vec<f64> {
         vec![self.radius]
     }
@@ -396,6 +411,7 @@ impl Shape for RoundedRectangle {
     fn mirrors(&self) -> bool {
         false
     }
+    /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath {
         smooth_rect(rect, [self.radius; 4])
     }
@@ -420,24 +436,29 @@ pub fn UnevenRoundedRectangle() -> UnevenRoundedRectangle {
     UnevenRoundedRectangle { radii: [0.0; 4] }
 }
 impl UnevenRoundedRectangle {
+    /// The corner where text starts.
     pub fn top_leading_radius(mut self, radius: impl Into<f64>) -> Self {
         self.radii[0] = radius.into();
         self
     }
+    /// The corner at the end of the first line.
     pub fn top_trailing_radius(mut self, radius: impl Into<f64>) -> Self {
         self.radii[1] = radius.into();
         self
     }
+    /// The corner at the end of the last line.
     pub fn bottom_trailing_radius(mut self, radius: impl Into<f64>) -> Self {
         self.radii[2] = radius.into();
         self
     }
+    /// The corner where the last line starts.
     pub fn bottom_leading_radius(mut self, radius: impl Into<f64>) -> Self {
         self.radii[3] = radius.into();
         self
     }
 }
 impl Animatable for UnevenRoundedRectangle {
+    /// The numbers that an animation moves.
     fn animatable_data(&self) -> Vec<f64> {
         self.radii.to_vec()
     }
@@ -446,6 +467,7 @@ impl Animatable for UnevenRoundedRectangle {
     }
 }
 impl Shape for UnevenRoundedRectangle {
+    /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath {
         smooth_rect(rect, self.radii)
     }
@@ -487,8 +509,10 @@ pub(crate) fn smooth_rect(r: Rect, radii: [f64; 4]) -> BezPath {
     path
 }
 
+/// As large as fits into its frame.
 #[derive(Clone, Copy)]
 pub struct Circle {}
+/// See [`struct@Circle`].
 #[allow(non_snake_case)]
 pub fn Circle() -> Circle {
     Circle {}
@@ -498,6 +522,7 @@ impl Shape for Circle {
     fn mirrors(&self) -> bool {
         false
     }
+    /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath {
         let radius = rect.width().min(rect.height()) / 2.0;
         // Starts at three o'clock, like SwiftUI, which matters for `trim`.
@@ -513,8 +538,10 @@ impl Shape for Circle {
     }
 }
 
+/// A rectangle whose short sides are half circles.
 #[derive(Clone, Copy)]
 pub struct Capsule {}
+/// See [`struct@Capsule`].
 #[allow(non_snake_case)]
 pub fn Capsule() -> Capsule {
     Capsule {}
@@ -527,13 +554,16 @@ impl Shape for Capsule {
     fn corner(&self, size: Size) -> Option<f64> {
         Some(size.width.min(size.height) / 2.0)
     }
+    /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath {
         rect.to_rounded_rect(rect.width().min(rect.height()) / 2.0).to_path(0.05)
     }
 }
 
+/// A circle that is stretched to its frame.
 #[derive(Clone, Copy)]
 pub struct Ellipse {}
+/// See [`struct@Ellipse`].
 #[allow(non_snake_case)]
 pub fn Ellipse() -> Ellipse {
     Ellipse {}
@@ -543,6 +573,7 @@ impl Shape for Ellipse {
     fn mirrors(&self) -> bool {
         false
     }
+    /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath {
         kurbo::Ellipse::from_rect(rect).to_path(0.05)
     }
@@ -553,17 +584,20 @@ impl Shape for Ellipse {
 pub struct Path {
     draw: Rc<dyn Fn(Rect) -> BezPath>,
 }
+/// A shape from a function that draws its outline into a rectangle.
 #[allow(non_snake_case)]
 pub fn Path(draw: impl Fn(Rect) -> BezPath + 'static) -> Path {
     Path { draw: Rc::new(draw) }
 }
 impl Animatable for Path {}
 impl Shape for Path {
+    /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath {
         (self.draw)(rect)
     }
 }
 
+/// A part of a shape's outline, made by `.trim(..)`.
 #[derive(Clone)]
 pub struct Trimmed<S> {
     shape: S,
@@ -574,6 +608,7 @@ impl<S: Shape> Shape for Trimmed<S> {
     fn mirrors(&self) -> bool {
         self.shape.mirrors()
     }
+    /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath {
         trim_path(&self.shape.path(rect), self.from, self.to)
     }
@@ -582,6 +617,7 @@ impl<S: Shape> Shape for Trimmed<S> {
     }
 }
 impl<S: Shape> Animatable for Trimmed<S> {
+    /// The numbers that an animation moves.
     fn animatable_data(&self) -> Vec<f64> {
         [&[self.from, self.to][..], &self.shape.animatable_data()].concat()
     }
@@ -597,6 +633,7 @@ pub struct Inset<S> {
     by: f64,
 }
 impl<S: Shape> Shape for Inset<S> {
+    /// The outline inside a rectangle.
     fn path(&self, rect: Rect) -> BezPath {
         self.shape.inset_path(rect, self.by)
     }
@@ -608,6 +645,7 @@ impl<S: Shape> Shape for Inset<S> {
     }
 }
 impl<S: Shape> Animatable for Inset<S> {
+    /// The numbers that an animation moves.
     fn animatable_data(&self) -> Vec<f64> {
         [&[self.by][..], &self.shape.animatable_data()].concat()
     }
@@ -721,6 +759,8 @@ pub struct LinearGradient {
     start: UnitPoint,
     end: UnitPoint,
 }
+/// In `ui!`: `LinearGradient(colors: [.pink, .purple], startPoint: .leading, endPoint:
+/// .trailing)`.
 #[allow(non_snake_case)]
 pub fn LinearGradient(colors: impl Into<Gradient>, start_point: UnitPoint, end_point: UnitPoint) -> LinearGradient {
     LinearGradient { colors: colors.into(), start: start_point, end: end_point }
@@ -733,6 +773,8 @@ pub struct RadialGradient {
     start_radius: f64,
     end_radius: f64,
 }
+/// In `ui!`: `RadialGradient(colors: [.white, .blue], center: .center, startRadius: 0,
+/// endRadius: 100)`.
 #[allow(non_snake_case)]
 pub fn RadialGradient(colors: impl Into<Gradient>, center: UnitPoint, start_radius: impl Into<f64>, end_radius: impl Into<f64>) -> RadialGradient {
     RadialGradient { colors: colors.into(), center, start_radius: start_radius.into(), end_radius: end_radius.into() }
@@ -757,6 +799,7 @@ impl AngularGradient {
         self.start_angle = degrees.into();
         self
     }
+    /// Where the last colour is, in degrees.
     pub fn end_angle(mut self, degrees: impl Into<f64>) -> Self {
         self.end_angle = degrees.into();
         self

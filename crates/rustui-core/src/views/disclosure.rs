@@ -22,6 +22,7 @@ pub struct DisclosureGroup<L, C> {
     content: C,
     expanded: Option<Binding<bool>>,
 }
+/// In `ui!`: `DisclosureGroup("More") { .. }`.
 #[allow(non_snake_case)]
 pub fn DisclosureGroup<C: View>(label: impl IntoLabel, content: C) -> DisclosureGroup<impl View, C> {
     DisclosureGroup { label: label.into_label(), content, expanded: None }
@@ -87,7 +88,7 @@ component!([L: View] Title<L>, |this, cx| {
     }
 });
 
-/// A tree: every item with children is a [`DisclosureGroup`]. In `ui!`:
+/// A tree: every item with children is a [`struct@DisclosureGroup`]. In `ui!`:
 /// `OutlineGroup(files, children: |f| f.children.clone()) { |f| Text(f.name) }`.
 #[allow(clippy::type_complexity)]
 pub struct OutlineGroup<T> {

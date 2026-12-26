@@ -22,6 +22,8 @@ type Draw = Rc<dyn Fn(&mut GraphicsContext, Size)>;
 pub struct Canvas {
     draw: Draw,
 }
+/// Draws with code: `Canvas { |cx, size| cx.fill(Rect::from_origin_size(Point::ZERO,
+/// size), Color::RED) }`.
 #[allow(non_snake_case)]
 pub fn Canvas(draw: impl Fn(&mut GraphicsContext, Size) + 'static) -> Canvas {
     Canvas { draw: Rc::new(draw) }
@@ -43,12 +45,13 @@ impl Element for CanvasEl {
     }
 }
 
-/// What a [`Canvas`] draws with. Everything is in the canvas's own points.
+/// What a [`struct@Canvas`] draws with. Everything is in the canvas's own points.
 pub struct GraphicsContext<'a, 'b> {
     cx: &'a mut PaintCx<'b>,
     env: &'a Rc<Env>,
     /// For what is drawn from now on.
     pub opacity: f64,
+    /// How new colours mix with those that are there.
     pub blend_mode: BlendMode,
 }
 impl GraphicsContext<'_, '_> {
@@ -67,13 +70,15 @@ impl GraphicsContext<'_, '_> {
             mode => self.cx.group(Effect::Blend(mode.resolve()), faded),
         }
     }
-    pub fn fill(&mut self, path: BezPath, with: impl Into<Fill>) {
-        let paint = Paint::new(&with.into(), self.env.scheme);
+    /// Fills a path, or a shape such as a [`Rect`]: `cx.fill(rect, Color::RED)`.
+    pub fn fill(&mut self, path: impl KurboShape, with: impl Into<Fill>) {
+        let (path, paint) = (path.into_path(0.1), Paint::new(&with.into(), self.env.scheme));
         let bounds = path.bounding_box();
         self.with(|cx| paint.fill(cx, path, bounds, &[]));
     }
-    /// `style` is the width of the line, or a [`StrokeStyle`].
-    pub fn stroke(&mut self, path: BezPath, with: impl Into<Fill>, style: impl Into<StrokeStyle>) {
+    /// `style` is the width of the line, or a [`struct@StrokeStyle`].
+    pub fn stroke(&mut self, path: impl KurboShape, with: impl Into<Fill>, style: impl Into<StrokeStyle>) {
+        let path = path.into_path(0.1);
         let (paint, style) = (Paint::new(&with.into(), self.env.scheme), style.into());
         let brush = paint.brush(path.bounding_box(), &[]);
         self.with(|cx| cx.stroke_styled(path, style.stroke(), brush));
@@ -105,12 +110,15 @@ impl GraphicsContext<'_, '_> {
             cx.size = outer;
         });
     }
+    /// Moves the origin for what is drawn from now on.
     pub fn translate_by(&mut self, x: impl Into<f64>, y: impl Into<f64>) {
         self.cx.transform *= Affine::translate((x.into(), y.into()));
     }
+    /// Scales what is drawn from now on.
     pub fn scale_by(&mut self, x: impl Into<f64>, y: impl Into<f64>) {
         self.cx.transform *= Affine::scale_non_uniform(x.into(), y.into());
     }
+    /// Turns what is drawn from now on around the origin.
     pub fn rotate(&mut self, degrees: impl Into<f64>) {
         self.cx.transform *= Affine::rotate(degrees.into().to_radians());
     }

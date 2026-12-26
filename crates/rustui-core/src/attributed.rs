@@ -35,9 +35,12 @@ impl LinePattern {
 /// A line under or through text. Without a colour it has that of the text.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LineStyle {
+    /// Solid, dotted or dashed.
     pub pattern: LinePattern,
+    /// That of the text if there is none.
     pub color: Option<Color>,
 }
+/// A line under or through text: `LineStyle(pattern: .dot, color: .red)`.
 #[allow(non_snake_case)]
 pub fn LineStyle(pattern: LinePattern, color: impl Into<Option<Color>>) -> LineStyle {
     LineStyle { pattern, color: color.into() }
@@ -50,26 +53,37 @@ impl LineStyle {
 /// says that shows the text.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AttributeContainer {
+    /// The font.
     pub font: Option<Font>,
+    /// How bold it is.
     pub font_weight: Option<FontWeight>,
+    /// Whether it is slanted.
     pub italic: Option<bool>,
+    /// Such as with serifs.
     pub font_design: Option<FontDesign>,
+    /// Narrow or wide letters.
     pub font_width: Option<FontWidth>,
+    /// Whether all digits are as wide.
     pub monospaced_digit: Option<bool>,
+    /// The colour of the text.
     pub foreground_color: Option<Color>,
+    /// The colour behind the text.
     pub background_color: Option<Color>,
     /// `Some(None)` takes away the line of the view around it.
     pub underline_style: Option<Option<LineStyle>>,
+    /// A line through the text. `Some(None)` is no line, whatever is around it.
     pub strikethrough_style: Option<Option<LineStyle>>,
     /// Space added after every character.
     pub kerning: Option<f64>,
     /// The same, and keeps letters apart that would be joined, such as f and i.
     pub tracking: Option<f64>,
+    /// How far it is raised, in points.
     pub baseline_offset: Option<f64>,
     /// Opened with the `OpenUrlAction` of the environment.
     pub link: Option<Rc<str>>,
 }
 impl AttributeContainer {
+    /// Without any attributes.
     pub fn new() -> Self {
         Self::default()
     }
@@ -119,6 +133,7 @@ pub struct AttributedString {
     /// Where each part ends, and how it looks.
     runs: Vec<(usize, AttributeContainer)>,
 }
+/// Text in one piece, without attributes.
 #[allow(non_snake_case)]
 pub fn AttributedString(text: impl Into<String>) -> AttributedString {
     let mut out = AttributedString::default();
@@ -131,9 +146,11 @@ impl AttributedString {
     pub fn markdown(source: &str) -> Self {
         parse(source)
     }
+    /// The characters alone.
     pub fn text(&self) -> &str {
         &self.text
     }
+    /// Adds text to the end.
     pub fn push(&mut self, text: &str, attributes: AttributeContainer) {
         self.text.push_str(text);
         match self.runs.last_mut() {
