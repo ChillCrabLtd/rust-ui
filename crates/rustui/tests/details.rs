@@ -582,3 +582,61 @@ fn keys_reach_buttons_in_the_rows_of_a_form() {
     assert!(app.shows("1"));
     assert_eq!(app.host.keyboard_shortcuts(), [("s".into(), "Key, Save".to_string())]);
 }
+
+// Tints and labels
+
+#[test]
+fn the_tint_is_that_of_the_place_where_it_is_drawn() {
+    let mut app = TestApp::on(small((200.0, 300.0)), || {
+        ui! {
+            VStack(spacing: 0) {
+                Rectangle().fill(.tint).frame(width: 10, height: 10)
+                VStack(spacing: 0) {
+                    Text("a").foregroundStyle(.tint)
+                    Button("b") {}.foregroundStyle(.tint)
+                    Color.clear.frame(width: 10, height: 10).background(.tint.opacity(0.5))
+                }
+                .tint(.red)
+                Text("c").tint(.green).foregroundStyle(.tint)
+                // A tint of itself changes nothing.
+                Text("d").foregroundStyle(.tint).tint(.tint).tint(.orange)
+            }
+        }
+    });
+    let mut found = Vec::new();
+    for op in ops(&mut app) {
+        match op {
+            DrawOp::Glyphs { color, .. } | DrawOp::FillRect { color, .. } if color[3] > 0.0 => found.push(color),
+            DrawOp::Fill { brush: Brush::Solid(c), .. } => found.push(c.components),
+            _ => {}
+        }
+    }
+    let half = Color::RED.opacity(0.5);
+    let expected = [Color::BLUE, Color::RED, Color::RED, half, Color::GREEN, Color::ORANGE];
+    // The page comes first.
+    assert_eq!(found[1..], expected.map(|c| c.resolve(ColorScheme::Light)));
+}
+
+#[test]
+fn a_view_can_be_the_icon_of_a_label() {
+    let label = || ui! { Label { Text("Title") } icon: { Color.red.frame(width: 30, height: 30) } };
+    let title = |app: &mut TestApp| app.find("Title").expect("there is no title").frame;
+    let mut app = TestApp::on(small((200.0, 100.0)), label);
+    let (icon, text) = (filled(&mut app, Color::RED)[0], title(&mut app));
+    assert_eq!(text.x0 - icon.x1, 8.0);
+    // In a list icons share a column, and do not make rows higher.
+    let mut app = TestApp::on(small((440.0, 400.0)), move || ui! { List { label(); Text("Row") } });
+    let icon = filled(&mut app, Color::RED)[0];
+    assert_eq!((icon.center().x, icon.center().y), (52.0, 35.0 + 27.0));
+    let mut app = TestApp::on(small((200.0, 100.0)), move || ui! { label().labelStyle(.titleOnly) });
+    assert!(filled(&mut app, Color::RED).is_empty());
+}
+
+#[test]
+fn a_slider_goes_from_0_to_1_unless_it_is_told() {
+    let value = rustui::state::State::new(0.5);
+    let mut app = TestApp::on(small((300.0, 100.0)), move || ui! { Slider(value: value) { Text("Volume") } });
+    assert_eq!(app.find("Volume").unwrap().value, "50%");
+    app.drag(Point::new(150.0, 50.0), Point::new(299.0, 50.0));
+    assert_eq!(value.get(), 1.0);
+}

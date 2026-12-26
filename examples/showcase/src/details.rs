@@ -262,6 +262,60 @@ impl View for InFront {
     }
 }
 
+/// Icons that move for a moment or for as long as something goes on, in the tint
+/// that is chosen for all of the page.
+#[view]
+pub struct MovingIcons {
+    #[state(2)]
+    likes: i32,
+    #[state(0)]
+    saved: i32,
+    #[state(false)]
+    listening: bool,
+    #[state(false)]
+    working: bool,
+    #[state(0)]
+    tint: i32,
+    #[state(0.6)]
+    volume: f64,
+}
+
+impl View for MovingIcons {
+    fn body(self) -> impl View {
+        let tint = [Color::BLUE, Color::PINK, Color::INDIGO][self.tint.get() as usize];
+        ui! {
+            List {
+                Section("Once", footer: "Tap quickly: every tap has its turn.") {
+                    Button { self.likes += 1 } label: {
+                        LabeledContent("Likes") {
+                            HStack { Text("{self.likes}"); Image(systemName: "heart.fill").foregroundStyle(.tint).symbolEffect(.bounce, value: self.likes.get()) }
+                        }
+                    }
+                    Button { self.saved += 1 } label: {
+                        LabeledContent("Saved") {
+                            HStack { Text("{self.saved}"); Image(systemName: "bookmark.fill").foregroundStyle(.tint).symbolEffect(.bounce.down, value: self.saved.get()) }
+                        }
+                    }
+                }
+                Section("On and on", footer: "They come to rest by themselves when you switch them off.") {
+                    Toggle(isOn: $listening) { Label("Listening", systemImage: "mic.fill").symbolEffect(.pulse, isActive: self.listening.get()) }
+                    Toggle(isOn: $working) { Label("Working", systemImage: "gearshape.fill").symbolEffect(.rotate, isActive: self.working.get()) }
+                }
+                Section("The tint", footer: "Whatever is drawn in the tint follows it.") {
+                    Picker("Tint", selection: $tint) { Text("Blue").tag(0); Text("Pink").tag(1); Text("Indigo").tag(2) }
+                        .pickerStyle(.segmented).controlSize(.large)
+                    Label { Text("A view as an icon") } icon: { Circle().fill(.tint).frame(width: 24, height: 24) }
+                    Slider(value: $volume) { Text("Volume") }
+                }
+            }
+            .buttonStyle(.plain)
+            .tint(tint)
+            .navigationTitle("Icons that move")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
 // Bars
 
 /// A second line under the title, a menu that the title opens, and a coloured bar.

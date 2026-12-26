@@ -312,6 +312,8 @@ pub struct GlassLayer {
     /// A darker capsule that marks a selection, in the first shape's
     /// coordinates, and how visible it is.
     pub mark: Option<(Rect, f32)>,
+    /// Sheets let as much through as small pieces of glass.
+    pub sheet: bool,
     pub opacity: f32,
 }
 impl GlassLayer {

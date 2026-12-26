@@ -37,7 +37,8 @@ struct LayerUniform {
     /// Centre and half size of the selection mark.
     mark: [f32; 4],
     mark_opacity: f32,
-    unused: [f32; 3],
+    sheet: f32,
+    unused: [f32; 2],
     shapes: [ShapeUniform; GlassLayer::MAX_SHAPES],
 }
 
@@ -591,6 +592,7 @@ fn uniform(p: &Placed, area: Rect, size: (u32, u32), scale: f64) -> LayerUniform
             u.count = shapes.len() as f32;
             u.look = [l.blend as f32, l.clarity, l.refraction, l.shadow];
             u.more = [p.opacity * l.opacity, l.tone as u8 as f32, sharpness(l), l.light];
+            u.sheet = f32::from(u8::from(l.sheet));
             if let (Some((r, opacity)), Some(s)) = (l.mark, shapes.first()) {
                 let c = r.center() - s.rect.center();
                 u.mark = [c.x as f32, c.y as f32, r.width() as f32 / 2.0, r.height() as f32 / 2.0];

@@ -13,7 +13,7 @@ use crate::resource::{self, ImageResource, Loaded};
 use crate::scene::{DrawOp, Effect};
 use crate::style::{Color, ColorScheme, Font, FontWeight, LayoutDirection};
 use crate::symbol_metrics::{SymbolSize, symbol_size};
-use crate::view::{AnyView, IntoLabel, View, primitive};
+use crate::view::{AnyView, Either, IntoLabel, View, primitive};
 use kurbo::{Cap, Join, Stroke, StrokeOpts};
 use peniko::Brush;
 use std::cell::RefCell;
@@ -390,8 +390,9 @@ impl ImageScale {
     }
 }
 primitive!([] Image, |this, cx| {
-    let el = this.element(&cx.env);
-    cx.out.push(Node::shared(cx.id, el, vec![]));
+    let is_symbol = matches!(this.source, Source::Symbol(_));
+    let node = Node::shared(cx.id, this.element(&cx.env), vec![]);
+    cx.out.push(if is_symbol { super::moving(node, cx) } else { node });
 });
 
 struct ArtEl {
@@ -725,18 +726,35 @@ impl LabelStyle {
 /// `Label("Crab", image: .crab)` with an icon of the app.
 #[allow(non_snake_case)]
 pub fn Label(title: impl IntoLabel, icon: impl Into<Symbol>) -> impl View {
-    LabelView { title: title.into_label(), icon: icon.into() }
+    LabelView { title: title.into_label(), icon: LabelIcon::Symbol(icon.into()) }
+}
+/// A [`Label`] with a view as its icon. In `ui!`: `Label { Text("Crab") } icon: {
+/// Circle().fill(.red).frame(width: 20, height: 20) }`.
+#[allow(non_snake_case)]
+pub fn LabelViews(title: impl View, icon: impl View) -> impl View {
+    LabelView { title, icon: LabelIcon::View(AnyView::new(icon)) }
+}
+#[derive(Clone)]
+enum LabelIcon {
+    Symbol(Symbol),
+    View(AnyView),
 }
 #[derive(Clone)]
 struct LabelView<T> {
     title: T,
-    icon: Symbol,
+    icon: LabelIcon,
 }
 primitive!([T: View] LabelView<T>, |this, cx| {
     use super::{Frame, HStack, VStack};
     // The title says it all.
-    let name = this.icon.clone();
-    let icon = Image::symbol(this.icon).accessibility_hidden(true);
+    let (icon, in_swipe) = match this.icon {
+        LabelIcon::Symbol(name) => {
+            let filled = Image::symbol(filled(&name));
+            (Either::Left(Image::symbol(name)), Either::Left(filled))
+        }
+        LabelIcon::View(view) => (Either::Right(view.clone()), Either::Right(view)),
+    };
+    let icon = icon.accessibility_hidden(true);
     let style = cx.env.label_style.clone();
     match (&cx.env.rows, style) {
         (_, LabelStyle::Custom(make)) => make.0(LabelStyleConfiguration { title: AnyView::new(this.title), icon: AnyView::new(icon) }).build(cx),
@@ -747,7 +765,7 @@ primitive!([T: View] LabelView<T>, |this, cx| {
             let title = this.title.font(Font::CAPTION.weight(FontWeight::MEDIUM)).line_limit(1);
             VStack((icon.font(Font::system(17)).frame(Frame::new().height(24)), title)).spacing(4.0).build(cx);
         }
-        (Rows::Swipe(_), _) => super::rows::swipe_label(Image::symbol(filled(&name)), this.title, cx),
+        (Rows::Swipe(_), _) => super::rows::swipe_label(in_swipe, this.title, cx),
         (_, LabelStyle::IconOnly) => icon.overlay(super::ZStack(this.title).element(Unseen)).build(cx),
         (_, LabelStyle::Automatic) if cx.env.in_bar => {
             // Alone on its glass, an icon makes a circle.

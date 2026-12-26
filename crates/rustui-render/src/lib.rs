@@ -153,10 +153,12 @@ impl Renderer {
         let mut waiting: Vec<Placed> = Vec::new();
         // Whether something is in the picture that is not in `below`.
         let mut drawn = !first;
+        // The area in which `below` has all of the picture so far, in pixels.
+        let mut whole = Rect::ZERO;
         below.begin(&open, scale);
-        // Puts everything so far in the picture.
+        // Puts everything so far in the picture. `below` starts again with this area of it.
         macro_rules! draw_below {
-            () => {
+            ($whole:expr) => {
                 if !waiting.is_empty() {
                     self.flush(encoder, picture, &mut first, &below, &waiting);
                     waiting.clear();
@@ -165,14 +167,15 @@ impl Renderer {
                 below.end(&open);
                 self.flush(encoder, picture, &mut first, &below, &[]);
                 drawn = true;
+                whole = $whole;
             };
         }
-        for op in ops {
+        for (i, op) in ops.iter().enumerate() {
             let clip = open.last().map_or(window, |o| o.clip);
             let pane = match op {
                 DrawOp::Glass(layer) => Pane::Glass(layer),
                 DrawOp::Lens { lens, content } => {
-                    draw_below!();
+                    draw_below!(Rect::ZERO);
                     let opacity = open.last().map_or(1.0, |o| o.opacity);
                     self.draw_lens(encoder, picture, (lens, clip, opacity), content, scale);
                     below.begin(&open, scale);
@@ -182,7 +185,7 @@ impl Renderer {
                     let seen = bounds(op).intersect(clip);
                     let area = pixels(seen, scale).intersect(self.pixels());
                     if seen.area() > 0.0 && area.area() > 0.0 {
-                        draw_below!();
+                        draw_below!(Rect::ZERO);
                         below.begin(&open, scale);
                         let sheet = self.sheet(encoder, area);
                         self.glass.material(encoder, picture, *material, area, &self.sheets[sheet].view);
@@ -194,7 +197,7 @@ impl Renderer {
                 DrawOp::Native { .. } => {
                     let area = pixels(bounds(op).intersect(clip), scale).intersect(self.pixels());
                     if area.area() > 0.0 {
-                        draw_below!();
+                        draw_below!(Rect::ZERO);
                         below.begin(&open, scale);
                         self.cut_out(encoder, picture, op, &open, area, scale);
                     }
@@ -204,16 +207,20 @@ impl Renderer {
                     let resolved = self.resolve(encoder, op, scale);
                     let op = resolved.as_ref().unwrap_or(op);
                     if matches!(effect, Effect::Blend(_)) && (drawn || !waiting.is_empty()) {
-                        // Blending needs what is behind in the same scene.
-                        draw_below!();
-                        below.begin(&[], scale);
                         let area = pixels(bounds(op).intersect(clip), scale).intersect(self.pixels());
-                        if area.area() > 0.0 {
-                            let sheet = self.sheet(encoder, area);
-                            self.glass.change(encoder, picture, &Change::Keep, area, &self.sheets[sheet].view);
-                            below.fill_from_sheet(&area.to_path(0.1), Affine::IDENTITY, sheet);
+                        let is_ready = waiting.is_empty() && whole.union(area) == whole;
+                        if area.area() > 0.0 && !is_ready {
+                            // Blending needs what is behind in the same scene, and
+                            // so does all that blends until there is glass again.
+                            let later = ops[i..].iter().take_while(|op| !is_pane(op)).filter(|op| matches!(op, DrawOp::Group { effect: Effect::Blend(_), .. }));
+                            let all = later.map(|op| pixels(bounds(op).intersect(window), scale)).fold(area, |a, b| a.union(b));
+                            draw_below!(all.intersect(self.pixels()));
+                            below.begin(&[], scale);
+                            let sheet = self.sheet(encoder, whole);
+                            self.glass.change(encoder, picture, &Change::Keep, whole, &self.sheets[sheet].view);
+                            below.fill_from_sheet(&whole.to_path(0.1), Affine::IDENTITY, sheet);
+                            open.iter().for_each(|o| below.push(o.op, scale));
                         }
-                        open.iter().for_each(|o| below.push(o.op, scale));
                     }
                     let canvas = if waiting.is_empty() { &mut below } else { &mut above };
                     canvas.draw(op, scale, clip, &mut self.resources, &self.images);
@@ -254,6 +261,7 @@ impl Renderer {
                 drawn = true;
                 std::mem::swap(&mut below, &mut above);
             }
+            whole = Rect::ZERO;
             if waiting.is_empty() {
                 below.end(&open);
                 above.begin(&open, scale);

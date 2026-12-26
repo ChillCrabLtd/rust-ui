@@ -6,6 +6,7 @@ use rustui::geometry::{Point, Rect, Vec2};
 use rustui::host::{Host, NextFrame};
 use rustui::prelude::*;
 use rustui::scene::DrawOp;
+use rustui::style::ColorScheme;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -552,6 +553,88 @@ fn a_wheel_stops_at_a_row() {
     assert_eq!(value.get(), 7, "a tap brings a row to the middle");
     app.drag((200.0, middle), (0.0, 400.0));
     assert_eq!(value.get(), 0);
+}
+
+/// Wheels for a date in the middle of the screen, which start at 41.
+fn wheels(date: State<Date>, components: DatePickerComponents, until: Date) -> App {
+    App::new(move || {
+        DatePicker("", date).range(Date(1, 1, 1)..=until).displayed_components(components).date_picker_style(DatePickerStyle::Wheel).labels_hidden()
+    })
+}
+/// The middle of wheels in English.
+const MONTH: f64 = 41.0 + 60.0;
+const DAY: f64 = 41.0 + 180.0;
+const HOUR: f64 = 41.0 + 85.0;
+/// Turns one of them so that the row this much further is in the middle.
+fn turn(app: &mut App, wheel: f64, rows: f64) {
+    app.drag((wheel, 451.0), (0.0, -rows * 32.0 - 4.0 * rows.signum()));
+}
+
+#[test]
+fn days_and_months_go_round() {
+    let date = State::new(Date(2023, 1, 30));
+    let mut app = wheels(date, DatePickerComponents::DATE, Date(2030, 1, 1));
+    turn(&mut app, DAY, 3.0);
+    assert_eq!(date.get(), Date(2023, 1, 2), "on from the 31st to the 1st of the same month");
+    turn(&mut app, DAY, -3.0);
+    assert_eq!(date.get(), Date(2023, 1, 30));
+    turn(&mut app, MONTH, -2.0);
+    assert_eq!(date.get(), Date(2023, 11, 30), "back past January, in the same year");
+    turn(&mut app, MONTH, 3.0);
+    assert_eq!(date.get(), Date(2023, 2, 28), "a day that is not there becomes the last");
+}
+
+#[test]
+fn a_wheel_turns_back_from_what_is_not_there() {
+    let date = State::new(Date(2023, 2, 28));
+    let mut app = wheels(date, DatePickerComponents::DATE, Date(2023, 3, 15).at(23, 59));
+    // The 30th of February leads to the 28th, where it was: nothing changes, and
+    // still the wheel must not stay there.
+    turn(&mut app, DAY, 2.0);
+    assert_eq!(date.get(), Date(2023, 2, 28));
+    turn(&mut app, DAY, -1.0);
+    assert_eq!(date.get(), Date(2023, 2, 27), "it is one row from the 28th");
+    turn(&mut app, MONTH, 1.0);
+    assert_eq!(date.get(), Date(2023, 3, 15).at(23, 59), "the limit");
+    turn(&mut app, DAY, -5.0);
+    assert_eq!(date.get(), Date(2023, 3, 10).at(23, 59));
+    // What cannot be chosen is pale: 28, 29, 30 and 31 are before the 1st here.
+    turn(&mut app, DAY, -9.0);
+    let pale = |app: &mut App| {
+        let of = |op: &DrawOp| if let DrawOp::Glyphs { color, transform, .. } = op { Some((color[3], transform.as_coeffs())) } else { None };
+        // Those of the days, beside the band.
+        let beside = |(alpha, [_, _, _, d, x, _]): &(f32, [f64; 6])| (190.0..235.0).contains(x) && *d < 0.99 && *alpha < 0.1;
+        app.ops().iter().filter_map(of).filter(beside).count()
+    };
+    assert_eq!(date.get().day(), 1);
+    assert_eq!(pale(&mut app), 4);
+}
+
+#[test]
+fn the_morning_begins_after_eleven() {
+    let time = State::new(Date(2024, 1, 2).at(21, 7));
+    let mut app = wheels(time, DatePickerComponents::HOUR_AND_MINUTE, Date(2030, 1, 1));
+    turn(&mut app, HOUR, 3.0);
+    assert_eq!(time.get(), Date(2024, 1, 2).at(0, 7), "the day stays");
+    turn(&mut app, HOUR, -1.0);
+    assert_eq!(time.get(), Date(2024, 1, 2).at(23, 7));
+}
+
+#[test]
+fn a_swiped_row_has_no_line_above_it() {
+    let line = Color::SEPARATOR.resolve(ColorScheme::Light);
+    let lines = |app: &mut App| {
+        let of = |op: &DrawOp| if let DrawOp::FillRect { rect, color, .. } = op { (rect.height() == 1.0 && *color == line).then_some(()) } else { None };
+        app.ops().iter().filter_map(of).count()
+    };
+    let mut app = App::new(|| List(ForEach(1..=5, |i| mark(i).swipe_actions(HorizontalEdge::Trailing, true, Button("Flag", || {})))));
+    assert_eq!(lines(&mut app), 4);
+    let y = app.place(3).center().y;
+    app.drag((300.0, y), (-90.0, 0.0));
+    assert_eq!(lines(&mut app), 2, "nor one below it");
+    let other = app.place(5).center().y;
+    app.tap(300.0, other);
+    assert_eq!(lines(&mut app), 4);
 }
 
 #[test]

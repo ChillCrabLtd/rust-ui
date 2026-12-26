@@ -118,7 +118,7 @@ const PARTS: [&str; 25] = [
 ];
 
 /// The pages about gestures, animation and graphics.
-const MOTION: [&str; 18] = [
+const MOTION: [&str; 19] = [
     "Pinch, turn and move",
     "One gesture after another",
     "A picture up close",
@@ -127,6 +127,7 @@ const MOTION: [&str; 18] = [
     "Phases and keyframes",
     "Coming and going",
     "Numbers and shapes",
+    "Icons that move",
     "Into sight",
     "Cards that grow",
     "Pages out of cards",
@@ -260,4 +261,16 @@ fn the_largest_text_stays_on_screen() {
             app.nothing_sticks_out(page);
         }
     }
+}
+
+#[test]
+fn the_tint_that_is_chosen_is_marked() {
+    let mut app = App::with(Snapshot::default(), showcase::details::MovingIcons);
+    let chosen = |app: &mut App| {
+        let tree = app.host.accessibility();
+        ["Blue", "Pink", "Indigo"].map(|name| tree.element(name).unwrap().traits.contains(rustui::accessibility::AccessibilityTraits::IS_SELECTED))
+    };
+    assert_eq!(chosen(&mut app), [true, false, false]);
+    app.open("Pink");
+    assert_eq!(chosen(&mut app), [false, true, false]);
 }

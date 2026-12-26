@@ -300,7 +300,7 @@ fn spring(response: f64, damping: f64, t: f64) -> f64 {
     }
 }
 
-fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+pub(crate) fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
     let at = |a: f64, b: f64, t: f64| {
         let u = 1.0 - t;
         3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t

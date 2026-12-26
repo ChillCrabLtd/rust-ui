@@ -139,7 +139,7 @@ Các số còn lại đo trên iPhone 18 Pro Max (440 × 956).
 | Kiểu `plain` | Không có nền riêng, hàng cuối cũng có đường kẻ. Đầu mục cách nhóm trước 22, và cách đỉnh 22 nếu không có tiêu đề lớn. Chân mục trông như một hàng |
 | Đầu mục dính | Nằm ngay dưới thanh điều hướng, vùng mờ của thanh kéo xuống hết đầu mục. Đầu mục sau đẩy nó đi |
 | Kéo để làm mới | Vòng xoay rộng 29, tâm dưới thanh 30, đứng yên. Tám cánh hiện dần khi kéo từ 26 tới 190; tới 190 là chạy ngay, chưa cần nhấc tay. Trong lúc chạy nội dung lùi xuống 60 |
-| Hàng đang vuốt | Nền #E5E5EA (tối #2C2C2E), bo đầu tối đa 27, nền trang hiện ra phía sau |
+| Hàng đang vuốt | Nền #E5E5EA (tối #2C2C2E), bo đầu tối đa 27, nền trang hiện ra phía sau. Không còn đường kẻ ở trên lẫn ở dưới |
 | Nút khi vuốt, hàng thấp | Viên thuốc cao kém hàng 8, cách nhau và cách mép 10, chữ 13 trắng bên cạnh icon, rộng bằng nút rộng nhất |
 | Nút khi vuốt, hàng từ khoảng 70 | Chỉ còn icon trên viên thuốc 60 × (cao hàng − 30), chữ 11 màu phụ ở dưới. Hàng rất cao: hình tròn 50 |
 | Chế độ sửa | Nút xóa và dấu chọn đường kính 22, tâm cách mép nhóm 32 và 72; mỗi thứ đẩy nội dung vào 40. Tay nắm rộng 22, cách phải 21. Nút "Sửa" thành nút tròn màu nhấn có dấu tích |
@@ -153,13 +153,13 @@ Các số còn lại đo trên iPhone 18 Pro Max (440 × 956).
 | Toggle | 63 × 28, núm 37 × 24 cách viền 2 |
 | Slider | Cao 31, rãnh 6, núm 37 × 24 |
 | Stepper | 93 × 32, viên thuốc; vạch giữa cao 24, dấu 16 Semibold, nền tối 15% |
-| Picker phân đoạn | Chiếm 31, vẽ cao 32, vùng chọn cách viền 2 (tối #5A5A5F), chữ 13 |
+| Picker phân đoạn | Chiếm 31, vẽ cao 32, vùng chọn cách viền 2 (tối #5A5A5F), chữ 13. `.large` và `.extraLarge`: chiếm 48, vẽ cao 49, chữ vẫn 13; `.small` và `.mini` như thường. Rộng tự nhiên: mỗi ô là nhãn rộng nhất + 20 |
 | Thanh tiến trình | Cao 4, cách nhãn 4 |
 | Vòng xoay | 20, nhỏ 14, lớn 37; nhãn cách 8 |
 | Bóng của núm | Slider: σ 4,5, lệch 1,15, đen 12,5%. Toggle: không có |
 | Đang tắt | Slider và toggle mờ 50% |
 | Picker trong hàng | Giá trị màu phụ, mũi tên đôi 13; menu mở từ trên chữ 8 và thẳng mép phải với hàng |
-| Bánh xe | Cao 216, hàng cách nhau 32 trên mặt trụ bán kính 86 (mỗi hàng 0,3726 rad), chữ 21. Dải giữa cao 34, thụt 9, chữ 23,5. Đó là bánh xe của `DatePicker`, rộng 320, các tháng đi vòng. Của `Picker`: hàng 31, chữ 20, dải giữa cao 32, không phóng to; dải màu đen 4,3% |
+| Bánh xe | Cao 216, hàng cách nhau 32 trên mặt trụ bán kính 86 (mỗi hàng 0,3726 rad), chữ 21. Dải giữa cao 34, thụt 9, chữ 23,5. Đó là bánh xe của `DatePicker`, rộng 320 (xem bảng dưới). Của `Picker`: hàng 31, chữ 20, dải giữa cao 32, không phóng to; dải màu đen 4,3% |
 | `DatePicker` thu gọn | Viên thuốc cao 36,33 (38 khi có cả ngày và giờ), đệm ngang 12, cách nhau 4; mở ra thì chữ thành màu nhấn. Khung lịch 320 × 334, khung giờ 232 × 205, cách viên thuốc 9, không có mũi tên |
 | Lịch | Ngày chữ 20, ô vuông rộng 1/7 (trong khung nổi cao 45,67); tâm tiêu đề cách đỉnh 35, tên thứ (13 Semibold, viết hoa) 78,5, tuần đầu bắt đầu từ 88,3 |
 | Ngày trong lịch | Đang chọn: tròn 44 màu chữ, số Semibold màu nền. Hôm nay: số màu nhấn trên tròn màu nhấn 13%, được chọn thì tròn màu nhấn và số trắng |
@@ -169,6 +169,26 @@ Các số còn lại đo trên iPhone 18 Pro Max (440 × 956).
 | Nút nhỏ, thường, lớn | Dòng chữ + 10, 14, 30; đệm ngang 10, 12, 20. Nút chỉ có icon cao 34,67. Nền `.bordered` là `secondarySystemFill`, chữ khi tắt là 75% màu thứ ba |
 | Nút bật tắt (`.toggleStyle(.button)`) | Bật: nền màu nhấn 18%. Tắt: không có nền |
 | `TextField` | `.roundedBorder` cao 34, viền 1 pixel 20%, bo 5, chữ thụt 7. Ô nhiều dòng: 24 mỗi dòng + 7 |
+
+**Bánh xe của `DatePicker`.** Các cột cách nhau 5, cả nhóm nằm giữa 320:
+
+| Cột | Rộng | Chữ |
+|---|---|---|
+| Ngày (chỉ có ngày) | 49 | Từ 0 tới 29, sát phải |
+| Tháng | 133 | Bắt đầu ở 9, hoặc ở 0 nếu là cột đầu |
+| Năm | 75 | Ở giữa |
+| Ngày (kèm giờ) | 133 | Kết thúc ở 125. Không có dấu phẩy sau thứ |
+| Giờ | 59; 12 giờ: 55; kèm ngày: 49; kèm ngày và 12 giờ: 45 | Từ 0 tới 29, sát phải |
+| Phút | 50 | Ở giữa |
+| Sáng, chiều | 65; kèm ngày: 51 | Ở giữa |
+
+- Ngày, tháng, giờ và phút đi vòng; năm, ngày kèm giờ và sáng chiều thì không. Quay tháng qua tháng 12 không đổi năm. Quay giờ từ 11 sang 12 đổi sáng thành chiều và ngược lại, nhưng không đổi ngày.
+- Tháng nào cũng có 31 ngày. Ngày không có thật và những gì ngoài giới hạn chỉ còn 23% độ đậm, kể cả ở dải giữa. Dừng ở đó thì bánh xe tự quay về: ngày 30/2 về 28/2, ngoài giới hạn về chính giới hạn.
+- Nhãn nằm bên trái, ngang giữa bánh xe, còn bánh xe luôn rộng 320 và sát phải; nhãn dài thì xuống dòng. Trong `Form` và `List` nhãn nằm trên, cách 4, bánh xe sát trái.
+
+**`SecureField`.** Chấm đường kính 0,43 cỡ chữ, cách nhau 0,61 cỡ chữ (chữ 17: 7,33 và 10,33). Chấm đầu cách mép ô 1,73, tâm ở giữa ô. Phím tìm trên bàn phím bị tắt khi ô tìm kiếm còn trống.
+
+**`Label` có icon là view.** Cách chữ 8. Trong danh sách, icon nằm giữa cột rộng 24 và không làm hàng cao thêm.
 
 Núm và vùng chọn là hình đặc khi để yên, thành thấu kính trong suốt khi chạm vào.
 
@@ -364,17 +384,32 @@ Chỉ phần **tô màu** chuyển sang xám; chữ màu nhấn giữ nguyên. M
 | `thick`, `ultraThick` | 0,915 · 0,926 · 0,95 · 0,966 · 0,962 | 0,18 | 0,122 · 0,154 · 0,166 · 0,162 · 0,146 | 0,184 |
 | `bar` | 0,701 · 0,826 · 0,94 · 1 · 0,972 | 0,28 | 0,075 · 0,234 · 0,293 · 0,313 · 0,344 | 0,505 |
 
+## Hiệu ứng của icon
+
+Đo từ video 60 hình mỗi giây, `circle.fill` và `minus` cỡ 120.
+
+| `.symbolEffect` | Số đo |
+|---|---|
+| `.bounce` | Dài 0,68 giây. To tới 1,25 lần ở 0,19 giây, nhỏ lại 0,91 ở 0,41 giây rồi về 1. `.bounce.down` ngược lại: 0,75 rồi 1,11 |
+| `.pulse` | Độ đậm 0,65 + 0,35·cos(πt): từ 1 xuống 0,3 rồi về 1 trong 2 giây |
+| `.rotate` với `value:` | Một vòng 2 giây, đường cong (0,25; 0,25; 0,25; 1) |
+| `.rotate` với `isActive:` | Vòng đầu 2,5 giây, đường cong (0,34; 0,01; 0,88; 0,83), sau đó đều 180° mỗi giây |
+| Khi tắt | `.pulse` chạy nốt chu kỳ. `.rotate` quay nốt vòng đang dở, rồi thêm một vòng 2,5 giây chậm dần, là vòng đầu đảo ngược |
+| Giá trị đổi khi đang chạy | Lần sau đợi lần trước xong rồi mới chạy |
+
 ## Kính
 
 Y là độ sáng của nền phía sau (0 đến 1), chroma là phần màu còn lại sau khi trừ Y.
 
 | Loại | Màu sau khi qua kính |
 |---|---|
-| Thường, sáng | 0,52 + 0,475·Y + 0,93·chroma |
-| Thường, tối | 0,126 + Y − 0,4·Y² + (1,3 − 0,4·Y)·chroma; miếng lớn nhân 0,855 |
+| Thường, sáng | 0,5235 + 0,505·Y − 0,035·Y² + 0,93·chroma; miếng lớn thêm (0,01 + 0,07·Y·(1 − Y))·a |
+| Thường, tối | 0,126 + Y − 0,4·Y² + (1,3 − 0,4·Y)·chroma; miếng lớn nhân 1 − 0,3·Y·b, sheet nhân 1 − 0,19·Y |
 | Trong (`clear`) | 0,126 + 0,95·Y + 1,06·chroma |
 | Nhuộm màu, sáng | màu nhuộm × (0,81 + 0,19·Y) |
 
+- **Miếng lớn:** với `h` là nửa chiều cao, `a` đi từ 0 ở h = 31 tới 1 ở h = 75, `b` từ 0 ở h = 36 tới 1 ở h = 52. Đo trên các miếng cao 31 tới 200 với năm mức xám. Alert, menu và popover cũng vậy; sheet thì không.
+- **Hàng trên sheet kính:** tối hơn sheet đúng 15/255 khi sáng, sáng hơn đúng 15/255 khi tối, dù nền phía sau là gì.
 - **Mờ:** hình mờ σ ≈ 12, cộng 54% phần nét **sáng hơn** nó (kính sáng) hoặc 50% phần nét **tối hơn** nó (kính tối). Phần nét giữ nguyên độ sắc. Miếng cao từ 120 trở lên có phần nét mờ hơn (σ ≈ 3,5). Sheet và alert không còn phần nét.
 - **Khúc xạ:** hình bị kéo vào trong ở viền, `A·(1 − d/w)^2,4` với `d` là khoảng cách tới viền, `A` bằng nửa chiều cao (tối đa 50), `w` bằng 0,65 nửa chiều cao (tối đa 19).
 - **Viền:** sáng ở mép trên và dưới, đường tối mảnh ở hai bên.

@@ -112,6 +112,7 @@ fn controls_are_as_high_as_those_of_ios() {
     near(size(|| ui! { Button("a", systemImage: "star") {}.labelStyle(.iconOnly).buttonStyle(.bordered) }).height, 34.67);
     near(size(|| ui! { TextField("a", text: .constant(String::new())).textFieldStyle(.roundedBorder) }).height, 34.0);
     near(size(|| ui! { Picker(selection: .constant(1), options: [(1, "a"), (2, "b")]).pickerStyle(.segmented) }).height, 31.0);
+    near(size(|| ui! { Picker(selection: .constant(1), options: [(1, "a"), (2, "b")]).pickerStyle(.segmented).controlSize(.large) }).height, 48.0);
     near(size(|| ui! { ProgressView() }).height, 20.0);
 }
 
@@ -121,6 +122,63 @@ fn everything_that_is_drawn_has_its_own_shadow() {
     let mut one = TestApp::on(max(), || ui! { Text("a").shadow(radius: 4) });
     let mut two = TestApp::on(max(), || ui! { Text("a").background(.yellow).shadow(radius: 4) });
     assert_eq!((shadows(&mut one), shadows(&mut two)), (1, 2));
+}
+
+#[test]
+fn large_segments_are_drawn_a_point_higher_than_the_room_they_take() {
+    let mut app = TestApp::on(max(), || {
+        ui! { Picker(selection: .constant(1), options: [(1, "a"), (2, "b")]).pickerStyle(.segmented).controlSize(.large).padding(.horizontal, 20) }
+    });
+    let (track, pill) = (filled(&mut app, Color::TERTIARY_SYSTEM_FILL)[0], filled(&mut app, Color::WHITE).pop().unwrap());
+    near(track.height(), 49.0);
+    near(pill.height(), 45.0);
+    near(pill.x0 - track.x0, 2.0);
+}
+
+#[test]
+fn the_label_of_date_wheels_is_beside_them() {
+    let wheels = || ui! { DatePicker("Start", selection: .constant(Date(2023, 11, 14)), displayedComponents: [.date]).datePickerStyle(.wheel) };
+    let mut app = TestApp::on(max(), wheels);
+    let (label, year) = (at(&mut app, "Start"), at(&mut app, "Year"));
+    near(label.x0, 0.0);
+    near(label.center().y, year.center().y);
+    // The wheels are 320 wide, at the other side.
+    near(year.x1, 440.0 - 320.0 + 293.67);
+    // Rows of a list have it above.
+    let mut app = TestApp::on(max(), move || ui! { Form { wheels() } });
+    let (label, year) = (at(&mut app, "Start"), at(&mut app, "Year"));
+    near(label.x0, 40.0);
+    near(year.y0 - label.y1, 4.0);
+    near(year.x1, 40.0 + 293.67);
+}
+
+#[test]
+fn bullets_are_in_the_middle_of_their_places() {
+    let mut app = TestApp::on(Snapshot { scale: 3.0, ..max() }, || {
+        ui! { VStack { SecureField("Secret", text: .constant("abc".to_string())); Spacer() } }
+    });
+    let field = at(&mut app, "Secret");
+    let (width, height, pixels) = app.pixels();
+    let dark = |x: u32, y: u32| pixels[((y * width + x) * 4) as usize] < 128;
+    let columns: Vec<u32> = (0..width).filter(|x| (0..height).any(|y| dark(*x, y))).collect();
+    let rows: Vec<u32> = (0..height).filter(|y| dark(columns[11], *y)).collect();
+    let first = columns.iter().zip(columns[0]..).take_while(|(a, b)| **a == *b).count() as f64 / 3.0;
+    near(f64::from(columns[0]) / 3.0, 1.73);
+    near(first, 7.33);
+    near(f64::from(rows[0]) / 3.0 - field.y0, 7.4);
+    near(f64::from(rows[rows.len() - 1] + 1 - rows[0]) / 3.0, 7.33);
+}
+
+#[test]
+fn nothing_can_be_submitted_in_an_empty_search() {
+    let mut app = TestApp::on(max(), || {
+        ui! { NavigationStack { TextField("Name", text: .constant(String::new())).searchable(text: .constant(String::new()), prompt: "Find") } }
+    });
+    let needs_text = |app: &mut TestApp, name: &str| {
+        app.tap(name);
+        app.host.focused_field().expect("nothing has the focus").traits().return_key_needs_text
+    };
+    assert_eq!((needs_text(&mut app, "Name"), needs_text(&mut app, "Find")), (false, true));
 }
 
 // Lists
@@ -187,6 +245,56 @@ fn a_low_sheet_starts_where_it_does_on_ios() {
     near(top(&mut TestApp::on(max(), sheet(PresentationDetent::height(200)))), 722.67);
     near(top(&mut TestApp::on(max(), sheet(PresentationDetent::height(300)))), 626.33);
     near(top(&mut TestApp::on(max(), sheet(PresentationDetent::MEDIUM))), 451.0);
+}
+
+/// The greys on screen at some points.
+fn greys<const N: usize>(app: &mut TestApp, at: [(u32, u32); N]) -> [u8; N] {
+    let (width, _, pixels) = app.pixels();
+    at.map(|(x, y)| pixels[((y * 2 * width + x * 2) * 4) as usize])
+}
+#[track_caller]
+fn same<const N: usize>(found: [u8; N], expected: [u8; N]) {
+    let far = found.iter().zip(expected).any(|(a, b)| a.abs_diff(b) > 2);
+    assert!(!far, "found {found:?}, expected {expected:?}");
+}
+#[test]
+fn rows_on_a_glass_sheet_are_as_much_darker_on_every_page() {
+    let sheet = |page: Color| move || ui! { page.ignoresSafeArea().sheet(isPresented: .constant(true)) { Form { Section("Head") { Text("Row"); Text("Row") } }.presentationDetents([.medium]) } };
+    // The sheet, a row, and the other row.
+    let points = [(220, 850), (220, 530), (220, 580)];
+    same(greys(&mut TestApp::on(max(), sheet(Color::WHITE)), points), [231, 216, 216]);
+    same(greys(&mut TestApp::on(max(), sheet(Color::rgb(0.5, 0.5, 0.5))), points), [183, 168, 168]);
+    same(greys(&mut TestApp::on(max(), sheet(Color::BLACK)), points), [133, 118, 118]);
+    let dark = || Snapshot { color_scheme: ColorScheme::Dark, ..max() };
+    same(greys(&mut TestApp::on(dark(), sheet(Color::rgb(0.5, 0.5, 0.5))), points), [87, 102, 102]);
+    same(greys(&mut TestApp::on(dark(), sheet(Color::BLACK)), points), [32, 47, 47]);
+}
+#[test]
+fn large_glass_is_more_opaque() {
+    let panes = |page: f32| {
+        move || {
+            ui! {
+                ZStack {
+                    Color::rgb(page, page, page).ignoresSafeArea()
+                    VStack(spacing: 12) { ForEach([44, 102, 200]) { |h| Color.clear.frame(width: 300, height: f64::from(h)).glassEffect(.regular, in: .rect(cornerRadius: 15)) } }
+                }
+            }
+        }
+    };
+    // Their middles, as they take 370 around 492, the middle of the safe area.
+    let points = [(220, 324), (220, 409), (220, 572)];
+    same(greys(&mut TestApp::on(max(), panes(0.4)), points), [184, 186, 190]);
+    same(greys(&mut TestApp::on(max(), panes(0.8)), points), [231, 233, 237]);
+    let dark = || Snapshot { color_scheme: ColorScheme::Dark, ..max() };
+    same(greys(&mut TestApp::on(dark(), panes(0.34)), points), [107, 98, 96]);
+    same(greys(&mut TestApp::on(dark(), panes(0.8)), points), [170, 131, 129]);
+}
+#[test]
+fn a_popover_does_not_show_its_own_shadow() {
+    let mut app = TestApp::on(max(), || {
+        ui! { VStack { Button("Open") {}.popover(isPresented: .constant(true)) { Color.clear.frame(width: 260, height: 260) }; Spacer() }.background(.white) }
+    });
+    same(greys(&mut app, [(220, 230)]), [254]);
 }
 
 #[test]

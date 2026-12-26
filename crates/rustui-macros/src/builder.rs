@@ -620,6 +620,7 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("StrokeStyle", "line_join") => "LineJoin",
         ("blend_mode", _) => "BlendMode",
         ("content_transition", _) => "ContentTransition",
+        ("symbol_effect", "") => "SymbolEffect",
         ("sensory_feedback", _) => "SensoryFeedback",
         ("TimelineView", "") => "TimelineSchedule",
         ("navigation_transition", _) => "NavigationTransition",
@@ -866,11 +867,13 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
     let mut label = None;
     let mut header = None;
     let mut placeholder = None;
+    let mut icon = None;
     for (l, block) in blocks {
         match l.as_str() {
             "placeholder" => placeholder = Some(views(block)?),
             "label" => label = Some(views(block)?),
             "header" => header = Some(views(block)?),
+            "icon" if name == "Label" => icon = Some(views(block)?),
             l => {
                 let f = format_ident!("{}", l);
                 let v = match (name, l) {
@@ -892,6 +895,11 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
         positional
     };
     match (name, body) {
+        ("Label", Some(body)) => {
+            let title = views(body)?;
+            let Some(icon) = icon else { return Err(Error::new_spanned(&path, "a label with views needs an icon too: `Label { .. } icon: { .. }`")) };
+            Ok(quote!(::rustui::views::LabelViews(#title, #icon)))
+        }
         ("AnyLayout", Some(body)) => {
             let content = views(body)?;
             Ok(quote!(#path(#(#positional),*).content(#content)))
@@ -940,9 +948,12 @@ fn constructor(name: &str, path: TokenStream, args: Vec<Arg>, body: Option<Token
             let label = views(body.unwrap_or_default())?;
             Ok(quote!(#path(#(#positional,)* #label)#setters))
         }
-        ("Slider", Some(body)) => {
-            let label = views(body)?;
-            Ok(quote!(#path(#(#positional),*).label(#label)#setters))
+        ("Slider", body) => {
+            if !has("in") {
+                positional.push(quote!(0.0..=1.0));
+            }
+            let label = body.map(views).transpose()?.map(|label| quote!(.label(#label)));
+            Ok(quote!(#path(#(#positional),*)#label #setters))
         }
         ("Stepper", _) if has("on_increment") => Ok(quote!(::rustui::views::StepperActions(#(#positional),*)#setters)),
         ("Stepper", _) if has("value") && !has("in") => Ok(quote!(::rustui::views::StepperUnbounded(#(#positional),*)#setters)),
@@ -1406,6 +1417,14 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
                 }
             }
         }
+        "symbol_effect" if args.iter().any(|a| a.label("value")) => {
+            let v = values()?;
+            quote!(#out.symbol_effect_value(#(#v),*))
+        }
+        "symbol_effect" if args.len() == 1 => {
+            let v = values()?;
+            quote!(#out.#f(#(#v),*, true))
+        }
         "hover_effect" if args.is_empty() => quote!(#out.#f(HoverEffect::AUTOMATIC)),
         "scroll_clip_disabled" if args.is_empty() => quote!(#out.#f(true)),
         // `.onScrollGeometryChange(for: bool) { |g| .. } action: { |old, new| .. }`
@@ -1839,7 +1858,15 @@ pub fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStrea
             let mut p = Parser { tokens: tokens.clone(), at: 2 };
             let args = p.group(Delimiter::Parenthesis);
             let head = member(ty.to_token_stream(), name, args)?;
-            let head = lighter(&mut p, head);
+            let mut head = lighter(&mut p, head);
+            // `.bounce.down`, whose parts are properties in Swift.
+            while ty == "SymbolEffect"
+                && is_punct(p.peek(), '.')
+                && let Some(part) = ident(p.look(1)).map(renamed)
+            {
+                p.at += 2;
+                head = quote!(#head.#part());
+            }
             let mut rest = Parser::new(p.tokens[p.at.min(p.tokens.len())..].iter().cloned().collect());
             let value = postfix(&mut rest, head)?;
             let tail = rust(rest.tokens[rest.at.min(rest.tokens.len())..].iter().cloned().collect())?;

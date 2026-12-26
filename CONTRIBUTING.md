@@ -10,6 +10,7 @@ cargo rustui ios --package showcase             # in a simulator
 
 - The behaviour to match is that of SwiftUI on the newest iOS. When in doubt, write a small SwiftUI app, measure it, and note the numbers in [docs/ios-27-metrics.md](docs/ios-27-metrics.md).
 - A new view or modifier needs a test, an entry in `crates/rustui-macros/src/check.rs` if it has labels, a use in `crates/rustui/tests/labels.rs`, and a line in [docs/swiftui.md](docs/swiftui.md) and the [changelog](CHANGELOG.md).
+- The type that a modifier returns names the view only once: two of them double it, and ten make a thousand. A closure names all the types of the function that it is in, so keep closures in an `Rc`. `crates/rustui/tests/types.rs` tries every modifier.
 - `cargo test` compiles the code in `docs/guide`, and checks the names in `docs/swiftui.md`. After a change to how components look: `cargo run -p guide-check --example pictures`.
 - Every `unsafe` block says why it is sound, which clippy checks. What only exists on iOS is checked with `--target aarch64-apple-ios-sim`.
 - Comments and documentation are in plain English.

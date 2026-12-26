@@ -41,6 +41,7 @@ A test checks the names: what is called the same here exists under that name, an
 | `Text(date, style: .time)` | `Text(date, format: .dateTime(date: .omitted, time: .shortened))` | The formats are `.number`, `.percent`, `.currency` and `.dateTime` |
 | the font San Francisco | Inter | So that apps look the same on all systems. `.fontDesign(.serif)` and the like use the system's |
 | `.allowsTightening`, `.textScale`, `.textRenderer` | — | Not done yet |
+| `.foregroundStyle(.tint)` | the same | Also wherever else a colour goes: `.fill(.tint)`, `.background(.tint)` |
 | `.foregroundStyle` with a gradient, `Color.blue.gradient` | the same | On text, icons and shapes. A material on text is not done yet, and shows the usual colour |
 
 ## Controls
@@ -108,7 +109,8 @@ A test checks the names: what is called the same here exists under that name, an
 | `Image("photo")` | `Image(.photo)` | The compiler knows the names |
 | `.resizable`, `.renderingMode`, `.interpolation`, `.imageScale` | same | |
 | SF Symbols | over 100 icons with the same names | Apple's symbols may only be used on its platforms. Add your own as SVG files |
-| `MeshGradient`, `.symbolEffect`, `.drawingGroup`, `.glassEffectUnion` | — | Not done yet |
+| `MeshGradient`, `.drawingGroup`, `.glassEffectUnion` | — | Not done yet |
+| `.symbolEffect` with `.bounce`, `.pulse` and `.rotate` | same | An icon moves as a whole, and not in layers. The other effects are not done yet |
 | `.sensoryFeedback`, `.draggable`, `.dropDestination` | same | Dragging works inside the app only |
 | colours in Display P3 | sRGB | Wide colours cost memory in every frame, which has to be measured on devices first |
 

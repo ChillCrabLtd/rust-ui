@@ -101,6 +101,7 @@ pub(crate) struct Look {
     pub light: f32,
     /// Marks the selected item of a bar.
     pub mark: Option<(Rect, f32)>,
+    pub sheet: bool,
     pub tint: [f32; 4],
     /// Lets nothing through.
     pub opaque: bool,
@@ -129,6 +130,7 @@ impl Look {
             shadow: true,
             light: 0.0,
             mark: None,
+            sheet: false,
             tint,
         }
     }
@@ -233,6 +235,7 @@ impl PaintCx<'_> {
             shadow: if look.shadow { shadow as f32 } else { 0.0 },
             light: look.light,
             mark: look.mark,
+            sheet: look.sheet,
             opacity: 1.0,
         };
         self.scene.ops.push(DrawOp::Glass(Rc::new(layer)));

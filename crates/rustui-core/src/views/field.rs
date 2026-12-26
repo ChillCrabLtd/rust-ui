@@ -486,7 +486,7 @@ impl Element for TextArea {
                 if self.focused {
                     paint_areas(e, self.colors, text, &layout, cx);
                 }
-                glyphs(cx, &layout, self.color);
+                cx.with_transform(Affine::translate(e.bullet_shift()), |cx| glyphs(cx, &layout, self.color));
             }
             if self.focused {
                 self.paint_caret(text, caret, cx);

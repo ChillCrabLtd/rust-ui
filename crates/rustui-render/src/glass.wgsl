@@ -30,6 +30,8 @@ struct Layer {
     // Centre and half size of the selection mark.
     mark: vec4f,
     mark_opacity: f32,
+    // 1 for sheets.
+    sheet: f32,
     shapes: array<Shape, 8>,
 }
 
@@ -108,17 +110,18 @@ fn luminance(c: vec3f) -> f32 {
     return dot(c, vec3f(0.2126, 0.7152, 0.0722));
 }
 
-fn toned(c: vec3f) -> vec3f {
+fn toned(c: vec3f, thickness: f32) -> vec3f {
     let y = luminance(c);
     let chroma = c - y;
     let tone = layer.more.y;
-    // Large panes are more opaque.
-    let large = max(layer.more.z - 0.8, 0.0) / 1.2;
+    // Large panes are more opaque, but not sheets.
     if tone < 0.5 {
-        return 0.5216 + 0.028 * large * clamp((y - 0.5) / 0.3, 0.0, 1.0) + 0.475 * y + 0.931 * chroma;
+        let large = clamp((thickness - 31.0) / 44.0, 0.0, 1.0) * (1.0 - layer.sheet);
+        return 0.5235 + 0.505 * y - 0.035 * y * y + (0.01 + 0.07 * y * (1.0 - y)) * large + 0.931 * chroma;
     }
     if tone < 1.5 {
-        return (0.1255 + y - 0.4 * y * y + (1.3 - 0.4 * y) * chroma) * (1.0 - 0.19 * y * large);
+        let less = mix(0.3 * clamp((thickness - 36.0) / 16.0, 0.0, 1.0), 0.19, layer.sheet);
+        return (0.1255 + y - 0.4 * y * y + (1.3 - 0.4 * y) * chroma) * (1.0 - less * y);
     }
     return 0.1255 + 0.953 * y + 1.058 * chroma;
 }
@@ -196,7 +199,7 @@ fn glass(@builtin(position) at: vec4f) -> @location(0) vec4f {
         behind = far + min(detail, vec3f(0.0)) * 1.56;
     }
 
-    var color = clamp(toned(behind), vec3f(0.0), vec3f(1.0));
+    var color = clamp(toned(behind, f.thickness), vec3f(0.0), vec3f(1.0));
     color = tinted(color, behind, f.tint);
     if layer.mark_opacity > 0.0 {
         let s = layer.shapes[0];

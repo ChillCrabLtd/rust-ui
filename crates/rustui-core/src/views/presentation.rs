@@ -356,7 +356,7 @@ pub(crate) fn build_sheet(cx: &mut BuildCx, cover: bool, binding: Binding<bool>,
         state,
         centred,
         panel: Cell::new(Rect::ZERO),
-        glass: Look::frosted(scheme),
+        glass: Look { sheet: true, ..Look::frosted(scheme) },
         grabber: Color::TERTIARY.resolve(scheme),
         locale: cx.env.locale.clone(),
     };

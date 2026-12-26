@@ -130,6 +130,9 @@ impl Screen {
     fn views_without_braces(self) -> impl View {
         ui! { VStack(spacing: 16) } //~ VStack => the views of `VStack` go in braces: `VStack { .. }`
     }
+    fn label_without_icon(self) -> impl View {
+        ui! { Label { Text("a") } } //~ Label => a label with views needs an icon too
+    }
     fn if_without_braces(self) -> impl View {
         ui! { VStack { if self.on.get() Text("a") Text("b") } } //~ Text("a") => the views of `if` go in braces: `if .. { .. }`
     }

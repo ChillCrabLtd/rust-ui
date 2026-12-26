@@ -70,7 +70,7 @@ const KNOWN: &[&str] = &[
     ".privacySensitive()", ".quickLookPreview(_:)", ".redacted(reason:)", ".refreshable()", ".renderingMode(_:)", ".rotation3DEffect(_:axis:anchor:anchorZ:perspective:)", ".rotationEffect(_:anchor:)", ".safeAreaInset(edge:alignment:spacing:)", ".safeAreaPadding(_:_:)",
     ".saturation(_:)", ".scaleEffect(_:x:y:anchor:)", ".scaledToFill()", ".scaledToFit()", ".scrollClipDisabled(_:)", ".scrollContentBackground(_:)", ".scrollDisabled(_:)", ".scrollDismissesKeyboard(_:)", ".scrollIndicators(_:)", ".scrollPosition(_:id:anchor:)",
     ".scrollTargetBehavior(_:)", ".searchScopes(_:activation:)", ".searchable(text:isPresented:prompt:)", ".sensoryFeedback(_:trigger:)", ".shadow(color:radius:x:y:)",
-    ".sheet(isPresented:item:onDismiss:)", ".simultaneousGesture(_:)", ".strikethrough(_:pattern:color:)", ".submitLabel(_:)", ".swipeActions(edge:allowsFullSwipe:)",
+    ".sheet(isPresented:item:onDismiss:)", ".simultaneousGesture(_:)", ".strikethrough(_:pattern:color:)", ".submitLabel(_:)", ".swipeActions(edge:allowsFullSwipe:)", ".symbolEffect(_:value:isActive:)",
     ".tabItem(_:systemImage:)", ".tabViewStyle(_:)", ".tag(_:)", ".task(id:)", ".textContentType(_:)", ".textFieldStyle(_:)",
     ".textInputAutocapitalization(_:)", ".tint(_:)", ".toggleStyle(_:)", ".toolbarBackground(_:for:)", ".toolbarBackgroundVisibility(_:for:)", ".toolbarColorScheme(_:for:)", ".toolbarTitleMenu()", ".transition(_:)", ".underline(_:pattern:color:)", ".unredacted()", ".zIndex(_:)",
 ];

@@ -28,7 +28,7 @@ impl ColorSchemeContrast {
 }
 
 /// Everything that decides how colours and materials look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Appearance {
     /// Light or dark.
     pub scheme: ColorScheme,
@@ -42,6 +42,21 @@ pub struct Appearance {
     pub direction: LayoutDirection,
     /// In a sheet, whose backgrounds are lighter in the dark.
     pub elevated: bool,
+    /// What [`Color::TINT`] stands for.
+    pub tint: Color,
+}
+impl Default for Appearance {
+    fn default() -> Self {
+        Appearance {
+            scheme: ColorScheme::default(),
+            contrast: ColorSchemeContrast::default(),
+            reduce_transparency: false,
+            reduce_motion: false,
+            direction: LayoutDirection::default(),
+            elevated: false,
+            tint: Color::BLUE,
+        }
+    }
 }
 impl From<ColorScheme> for Appearance {
     fn from(scheme: ColorScheme) -> Self {
@@ -58,6 +73,8 @@ pub struct Color {
     /// The same with increased contrast.
     strong_light: [f32; 4],
     strong_dark: [f32; 4],
+    /// It stands for the tint of where it is drawn, and only its opacity counts.
+    is_tint: bool,
 }
 
 const fn hex(rgb: u32) -> [f32; 4] {
@@ -82,7 +99,11 @@ pub fn Color(color: Color) -> Color {
 impl Color {
     /// Whether nothing shines through, whatever the appearance.
     pub(crate) fn is_opaque(&self) -> bool {
-        [self.light, self.dark, self.strong_light, self.strong_dark].iter().all(|c| c[3] >= 1.0)
+        !self.is_tint && [self.light, self.dark, self.strong_light, self.strong_dark].iter().all(|c| c[3] >= 1.0)
+    }
+    /// The same, or this tint if it stands for the tint.
+    pub(crate) fn or_tint(self, tint: Color) -> Color {
+        if self.is_tint { tint.opacity(self.light[3].into()) } else { self }
     }
     pub const RED: Color = dynamic(0xFF383C, 0xFF4245).strong(dynamic(0xE9152D, 0xFF6165));
     pub const ORANGE: Color = dynamic(0xFF8D28, 0xFF9230).strong(dynamic(0xC55300, 0xFFA056));
@@ -101,6 +122,9 @@ impl Color {
     pub const WHITE: Color = dynamic(0xFFFFFF, 0xFFFFFF);
     pub const CLEAR: Color = Color::both([0.0; 4], [0.0; 4]);
 
+    /// The colour that `.tint(..)` gives to what is around the view, or blue:
+    /// `.foregroundStyle(.tint)`.
+    pub const TINT: Color = Color { is_tint: true, ..Color::BLACK };
     pub const PRIMARY: Color = dynamic(0x000000, 0xFFFFFF);
     pub const SECONDARY: Color = faded(0x3C3C43, 0.6, 0xEBEBF5, 0.6).strong(faded(0x3C3C43, 0.8, 0xEBEBF5, 0.7));
     pub const TERTIARY: Color = faded(0x3C3C43, 0.3, 0xEBEBF5, 0.3).strong(faded(0x3C3C43, 0.7, 0xEBEBF5, 0.55));
@@ -132,7 +156,7 @@ impl Color {
         Color::both(c, c)
     }
     const fn both(light: [f32; 4], dark: [f32; 4]) -> Self {
-        Color { light, dark, strong_light: light, strong_dark: dark }
+        Color { light, dark, strong_light: light, strong_dark: dark, is_tint: false }
     }
     /// The colour to use instead when contrast is increased.
     pub const fn strong(self, strong: Color) -> Self {
@@ -150,7 +174,7 @@ impl Color {
     }
     /// One colour for light mode and one for dark mode.
     pub const fn light_dark(light: Color, dark: Color) -> Self {
-        Color { light: light.light, dark: dark.dark, strong_light: light.strong_light, strong_dark: dark.strong_dark }
+        Color { light: light.light, dark: dark.dark, strong_light: light.strong_light, strong_dark: dark.strong_dark, is_tint: false }
     }
     /// The same colour, this much of it from 0 to 1.
     pub const fn opacity(mut self, opacity: f64) -> Self {
@@ -170,11 +194,15 @@ impl Color {
             }
             i += 1;
         }
-        true
+        self.is_tint == other.is_tint
     }
     /// The concrete RGBA components in the given appearance.
     pub fn resolve(&self, appearance: impl Into<Appearance>) -> [f32; 4] {
         let a = appearance.into();
+        if self.is_tint {
+            // A tint is no tint of itself, see `ViewExt::tint`.
+            return Color { is_tint: false, ..self.or_tint(a.tint) }.resolve(a);
+        }
         if a.elevated && a.scheme == ColorScheme::Dark {
             let strong = a.contrast == ColorSchemeContrast::Increased;
             for (levels, [r, g, b]) in Self::ELEVATED {

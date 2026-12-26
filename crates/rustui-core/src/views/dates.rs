@@ -116,9 +116,15 @@ component!([] DatePicker, |this, cx| {
             cx.with_env(Env::fix_type_size, |cx| all.build(cx));
         }
         DatePickerStyle::Wheel => {
-            let title = (!cx.env.labels_hidden).then(|| Text(title));
-            let wheels = DateWheels { selection, limits, components, month_only: false };
-            VStack((title, wheels.frame(Frame::new().max_width(320)))).alignment(HorizontalAlignment::LEADING).spacing(8.0).build(cx);
+            let wheels = DateWheels { selection, limits, components, month_only: false }.frame(Frame::new().max_width(320)).layout_priority(1);
+            if cx.env.labels_hidden {
+                return wheels.build(cx);
+            }
+            // Rows of a list have no room for a label beside it.
+            if cx.env.in_list || cx.env.settings.dynamic_type_size.is_accessibility_size() {
+                return VStack((Text(title), wheels)).alignment(HorizontalAlignment::LEADING).spacing(4.0).build(cx);
+            }
+            HStack((Text(title), Spacer().min_length(0), wheels)).spacing(4.0).build(cx);
         }
     }
 });
@@ -341,105 +347,110 @@ primitive!([] DateWheels, |this, cx| {
     let locale = cx.env.locale.clone();
     let now = selection.get();
     let ways = Conventions::of(&locale);
-    let set = |change: Rc<dyn Fn(Date, i64) -> Date>| {
-        let selection = selection.clone();
-        Rc::new(move |i: i64| selection.set(change(selection.get(), i))) as Rc<dyn Fn(i64)>
+    // Whether a part of the time is within the limits, if only in part.
+    let some = move |from: Date, to: Date| from <= limits.1 && to >= limits.0;
+    let all_day = |d: Date| (d.at(0, 0), d.at(23, 59));
+    // `is` tells the row of a date, and `to` the date that a row leads to.
+    let wheel = |name, is: fn(Date) -> i64, to: Rc<dyn Fn(Date, i64, i64) -> Date>, allows: Rc<dyn Fn(i64) -> bool>, text: Rc<dyn Fn(i64) -> String>| {
+        let (read, write) = (selection.clone(), selection.clone());
+        Wheel {
+            name,
+            index: Rc::new(move || is(read.get())),
+            range: 0..1,
+            cycle: None,
+            text,
+            allows,
+            choose: Rc::new(move |from, i| write.set(to(write.get(), from, i))),
+            width: 0.0,
+            text_area: (0.0, 29.0),
+            alignment: Alignment::TRAILING,
+        }
     };
     let mut wheels: Vec<Wheel> = Vec::new();
     if components.date && components.time {
         // One wheel for the day, as there are three more.
         let names = locale.clone();
         let today = Date::now().days();
-        let text = move |i: i64| if i == today { LocalizedStringResource("Today").resolve(&names) } else { Date::from_days(i).short_day(&names) };
-        wheels.push(Wheel {
-            name: "Day",
-            index: now.days(),
-            range: limits.0.days()..limits.1.days() + 1,
-            text: Rc::new(text),
-            choose: set(Rc::new(|d, i| d.adding_days(i - d.days()))),
-            width: 150.0,
-            alignment: Alignment::TRAILING,
-        });
+        let text = move |i: i64| if i == today { LocalizedStringResource("Today").resolve(&names) } else { Date::from_days(i).short_day(&names).replace(',', "") };
+        let day = wheel("Day", |d| d.days(), Rc::new(|d, _, i| d.adding_days(i - d.days())), Rc::new(|_| true), Rc::new(text));
+        wheels.push(Wheel { range: limits.0.days()..limits.1.days() + 1, width: 133.0, text_area: (0.0, 125.0), ..day });
     } else if components.date {
         for part in ways.order {
+            let is_first = wheels.is_empty();
             wheels.push(match part {
                 Part::Day if month_only => continue,
-                Part::Day => Wheel {
-                    name: "Day",
-                    index: i64::from(now.day()),
-                    range: 1..i64::from(days_in(now.year(), now.month())) + 1,
-                    text: Rc::new(|i| i.to_string()),
-                    choose: set(Rc::new(|d, i| d.on(d.year(), d.month(), i as u8))),
-                    width: 54.0,
-                    alignment: Alignment::TRAILING,
-                },
+                Part::Day => {
+                    // All months have 31 here, and those that do not exist are pale.
+                    let day = |i: i64| (i - 1).rem_euclid(31) as u8 + 1;
+                    let allows = move |i| {
+                        let (from, to) = all_day(now.on(now.year(), now.month(), day(i)));
+                        day(i) <= days_in(now.year(), now.month()) && some(from, to)
+                    };
+                    let to = move |d: Date, _, i| d.on(d.year(), d.month(), day(i));
+                    let days = wheel("Day", |d| d.day().into(), Rc::new(to), Rc::new(allows), Rc::new(move |i| day(i).to_string()));
+                    Wheel { cycle: Some(31), width: 49.0, ..days }
+                }
                 Part::Month => {
                     let names = locale.clone();
-                    Wheel {
-                        name: "Month",
-                        // Goes round and round.
-                        index: i64::from(now.month()) - 1,
-                        range: -1200..1200,
-                        text: Rc::new(move |i| Date(2024, i.rem_euclid(12) as u8 + 1, 1).month_name(&names)),
-                        choose: set(Rc::new(|d, i| d.on(d.year(), i.rem_euclid(12) as u8 + 1, d.day()))),
-                        width: 140.0,
-                        alignment: Alignment::LEADING,
-                    }
+                    let month = |i: i64| (i - 1).rem_euclid(12) as u8 + 1;
+                    let allows = move |i| {
+                        let first = Date(now.year(), month(i), 1);
+                        some(first, Date(now.year(), month(i), 31).at(23, 59))
+                    };
+                    let to = move |d: Date, _, i| d.on(d.year(), month(i), d.day());
+                    let text = move |i| Date(2024, month(i), 1).month_name(&names);
+                    let months = wheel("Month", |d| d.month().into(), Rc::new(to), Rc::new(allows), Rc::new(text));
+                    let text_area = (if is_first { 0.0 } else { 9.0 }, 133.0);
+                    Wheel { cycle: Some(12), width: 133.0, text_area, alignment: Alignment::LEADING, ..months }
                 }
-                Part::Year => Wheel {
-                    name: "Year",
-                    index: i64::from(now.year()),
-                    range: i64::from(limits.0.year())..i64::from(limits.1.year()) + 1,
-                    text: Rc::new(|i| i.to_string()),
-                    choose: set(Rc::new(|d, i| d.on(i as i32, d.month(), d.day()))),
-                    width: 76.0,
-                    alignment: Alignment::TRAILING,
-                },
+                Part::Year => {
+                    let allows = move |i| some(Date(i as i32, 1, 1), Date(i as i32, 12, 31).at(23, 59));
+                    let to = |d: Date, _, i| d.on(i as i32, d.month(), d.day());
+                    let years = wheel("Year", |d| d.year().into(), Rc::new(to), Rc::new(allows), Rc::new(|i| i.to_string()));
+                    let (first, last) = (limits.0.year().min(1), limits.1.year().max(9999));
+                    Wheel { range: first.into()..i64::from(last) + 1, width: 75.0, text_area: (0.0, 75.0), alignment: Alignment::CENTER, ..years }
+                }
             });
         }
     }
     if components.time {
-        let hours = if ways.twelve_hours { 12 } else { 24 };
-        // Hours and minutes go round and round.
-        const ROUNDS: i64 = 200;
-        let hour = i64::from(now.hour());
         let twelve = ways.twelve_hours;
-        wheels.push(Wheel {
-            name: "Hour",
-            index: hour.rem_euclid(hours) + hours * ROUNDS / 2,
-            range: 0..hours * ROUNDS,
-            text: Rc::new(move |i| match i.rem_euclid(hours) {
-                0 if twelve => "12".into(),
-                h if twelve => h.to_string(),
-                h => format!("{h:02}"),
-            }),
-            choose: set(Rc::new(move |d, i| d.at((i.rem_euclid(hours) + if twelve { i64::from(d.hour()) / 12 * 12 } else { 0 }) as u8, d.minute()))),
-            width: 60.0,
-            alignment: Alignment::CENTER,
-        });
-        wheels.push(Wheel {
-            name: "Minute",
-            index: i64::from(now.minute()) + 60 * ROUNDS / 2,
-            range: 0..60 * ROUNDS,
-            text: Rc::new(|i| format!("{:02}", i.rem_euclid(60))),
-            choose: set(Rc::new(|d, i| d.at(d.hour(), i.rem_euclid(60) as u8))),
-            width: 60.0,
-            alignment: Alignment::CENTER,
-        });
+        // The wheel goes on from 11 at night to 12, which is in the morning.
+        let to = |d: Date, from: i64, i: i64| d.at((i64::from(d.hour()) + i - from).rem_euclid(24) as u8, d.minute());
+        let allows = move |i: i64| {
+            let hour = (i64::from(now.hour()) / 12 * 12 * i64::from(twelve) + i.rem_euclid(if twelve { 12 } else { 24 })) as u8;
+            some(now.at(hour, 0), now.at(hour, 59))
+        };
+        let text = move |i: i64| match i.rem_euclid(if twelve { 12 } else { 24 }) {
+            0 if twelve => "12".into(),
+            h if twelve => h.to_string(),
+            h => format!("{h:02}"),
+        };
+        let hours = wheel("Hour", |d| d.hour().into(), Rc::new(to), Rc::new(allows), Rc::new(text));
+        let width = match (components.date, twelve) {
+            (false, false) => 59.0,
+            (false, true) => 55.0,
+            (true, false) => 49.0,
+            (true, true) => 45.0,
+        };
+        wheels.push(Wheel { cycle: Some(if twelve { 12 } else { 24 }), width, ..hours });
+        let to = |d: Date, _, i: i64| d.at(d.hour(), i.rem_euclid(60) as u8);
+        let allows = move |i: i64| {
+            let there = now.at(now.hour(), i.rem_euclid(60) as u8);
+            some(there, there)
+        };
+        let minutes = wheel("Minute", |d| d.minute().into(), Rc::new(to), Rc::new(allows), Rc::new(|i| format!("{:02}", i.rem_euclid(60))));
+        wheels.push(Wheel { cycle: Some(60), width: 50.0, text_area: (0.0, 50.0), alignment: Alignment::CENTER, ..minutes });
         if twelve {
             let halves = Conventions::halves(&locale);
-            wheels.push(Wheel {
-                name: "",
-                index: hour / 12,
-                range: 0..2,
-                text: Rc::new(move |i| halves[(i as usize).min(1)].clone()),
-                choose: set(Rc::new(|d, i| d.at(d.hour() % 12 + 12 * i as u8, d.minute()))),
-                width: 60.0,
-                alignment: Alignment::CENTER,
-            });
+            let to = |d: Date, _, i: i64| d.at(d.hour() % 12 + 12 * i as u8, d.minute());
+            let allows = move |i: i64| some(now.at(12 * i as u8, 0), now.at(12 * i as u8 + 11, 59));
+            let half = wheel("", |d| (d.hour() / 12).into(), Rc::new(to), Rc::new(allows), Rc::new(move |i| halves[(i as usize).min(1)].clone()));
+            let width = if components.date { 51.0 } else { 65.0 };
+            wheels.push(Wheel { range: 0..2, width, text_area: (0.0, width), alignment: Alignment::CENTER, ..half });
         }
     }
-    let row = HStack(wheels).spacing(if components.date && components.time { 0.0 } else { 8.0 });
+    let row = HStack(wheels).spacing(5.0);
     let kids = cx.collect("wheels", |cx| row.frame(Frame::new().max_width(f64::INFINITY).max_height(WHEEL)).build(cx));
     let band = BandEl(band_color(cx), super::pickers::BAND);
     cx.push(band, kids);

@@ -414,7 +414,12 @@ impl Element for PopupEl {
         let outer = cx.transform;
         cx.transform *= Affine::translate(top) * Affine::scale(1.0 - 0.03 * covered) * Affine::translate(-top);
         cx.push_opacity(fade);
+        // Not under the glass, which would show it.
+        let mut around = r.inflate(200.0, 200.0).to_path(0.1);
+        around.extend(smooth_rect(r, [radius; 4]).reverse_subpaths());
+        cx.push_clip(around);
         cx.shadow(r + Vec2::new(0.0, 6.0), radius, 44.0, [0.0, 0.0, 0.0, 0.07 * shown as f32]);
+        cx.pop();
         let shape = |rect: Rect, radius: f64, transform: Affine| GlassShape {
             rect,
             radius,

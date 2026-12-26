@@ -68,6 +68,9 @@ pub struct InputTraits {
     pub multiline: bool,
     /// False for text that can only be selected and copied.
     pub editable: bool,
+    /// The key that submits is disabled on the on-screen keyboard while there is
+    /// no text.
+    pub return_key_needs_text: bool,
 }
 impl Default for InputTraits {
     fn default() -> Self {
@@ -80,6 +83,7 @@ impl Default for InputTraits {
             secure: false,
             multiline: false,
             editable: true,
+            return_key_needs_text: false,
         }
     }
 }
@@ -767,6 +771,10 @@ impl Editor {
     fn of_shown(&self, text: &str, i: usize) -> usize {
         if self.traits().secure { text.grapheme_indices(true).nth(i / '•'.len_utf8()).map_or(text.len(), |(at, _)| at) } else { floor(text, i) }
     }
+    /// From where the font puts bullets to the middle of their places.
+    pub(crate) fn bullet_shift(&self) -> Vec2 {
+        if self.traits().secure { Vec2::new(-0.07, 0.04) * self.setup.borrow().font.size } else { Vec2::ZERO }
+    }
     pub(crate) fn layout(&self, text: &str, wrap: Option<f64>, system: &mut TextSystem) -> Rc<TextLayout> {
         if let Some(own) = self.laid_out.borrow().clone() {
             return own;
@@ -780,8 +788,8 @@ impl Editor {
         let mut span = ShapedSpan::new(self.shown(text), font);
         if self.traits().secure {
             // The bullets of iOS are larger than those of the font here.
-            span.font.size *= 1.29;
-            span.spacing = -0.115 * font.size;
+            span.font.size *= 1.38;
+            span.spacing = -0.165 * font.size;
         }
         system.layout(&[span], wrap, &Paragraph { line_spacing, ..Paragraph::new(usize::MAX, align) })
     }

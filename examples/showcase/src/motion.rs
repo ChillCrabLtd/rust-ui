@@ -22,6 +22,7 @@ impl View for MotionTour {
                     NavigationLink("Phases and keyframes") { Phases() }
                     NavigationLink("Coming and going") { Transitions() }
                     NavigationLink("Numbers and shapes") { Numbers() }
+                    NavigationLink("Icons that move") { crate::details::MovingIcons() }
                     NavigationLink("Into sight") { Scrolling() }
                 }
                 Section("The same thing elsewhere") {

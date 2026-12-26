@@ -12,19 +12,22 @@ use crate::element::*;
 use crate::env::Rows as Choices;
 use crate::geometry::*;
 use crate::resource::{Locale, spoken};
+use crate::scene::Effect;
 use crate::state::{Observed, request_repaint, with_animation};
 use crate::style::*;
 use crate::view::{AnyView, Edits, IndexSet, View, primitive};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// Space above and below the content of a row.
 const BESIDE: f64 = 15.0;
 const ROW_HEIGHT: f64 = 54.0;
 /// Room for the button that deletes a row, and for the mark of a selected one.
 const ACCESSORY: f64 = 40.0;
+/// How much darker a card is than a glass sheet, or how much lighter in the dark.
+const ON_GLASS: f32 = 15.0 / 255.0;
 /// Space around the pills behind a swiped row, and beside their label.
 const PILL_GAP: f64 = 10.0;
 const PILL_RIM: f64 = 4.0;
@@ -312,6 +315,10 @@ pub(crate) struct RowState {
     order: Cell<u64>,
 }
 impl RowState {
+    /// How much of a tile of its own it is, from 0 to 1.
+    fn apart(&self) -> f64 {
+        (self.offset.get().value().0.abs() / 16.0).min(1.0)
+    }
     fn slide_to(&self, x: f64) {
         let mut t = self.offset.get();
         if t.to != x || self.grabbed.get().is_some() {
@@ -366,6 +373,8 @@ impl RowState {
 /// What a list knows about its rows while they are on screen.
 #[derive(Default)]
 pub(crate) struct ListState {
+    /// Rows that were swiped, with their numbers, until they are back.
+    swiped: RefCell<Vec<(usize, Weak<RowState>)>>,
     /// The row whose actions are showing.
     opened: RefCell<Option<Rc<RowState>>>,
     /// The open row itself, or an action of it, was touched.
@@ -413,6 +422,17 @@ impl ListState {
     /// Whether the row after this one hides the line between them.
     fn line_is_hidden(&self, index: Option<usize>) -> bool {
         index.is_some_and(|i| self.places.borrow().get(&(i + 1)).is_some_and(|p| p.hides_line_above))
+    }
+    /// How far the row with this number has been swiped away, from 0 to 1.
+    fn apart(&self, index: usize) -> f64 {
+        self.swiped.borrow().iter().find(|r| r.0 == index).and_then(|r| r.1.upgrade()).map_or(0.0, |r| r.apart())
+    }
+    /// Remembers a row that is swiped, as the line above it belongs to another.
+    fn swipes(&self, index: Option<usize>, row: &Rc<RowState>) {
+        let mut all = self.swiped.borrow_mut();
+        let own = Rc::downgrade(row);
+        all.retain(|(_, r)| !r.ptr_eq(&own) && r.upgrade().is_some_and(|r| r.offset.get().value() != (0.0, false)));
+        all.extend(index.map(|i| (i, own)));
     }
     fn has_open(&self) -> bool {
         // One whose action has run is as good as closed.
@@ -793,13 +813,21 @@ impl Element for RowEl {
         let (first, last) = self.ends_now();
         let mix = |a: [f32; 4], b: [f32; 4], t: f64| std::array::from_fn::<f32, 4, _>(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0) as f32);
         let mut color = [cx.data[0] as f32, cx.data[1] as f32, cx.data[2] as f32, cx.data[3] as f32];
-        if !self.selected {
-            color = mix(look.glass_card, color, solidity(&look.sheet));
-        }
         // A swiped row is a tile of its own.
-        let apart = (x.abs() / 16.0).min(1.0);
-        color = mix(color, look.swiped, apart);
+        let apart = state.apart();
+        if apart > 0.0 {
+            // Its number changes when others are deleted.
+            look.state.swipes(self.index, state);
+        }
         let raised = lift.clamp(0.0, 1.0);
+        let glass = if self.selected { 0.0 } else { 1.0 - solidity(&look.sheet) };
+        let blends = glass > 0.0 && look.glass_card[3] > 0.0 && apart == 0.0 && raised == 0.0 && cx.sees_behind();
+        if blends {
+            color[3] *= 1.0 - glass as f32;
+        } else {
+            color = mix(color, look.glass_card, glass);
+        }
+        color = mix(color, look.swiped, apart);
         let corner = if look.inset() { CORNER * (1.0 - raised) } else { 0.0 };
         // On a pane every selected row is a pill of its own.
         let (first, last) = if look.pane { (true, true) } else { (first, last) };
@@ -828,6 +856,13 @@ impl Element for RowEl {
             cx.with_transform(Affine::translate((x, 0.0)), |cx| {
                 let behind = &n.children[1..1 + self.parts.background];
                 if behind.is_empty() || self.selected || apart > 0.0 {
+                    if blends {
+                        let light = look.glass_card[0] > 0.5;
+                        let mode = if light { BlendMode::PlusLighter } else { BlendMode::Difference };
+                        let by = ON_GLASS * glass as f32;
+                        let change = if light { [1.0, 1.0, 1.0, by] } else { [by, by, by, 1.0] };
+                        cx.group(Effect::Blend(mode.resolve()), |cx| cx.fill(shape.clone(), solid(change)));
+                    }
                     cx.fill(shape, solid(color));
                 } else {
                     cx.push_clip(shape);
@@ -884,10 +919,12 @@ impl Element for RowEl {
             let way = if n.rtl { -1.0 } else { 1.0 };
             let (a, b, all) = (row.clone(), row.clone(), list.clone());
             let first = [0, 1].map(|side| n.children[parts.actions(side)].first().and_then(Self::tap_of));
+            let index = self.index;
             let changed = move |v: DragValue| {
                 if !mine {
                     all.close_open();
                 }
+                all.swipes(index, &a);
                 a.drag(v.translation.x * way, allowed, parts.full);
             };
             let ended = move |v: DragValue| {
@@ -949,6 +986,7 @@ impl RowEl {
         if look.pane || self.hides.1 || (last && !look.pins_headers()) || look.state.line_is_hidden(self.index) {
             return;
         }
+        color[3] *= 1.0 - self.index.map_or(0.0, |i| look.state.apart(i + 1)) as f32;
         let after = look.padding(w).1;
         let end = self.insets.map_or(after, |i| i.x1.max(after));
         let start = leading(n, &n.children[0]) + text_start(&n.children[0]).unwrap_or(0.0);
@@ -1022,7 +1060,7 @@ impl Element for PillEl {
 
 /// The icon and the title of a swipe action, next to each other or, in tall
 /// rows, one above the other. It has them in both forms.
-pub(crate) fn swipe_label(icon: Image, title: impl View, cx: &mut BuildCx) {
+pub(crate) fn swipe_label(icon: impl View, title: impl View, cx: &mut BuildCx) {
     let title = AnyView::new(title);
     let below = title.clone().font(Font::FOOTNOTE).foreground_style(Color::SECONDARY);
     let views = (icon.clone(), title, icon.font(Font::system(19.2)), below);

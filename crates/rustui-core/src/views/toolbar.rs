@@ -506,7 +506,7 @@ component!([] SearchField, |this, cx| {
         }
     });
     let icon = Image::system("magnifyingglass").font(Font::system(17).weight(FontWeight::MEDIUM)).foreground_style(Color::PRIMARY).accessibility_hidden(true);
-    let field = field.submit_label(SubmitLabel::Search).accessibility_add_traits(AccessibilityTraits::IS_SEARCH_FIELD);
+    let field = field.submit_label(SubmitLabel::Search).return_key_needs_text().accessibility_add_traits(AccessibilityTraits::IS_SEARCH_FIELD);
     let field = field.focused(typing);
     let inside = HStack((icon, field, clear)).spacing(8.5).padding((Edge::HORIZONTAL, 12.0));
     let bar = inside.frame(Frame::new().max_width(f64::INFINITY).height(BOTTOM)).glass_effect(Glass::REGULAR, Capsule());

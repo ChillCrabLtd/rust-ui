@@ -740,3 +740,85 @@ fn a_mask_and_a_turn_change_what_is_seen_and_what_is_touched() {
     app.wait(0.5);
     assert_eq!(taps.get(), 2, "the near side is higher than the view was");
 }
+
+// Icons
+
+/// How much the red icon is scaled, how it is turned, and how much of it shows.
+fn icon(app: &mut App) -> (f64, f64, f32) {
+    let red = Color::RED.resolve(rustui::style::ColorScheme::Light);
+    let mut opacity = 1.0;
+    for op in app.ops() {
+        match op {
+            DrawOp::PushOpacity(o) => opacity = o,
+            DrawOp::Fill { brush: rustui::peniko::Brush::Solid(c), transform, .. } if c.components == red => {
+                let c = transform.as_coeffs();
+                return (c[0].hypot(c[1]), c[1].atan2(c[0]).to_degrees(), opacity);
+            }
+            _ => {}
+        }
+    }
+    panic!("there is no icon");
+}
+#[test]
+fn icons_move_once_for_each_change() {
+    let likes = rustui::state::State::new(0);
+    let mut app = App::new(move || ui! { Image(systemName: "star.fill").foregroundStyle(.red).symbolEffect(.bounce, value: likes.get()) });
+    let rest = icon(&mut app).0;
+    app.wait(0.2);
+    assert_eq!(icon(&mut app).0, rest, "not when it appears");
+    likes.set(1);
+    app.wait(0.2);
+    assert!((icon(&mut app).0 / rest - 1.25).abs() < 0.02);
+    // The second one waits for the first.
+    likes.set(2);
+    app.wait(0.22);
+    assert!((icon(&mut app).0 / rest - 0.91).abs() < 0.02);
+    app.wait(0.48);
+    assert!((icon(&mut app).0 / rest - 1.25).abs() < 0.02, "{:?}", icon(&mut app));
+    app.wait(0.6);
+    assert!(icon(&mut app).0 == rest && app.is_idle());
+}
+#[test]
+fn icons_come_to_rest_at_the_end_of_a_turn() {
+    let on = rustui::state::State::new(false);
+    let mut app = App::new(move || {
+        ui! { VStack { Image(systemName: "star.fill").foregroundStyle(.red).symbolEffect(.rotate, isActive: on.get()).symbolEffect(.pulse, isActive: false) } }
+    });
+    assert!(app.is_idle());
+    on.set(true);
+    app.wait(3.0);
+    // One slow turn of 2.5 seconds, and then 180 degrees in each.
+    assert!((icon(&mut app).1 - 90.0).abs() < 4.0, "{:?}", icon(&mut app));
+    on.set(false);
+    app.wait(0.5);
+    assert!((icon(&mut app).1.abs() - 180.0).abs() < 4.0, "{:?}", icon(&mut app));
+    app.wait(1.0 + 2.6);
+    assert!(icon(&mut app).1 == 0.0 && app.is_idle());
+
+    let on = rustui::state::State::new(true);
+    let mut app = App::new(move || ui! { Image(systemName: "star.fill").foregroundStyle(.red).symbolEffect(.pulse, isActive: on.get()) });
+    app.wait(1.0);
+    assert!((icon(&mut app).2 - 0.3).abs() < 0.02);
+    on.set(false);
+    app.wait(0.5);
+    assert!((icon(&mut app).2 - 0.65).abs() < 0.08);
+    app.wait(0.6);
+    assert!(icon(&mut app).2 == 1.0 && app.is_idle());
+}
+#[test]
+fn only_the_icon_of_a_label_moves() {
+    let on = rustui::state::State::new(true);
+    let mut app = App::new(move || ui! { Label("Title", systemImage: "star.fill").foregroundStyle(.red).symbolEffect(.pulse, isActive: on.get()) });
+    app.wait(1.0);
+    let mut opacity = vec![1.0];
+    for op in app.ops() {
+        match op {
+            DrawOp::PushOpacity(o) => opacity.push(o),
+            DrawOp::PushClip { .. } => opacity.push(1.0),
+            DrawOp::Pop => _ = opacity.pop(),
+            DrawOp::Glyphs { .. } => assert_eq!(opacity.iter().product::<f32>(), 1.0),
+            _ => {}
+        }
+    }
+    assert!((icon(&mut app).2 - 0.3).abs() < 0.02);
+}

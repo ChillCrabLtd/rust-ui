@@ -427,6 +427,10 @@ define_class!(
                 SubmitLabel::Continue => UIReturnKeyType::Continue,
             }
         }
+        #[unsafe(method(enablesReturnKeyAutomatically))]
+        fn enables_return_key_automatically(&self) -> bool {
+            self.input_traits().return_key_needs_text
+        }
         #[unsafe(method(autocapitalizationType))]
         fn autocapitalization_type(&self) -> UITextAutocapitalizationType {
             match self.input_traits().capitalization {

@@ -47,24 +47,35 @@ primitive!([V: View, E: Element] Modified<V, E>, sections V::SECTIONS, rows |thi
 });
 
 /// Changes the environment of a view.
+///
+/// A closure has all the types of the function that it is in, so one that is
+/// written in a modifier also names the view that is modified. Were it a part of
+/// the type here, that view would be in there twice, and after ten modifiers a
+/// thousand times. The compiler took minutes and gigabytes for such types.
 #[derive(Clone)]
-pub struct EnvModified<V, F> {
+pub struct EnvModified<V> {
     content: V,
-    change: F,
+    change: Rc<dyn Fn(&mut Env)>,
 }
-primitive!([V: View, F: FnOnce(&mut Env) + Clone + 'static] EnvModified<V, F>, sections V::SECTIONS, rows |this, to| {
-    to.with_env(this.change, |to| this.content.rows(to));
+impl<V> EnvModified<V> {
+    fn new(content: V, change: impl FnOnce(&mut Env) + Clone + 'static) -> Self {
+        EnvModified { content, change: Rc::new(move |e| change.clone()(e)) }
+    }
+}
+primitive!([V: View] EnvModified<V>, sections V::SECTIONS, rows |this, to| {
+    to.with_env(|e| (this.change)(e), |to| this.content.rows(to));
 }, |this, cx| {
-    cx.with_env(this.change, |cx| this.content.build(cx));
+    cx.with_env(|e| (this.change)(e), |cx| this.content.build(cx));
 });
 
-/// Runs code while a view is being built.
+/// Runs code while a view is being built. Its type is left out for the same
+/// reason as in [`EnvModified`].
 #[derive(Clone)]
-pub struct Hooked<V, F> {
+pub struct Hooked<V> {
     content: V,
-    hook: F,
+    hook: Rc<dyn Fn(&mut BuildCx)>,
 }
-primitive!([V: View, F: FnOnce(&mut BuildCx) + Clone + 'static] Hooked<V, F>, |this, cx| {
+primitive!([V: View] Hooked<V>, |this, cx| {
     cx.scope("hook", |cx| (this.hook)(cx));
     // A scope of its own, so hooks on the same view do not share storage.
     cx.scope("hooked", |cx| this.content.build(cx));
@@ -803,7 +814,7 @@ macro_rules! env_modifiers {
     ($($(#[$doc:meta])* $name:ident($($arg:ident: $ty:ty),*) |$env:ident| $change:expr;)*) => {$(
         $(#[$doc])*
         fn $name(self, $($arg: $ty),*) -> impl View {
-            EnvModified { content: self, change: move |$env: &mut Env| { $change; } }
+            EnvModified::new(self, move |$env: &mut Env| { $change; })
         }
     )*};
 }
@@ -927,10 +938,14 @@ pub(crate) trait ElementExt: View {
     /// The usual colour of a part of a control, instead of one that the app chose
     /// for what is around it.
     fn colored(self, color: Color) -> impl View {
-        EnvModified { content: self, change: move |e: &mut Env| (e.foreground, e.foreground_given) = (Some(color.into()), false) }
+        EnvModified::new(self, move |e: &mut Env| (e.foreground, e.foreground_given) = (Some(color.into()), false))
     }
-    fn hook<F: FnOnce(&mut BuildCx) + Clone + 'static>(self, hook: F) -> Hooked<Self, F> {
-        Hooked { content: self, hook }
+    /// For search fields, which have nothing to submit without text.
+    fn return_key_needs_text(self) -> impl View {
+        EnvModified::new(self, |e: &mut Env| e.input.return_key_needs_text = true)
+    }
+    fn hook(self, hook: impl FnOnce(&mut BuildCx) + Clone + 'static) -> Hooked<Self> {
+        Hooked { content: self, hook: Rc::new(move |cx| hook.clone()(cx)) }
     }
     fn gesture_of(self, gesture: impl crate::gesture::Gesture) -> impl View {
         attached(self, Attached::new(gesture, Rank::Normal))
@@ -1090,7 +1105,7 @@ pub trait ViewExt: View {
     /// `.glassEffect().glassEffectID("menu", in: self.space)`.
     fn glass_effect_id(self, id: impl Hash, within: Namespace) -> impl View {
         let key = MatchKey(within.0, hash_of(&id));
-        EnvModified { content: self, change: move |e: &mut Env| e.glass_id = Some(key) }
+        EnvModified::new(self, move |e: &mut Env| e.glass_id = Some(key))
     }
     /// Where the view can be touched, which is otherwise all of its frame:
     /// `.contentShape(Circle())` in `ui!`.
@@ -1235,7 +1250,7 @@ pub trait ViewExt: View {
         /// Gradients go across each text, icon and shape by itself.
         foreground_style(style: impl Into<Fill> + Clone + 'static) |e| (e.foreground, e.foreground_given) = (Some(style.into()), true);
         /// The accent colour of controls.
-        tint(color: Color) |e| (e.tint, e.tinted) = (color, true);
+        tint(color: Color) |e| (e.tint, e.tinted) = (color.or_tint(e.tint), true);
         /// The most lines of text to show, or a range such as `2..=5`, whose
         /// start is space that is taken even by shorter text.
         line_limit(lines: impl IntoLineLimit) |e| (e.min_lines, e.line_limit) = lines.into_line_limit();
@@ -1366,18 +1381,18 @@ pub trait ViewExt: View {
     /// The colours of values by their names: `.chartForegroundStyleScale([("Tea", Color::GREEN)])`.
     fn chart_foreground_style_scale<S: Into<String>>(self, colors: impl IntoIterator<Item = (S, Color)>) -> impl View {
         let colors: Vec<(String, Color)> = colors.into_iter().map(|(name, c)| (name.into(), c)).collect();
-        EnvModified { content: self, change: move |e: &mut Env| Rc::make_mut(&mut e.chart).colors = colors }
+        EnvModified::new(self, move |e: &mut Env| Rc::make_mut(&mut e.chart).colors = colors)
     }
     /// Keeps the value under a finger that rests on a chart or moves across it,
     /// and `None` once it lifts. In `ui!`: `.chartXSelection(value: $day)`.
     fn chart_x_selection<T: Plottable + PartialEq + Clone + 'static>(self, value: impl Into<Binding<Option<T>>>) -> impl View {
         let selection = charts::ChartSelection::new(value.into());
-        EnvModified { content: self, change: move |e: &mut Env| Rc::make_mut(&mut e.chart).selection = Some(selection) }
+        EnvModified::new(self, move |e: &mut Env| Rc::make_mut(&mut e.chart).selection = Some(selection))
     }
     /// The same for the slices of a pie: the sum of what is before the finger.
     fn chart_angle_selection<T: Plottable + PartialEq + Clone + 'static>(self, value: impl Into<Binding<Option<T>>>) -> impl View {
         let selection = charts::ChartSelection::new(value.into());
-        EnvModified { content: self, change: move |e: &mut Env| Rc::make_mut(&mut e.chart).angle_selection = Some(selection) }
+        EnvModified::new(self, move |e: &mut Env| Rc::make_mut(&mut e.chart).angle_selection = Some(selection))
     }
     /// Supplies a value to `#[environment]` fields of the same type below. When
     /// it changes, only the views with such a field run again.
@@ -1390,7 +1405,7 @@ pub trait ViewExt: View {
     }
     /// Stops interaction and dims controls.
     fn disabled(self, disabled: bool) -> impl View {
-        EnvModified { content: self.element(HitTesting(!disabled, disabled)), change: move |e: &mut Env| e.disabled |= disabled }
+        EnvModified::new(self.element(HitTesting(!disabled, disabled)), move |e: &mut Env| e.disabled |= disabled)
     }
 
     // Geometry and preferences
@@ -1438,7 +1453,7 @@ pub trait ViewExt: View {
     /// Runs when return is pressed in a text field inside this view.
     fn on_submit(self, action: impl FnMut() + 'static) -> impl View {
         let action = shared(action);
-        EnvModified { content: self, change: move |e: &mut Env| e.submit.insert(0, action) }
+        EnvModified::new(self, move |e: &mut Env| e.submit.insert(0, action))
     }
     /// Keeps a `#[focus_state]` true while the field has focus. Writing to the
     /// state moves the focus.
@@ -1446,7 +1461,7 @@ pub trait ViewExt: View {
         let state = condition.into();
         let read = state.clone();
         let link = FocusLink { is_on: Rc::new(move || read.get()), set: Rc::new(move |on| state.set(on)) };
-        EnvModified { content: self, change: move |e: &mut Env| e.focus_links.push(link) }
+        EnvModified::new(self, move |e: &mut Env| e.focus_links.push(link))
     }
     /// [`ViewExt::focused`] for a state that says which of several fields has
     /// focus, if any.
@@ -1455,7 +1470,7 @@ pub trait ViewExt: View {
         let (read, mine) = (state.clone(), value.clone());
         let is_on = move || read.get().as_ref() == Some(&mine);
         let link = FocusLink { is_on: Rc::new(is_on), set: Rc::new(move |on| state.set(on.then(|| value.clone()))) };
-        EnvModified { content: self, change: move |e: &mut Env| e.focus_links.push(link) }
+        EnvModified::new(self, move |e: &mut Env| e.focus_links.push(link))
     }
 
     // Interaction
@@ -1506,7 +1521,7 @@ pub trait ViewExt: View {
     fn keyboard_shortcut(self, shortcut: impl Into<KeyboardShortcut>) -> impl View {
         let shortcut = shortcut.into();
         let is_default = shortcut == KeyboardShortcut::DEFAULT_ACTION;
-        EnvModified { content: self.element(ShortcutEl(shortcut)), change: move |e: &mut Env| e.default_action = is_default }
+        EnvModified::new(self.element(ShortcutEl(shortcut)), move |e: &mut Env| e.default_action = is_default)
     }
     /// The same with other modifiers, or with none. In `ui!`:
     /// `.keyboardShortcut("s", modifiers: [.command, .shift])`.
@@ -1543,6 +1558,17 @@ pub trait ViewExt: View {
     /// `.dropDestination(for: Card) { |cards, _| .. true } isTargeted: { |over| self.over = over }`.
     fn drop_destination<T: Clone + 'static>(self, action: impl Fn(Vec<T>, Point) -> bool + 'static, is_targeted: impl Fn(bool) + 'static) -> impl View {
         self.element(drops::DropEl::new(action, is_targeted))
+    }
+    /// Moves the icons in the view as long as `is_active` is true, and then to the
+    /// end of what they do: `.symbolEffect(.pulse)`, `.symbolEffect(.rotate, isActive:
+    /// self.is_loading.get())`.
+    fn symbol_effect(self, effect: SymbolEffect, is_active: bool) -> impl View {
+        symbol_effect::Effected { content: self, effect, when: symbol_effect::When::Is(is_active) }
+    }
+    /// The same once, whenever a value changes: `.symbolEffect(.bounce, value:
+    /// self.likes.get())`.
+    fn symbol_effect_value<T: PartialEq + Clone + 'static>(self, effect: SymbolEffect, value: T) -> impl View {
+        symbol_effect::Effected { content: self, effect, when: symbol_effect::When::Changes(motion::Trigger::new(value)) }
     }
     /// Lets the user feel something when `trigger` changes, on devices that can:
     /// `.sensoryFeedback(.success, trigger: self.saved.get())`.
@@ -1665,7 +1691,7 @@ pub trait ViewExt: View {
     /// Keeps the edit mode of the lists inside in a value of your own.
     fn edit_mode(self, mode: impl Into<Binding<EditMode>>) -> impl View {
         let mode = mode.into();
-        EnvModified { content: self, change: move |e: &mut Env| (e.edit_mode, e.edit_given) = (Some(mode), true) }
+        EnvModified::new(self, move |e: &mut Env| (e.edit_mode, e.edit_given) = (Some(mode), true))
     }
     /// Lets the user pull the scroll views inside down to load anew. In `ui!`:
     /// `.refreshable { self.items = load().await }`.
@@ -1677,7 +1703,7 @@ pub trait ViewExt: View {
 
     /// Where the scroll views inside come to rest.
     fn scroll_target_behavior(self, behavior: ScrollTargetBehavior) -> impl View {
-        EnvModified { content: self, change: move |e: &mut Env| e.scroll_targets = Some(behavior) }
+        EnvModified::new(self, move |e: &mut Env| e.scroll_targets = Some(behavior))
     }
     /// Makes the views in this stack the ones that `.viewAligned` aligns.
     fn scroll_target_layout(self) -> impl View {
@@ -1701,7 +1727,7 @@ pub trait ViewExt: View {
     /// end of a chat: `.defaultScrollAnchor(.bottom)` in `ui!`. They stay there
     /// when the content or the keyboard changes, until the user scrolls away.
     fn default_scroll_anchor(self, anchor: UnitPoint) -> impl View {
-        EnvModified { content: self, change: move |e: &mut Env| e.scroll_anchor = Some(anchor) }
+        EnvModified::new(self, move |e: &mut Env| e.scroll_anchor = Some(anchor))
     }
     /// Calls `action(old, new)` when the value that `of` makes from where a scroll
     /// view inside is has changed, and once at the start. In `ui!`:
@@ -1728,7 +1754,7 @@ pub trait ViewExt: View {
     /// Space around the content of the scroll views inside.
     fn content_margins(self, margins: impl IntoPadding) -> impl View {
         let margins = margins.into_insets();
-        EnvModified { content: self, change: move |e: &mut Env| e.content_margins = margins }
+        EnvModified::new(self, move |e: &mut Env| e.content_margins = margins)
     }
 
     // Identity and animation
@@ -1789,17 +1815,14 @@ pub trait ViewExt: View {
     /// How content disappears under the bars at some edges of the scroll views
     /// inside. In `ui!`: `.scrollEdgeEffectStyle(.soft, for: .bottom)`.
     fn scroll_edge_effect_style(self, style: ScrollEdgeEffectStyle, edges: Edge) -> impl View {
-        EnvModified {
-            content: self,
-            change: move |e: &mut Env| {
-                if edges.contains(Edge::TOP) {
-                    e.scroll_edges.0 = style;
-                }
-                if edges.contains(Edge::BOTTOM) {
-                    e.scroll_edges.1 = style;
-                }
-            },
-        }
+        EnvModified::new(self, move |e: &mut Env| {
+            if edges.contains(Edge::TOP) {
+                e.scroll_edges.0 = style;
+            }
+            if edges.contains(Edge::BOTTOM) {
+                e.scroll_edges.1 = style;
+            }
+        })
     }
     /// Changes the view as it comes into sight in a scroll view and leaves again:
     /// `.scrollTransition { |effect, phase| effect.opacity(if phase.is_identity() { 1.0 } else { 0.3 }) }`.

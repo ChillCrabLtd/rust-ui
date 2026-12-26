@@ -1645,6 +1645,8 @@ pub struct PaintCx<'a> {
     layers: Vec<(Rect, f64)>,
     /// Product of the opacity layers around the node.
     pub(crate) alpha: f64,
+    /// How many effects around the node make a picture of it first.
+    groups: usize,
     pub(crate) gathering: crate::views::Gathering,
     /// The scroll views around the node, outermost first.
     pub(crate) scrollers: Vec<crate::views::Scroller>,
@@ -1687,6 +1689,7 @@ impl<'a> PaintCx<'a> {
             clip: Rect::from_origin_size(Point::ZERO, window),
             layers: Vec::new(),
             alpha: 1.0,
+            groups: 0,
             gathering: crate::views::Gathering::Off,
             scrollers: Vec::new(),
             size: window,
@@ -1729,13 +1732,19 @@ impl<'a> PaintCx<'a> {
     /// Applies an effect to everything that `paint` draws, as one picture.
     pub(crate) fn group(&mut self, effect: Effect, paint: impl FnOnce(&mut Self)) {
         let below = std::mem::take(&mut self.scene.ops);
+        self.groups += 1;
         paint(self);
+        self.groups -= 1;
         let content = std::mem::replace(&mut self.scene.ops, below);
         if content.iter().any(|op| matches!(op, DrawOp::Native { .. })) {
             self.around_natives(effect, content);
         } else if !content.is_empty() {
             self.scene.ops.push(DrawOp::Group { effect, content: Rc::new(content) });
         }
+    }
+    /// Whether what is painted can blend with everything that is behind it.
+    pub(crate) fn sees_behind(&self) -> bool {
+        self.groups == 0 && self.alpha == 1.0
     }
     /// Effects do not reach views of the system, which are not in the picture.
     /// They can have a shadow, and the shape of a mask.

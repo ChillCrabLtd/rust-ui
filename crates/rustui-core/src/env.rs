@@ -156,6 +156,8 @@ pub struct Env {
     pub(crate) labels_hidden: bool,
     /// What the next piece of glass inside is called.
     pub(crate) glass_id: Option<crate::element::MatchKey>,
+    /// How icons move, the outermost first.
+    pub(crate) symbol_effects: Vec<crate::views::Moves>,
     /// At the top and at the bottom of the scroll views inside.
     pub(crate) scroll_edges: (crate::views::ScrollEdgeEffectStyle, crate::views::ScrollEdgeEffectStyle),
     pub(crate) content_transition: crate::views::ContentTransition,
@@ -257,6 +259,7 @@ impl Default for Env {
             tinted: false,
             labels_hidden: false,
             glass_id: None,
+            symbol_effects: Vec::new(),
             scroll_edges: Default::default(),
             content_transition: Default::default(),
             toggle_style: Default::default(),
@@ -370,7 +373,7 @@ impl Env {
     pub(crate) fn look(&self) -> Appearance {
         let contrast = if self.settings.increase_contrast { ColorSchemeContrast::Increased } else { ColorSchemeContrast::Standard };
         let AccessibilitySettings { reduce_transparency, reduce_motion, .. } = self.settings;
-        Appearance { scheme: self.scheme, contrast, reduce_transparency, reduce_motion, direction: self.direction, elevated: self.in_sheet }
+        Appearance { scheme: self.scheme, contrast, reduce_transparency, reduce_motion, direction: self.direction, elevated: self.in_sheet, tint: self.tint }
     }
     /// The colour of text here, or the first one of a gradient.
     pub(crate) fn foreground_color(&self) -> Option<Color> {
@@ -515,6 +518,7 @@ impl PartialEq for Env {
             tinted,
             labels_hidden,
             glass_id,
+            symbol_effects,
             scroll_edges,
             content_transition,
             toggle_style,
@@ -574,8 +578,16 @@ impl PartialEq for Env {
                 (a, b) => a.is_none() && b.is_none(),
             }
             && (scroll_anchor, scroll_disabled, indicators_hidden) == (&other.scroll_anchor, &other.scroll_disabled, &other.indicators_hidden)
-            && (scroll_targets, scroll_ids, tinted, labels_hidden, content_transition, glass_id)
-                == (&other.scroll_targets, &other.scroll_ids, &other.tinted, &other.labels_hidden, &other.content_transition, &other.glass_id)
+            && (scroll_targets, scroll_ids, tinted, labels_hidden, content_transition, glass_id, symbol_effects)
+                == (
+                    &other.scroll_targets,
+                    &other.scroll_ids,
+                    &other.tinted,
+                    &other.labels_hidden,
+                    &other.content_transition,
+                    &other.glass_id,
+                    &other.symbol_effects,
+                )
             && (toggle_style, label_style, progress_view_style) == (&other.toggle_style, &other.label_style, &other.progress_view_style)
             && menu_order == &other.menu_order
             && (button_border_shape, button_repeat_behavior) == (&other.button_border_shape, &other.button_repeat_behavior)

@@ -20,7 +20,7 @@ use std::time::Duration;
 type Counter = Rc<Cell<u64>>;
 /// Counts how often a trigger has changed, so that its type does not matter.
 #[derive(Clone)]
-pub(crate) struct Trigger(Rc<dyn Fn(&mut BuildCx) -> u64>);
+pub(crate) struct Trigger(pub Rc<dyn Fn(&mut BuildCx) -> u64>);
 impl Trigger {
     pub fn new<T: PartialEq + Clone + 'static>(value: T) -> Self {
         Trigger(Rc::new(move |cx| {

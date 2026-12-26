@@ -193,10 +193,10 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
             let state = (*cx.local(|| Rc::new(WheelState::default()))).clone();
             let count = options.views.len() as i64;
             let choose = options.choose;
-            state.show(options.selected.unwrap_or(0) as i64, 0, count, VIEW_TURN);
+            state.show(options.selected.unwrap_or(0) as i64, (0, count), None, VIEW_TURN);
             let color = Color::PRIMARY.resolve(cx.env.look());
-            let look = WheelLook { color, width: None, alignment: Alignment::CENTER };
-            let el = WheelEl { state, name, disabled: cx.env.disabled, content: WheelContent::Views, choose: Rc::new(move |i| choose(i as usize)), look };
+            let look = WheelLook { color, area: None, alignment: Alignment::CENTER };
+            let el = WheelEl { state, name, disabled: cx.env.disabled, content: WheelContent::Views, choose: Rc::new(move |_, i| choose(i as usize)), look };
             let wheel = Node::new(cx.id.child("wheel el"), el, kids);
             let band = BandEl(band_color(cx), VIEW_BAND);
             cx.push(band, vec![wheel]);
@@ -223,7 +223,10 @@ component!([T: PartialEq + Clone + 'static] Picker<T>, |this, cx| {
             let (pill, track) = (pill.resolve(scheme), track.resolve(scheme));
             let choice = Choice { count, choose: options.choose, tap: None };
             let (still, disabled) = (scheme.reduce_motion, cx.env.disabled);
-            cx.push(SegmentsEl { height: if style == PickerStyle::Scopes { SEGMENTS } else { SEGMENTS - 1.0 }, name, still, disabled, selected: options.selected, choice, slide, pill, track }, titles);
+            let large = matches!(cx.env.control_size, ControlSize::Large | ControlSize::ExtraLarge);
+            let height = if large && style == PickerStyle::Segmented { LARGE_SEGMENTS } else { SEGMENTS };
+            let room = if style == PickerStyle::Scopes { height } else { height - 1.0 };
+            cx.push(SegmentsEl { room, height, name, still, disabled, selected: options.selected, choice, slide, pill, track }, titles);
         }
     }
 });
@@ -244,8 +247,10 @@ component!([] OptionsPage, |this, cx| {
 
 /// How high segments are drawn.
 const SEGMENTS: f64 = 32.0;
+const LARGE_SEGMENTS: f64 = 49.0;
 struct SegmentsEl {
     /// The room they take, which is a point less by themselves.
+    room: f64,
     height: f64,
     name: String,
     still: bool,
@@ -267,27 +272,27 @@ impl Element for SegmentsEl {
     }
     fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
         let widest = n.children.iter().map(|c| c.measure(Proposal::UNSPECIFIED, cx).width).fold(0.0, f64::max);
-        let natural = (widest + 24.0) * self.choice.count as f64;
-        Size::new(p.width.map_or(natural, |w| if w.is_finite() { w } else { natural.max(w) }), self.height)
+        let natural = (widest + 20.0) * self.choice.count as f64;
+        Size::new(p.width.map_or(natural, |w| if w.is_finite() { w } else { natural.max(w) }), self.room)
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
         let w = self.cell(size.width);
         for (i, c) in n.children.iter_mut().enumerate() {
-            let p = Proposal::new(w - 8.0, 32.0);
+            let p = Proposal::new(w - 8.0, self.height);
             let s = c.measure(p, cx);
-            c.place(Point::new(w * i as f64 + (w - s.width) / 2.0, (32.0 - s.height) / 2.0), p, cx);
+            c.place(Point::new(w * i as f64 + (w - s.width) / 2.0, (self.height - s.height) / 2.0), p, cx);
         }
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         let w = self.cell(cx.size.width);
-        cx.fill(super::shapes::capsule(Rect::new(0.0, 0.0, cx.size.width, SEGMENTS)), solid(self.track));
+        cx.fill(super::shapes::capsule(Rect::new(0.0, 0.0, cx.size.width, self.height)), solid(self.track));
         if self.selected.is_none() {
             return n.paint_children(cx);
         }
         let (at, lift) = self.slide.step(cx);
-        let give = self.slide.give(cx, w, 28.0, self.still);
+        let give = self.slide.give(cx, w, self.height - 4.0, self.still);
         let at = if n.rtl { self.choice.count as f64 - 1.0 - at } else { at };
-        let pill = Rect::new(w * at + 2.0, 2.0, w * (at + 1.0) - 2.0, 30.0);
+        let pill = Rect::new(w * at + 2.0, 2.0, w * (at + 1.0) - 2.0, self.height - 2.0);
         marker(cx, pill, lift, self.pill);
         labels(cx, pill, (Vec2::new(11.8, 8.2) + give) * lift, lift, 0.0, &n.children, &n.children);
     }
@@ -295,7 +300,7 @@ impl Element for SegmentsEl {
         let w = self.cell(cx.size.width);
         let last = self.choice.count.saturating_sub(1);
         let place = move |i: usize| if n.rtl { last.saturating_sub(i) as f64 } else { i as f64 };
-        let cell = move |i: usize| Rect::new(w * place(i), 0.0, w * (place(i) + 1.0), 32.0);
+        let cell = move |i: usize| Rect::new(w * place(i), 0.0, w * (place(i) + 1.0), self.height);
         let state = if self.disabled { AccessibilityTraits::IS_DISABLED } else { AccessibilityTraits::default() };
         for mut group in cx.collect(|cx| cx.container(n, ContainerKind::Group, |cx| self.choice.access(n, 0, self.selected, state, cell, cx))) {
             group.label.clone_from(&self.name);
@@ -323,6 +328,8 @@ pub(crate) const BAND: f64 = 34.0;
 /// The same for pickers of the app's own views, which are the same size all over.
 const VIEW_TURN: f64 = 31.0;
 const VIEW_BAND: f64 = 32.0;
+/// How much is left of the colour of a row that cannot be selected.
+const NOT_ALLOWED: f32 = 0.23;
 
 /// A band across the middle of one or several wheels.
 pub(crate) struct BandEl(pub [f32; 4], pub f64);
@@ -355,8 +362,14 @@ pub(crate) struct WheelState {
     near: Cell<i64>,
 }
 impl WheelState {
-    /// Turns to a row, at once the first time.
-    pub fn show(&self, index: i64, first: i64, count: i64, turn: f64) {
+    /// Turns to a row, at once the first time. If the rows repeat, it is the
+    /// nearest that says the same.
+    pub fn show(&self, index: i64, (first, count): (i64, i64), cycle: Option<i64>, turn: f64) {
+        let near = self.selected.get().unwrap_or(index);
+        let index = match cycle.map(|c| (c, (index - near).rem_euclid(c))) {
+            Some((c, ahead)) => near + if ahead > c / 2 { ahead - c } else { ahead },
+            None => index,
+        };
         self.turn.set(turn);
         let moved = self.first.replace(first) != first;
         self.count.set(count);
@@ -380,28 +393,50 @@ pub(crate) type WheelText = Rc<dyn Fn(i64) -> String>;
 pub(crate) struct Wheel {
     /// What it is for, to be spoken.
     pub name: &'static str,
-    pub index: i64,
+    /// The number of the row that is selected now.
+    pub index: Rc<dyn Fn() -> i64>,
     pub range: std::ops::Range<i64>,
+    /// After so many rows they repeat, on and on.
+    pub cycle: Option<i64>,
     pub text: WheelText,
-    pub choose: Rc<dyn Fn(i64)>,
+    /// Rows that cannot be selected are pale, and the wheel turns back from them.
+    pub allows: Rc<dyn Fn(i64) -> bool>,
+    /// Gets the number of the row that was selected before, and of the new one.
+    pub choose: Rc<dyn Fn(i64, i64)>,
     pub width: f64,
+    /// Where the text can be, from the leading edge.
+    pub text_area: (f64, f64),
     pub alignment: Alignment,
 }
+/// How often the rows of a wheel without an end are there in each direction.
+const ROUNDS: i64 = 200;
 component!([] Wheel, |this, cx| {
     let state = (*cx.local(|| Rc::new(WheelState::default()))).clone();
-    state.show(this.index, this.range.start, this.range.end - this.range.start, TURN);
-    let look = WheelLook { color: Color::PRIMARY.resolve(cx.env.look()), width: Some(this.width), alignment: this.alignment };
+    let range = this.cycle.map_or(this.range, |c| -ROUNDS * c..ROUNDS * c);
+    let rows = (range.start, range.end - range.start);
+    state.show((this.index)(), rows, this.cycle, TURN);
+    let area = Some((this.width, this.text_area));
+    let look = WheelLook { color: Color::PRIMARY.resolve(cx.env.look()), area, alignment: this.alignment };
     let name = spoken(this.name, &cx.env.locale, &[]);
-    cx.push(WheelEl { state, name, disabled: cx.env.disabled, content: WheelContent::Text(this.text), choose: this.choose, look }, vec![]);
+    let (wheel, index, cycle, choose) = (state.clone(), this.index, this.cycle, this.choose);
+    let choose = move |from, to| {
+        choose(from, to);
+        // If that row could not be selected, nothing may have changed.
+        wheel.show(index(), rows, cycle, TURN);
+    };
+    let content = WheelContent::Text(this.text, this.allows);
+    cx.push(WheelEl { state, name, disabled: cx.env.disabled, content, choose: Rc::new(choose), look }, vec![]);
 });
 
 enum WheelContent {
     Views,
-    Text(WheelText),
+    /// With which rows can be selected.
+    Text(WheelText, Rc<dyn Fn(i64) -> bool>),
 }
 struct WheelLook {
     color: [f32; 4],
-    width: Option<f64>,
+    /// The width, and the part of it that has the text.
+    area: Option<(f64, (f64, f64))>,
     alignment: Alignment,
 }
 struct WheelEl {
@@ -409,7 +444,7 @@ struct WheelEl {
     name: String,
     disabled: bool,
     content: WheelContent,
-    choose: Rc<dyn Fn(i64)>,
+    choose: Rc<dyn Fn(i64, i64)>,
     look: WheelLook,
 }
 impl WheelEl {
@@ -422,13 +457,15 @@ impl WheelEl {
                 cx.with_transform(Affine::translate(-c.frame.center().to_vec2()), |cx| c.paint(cx));
                 cx.pop();
             }
-            WheelContent::Text(text) => {
+            WheelContent::Text(text, allows) => {
                 let font = Font::system(if magnified { WHEEL_FONT * MAGNIFIED } else { WHEEL_FONT }).monospaced_digit();
                 let layout = cx.text.layout(&[ShapedSpan::new(text(self.state.first.get() + row), font)], None, &Paragraph::new(1, TextAlignment::Leading));
-                let side = if n.rtl { 1.0 - self.look.alignment.0 } else { self.look.alignment.0 };
-                let x = (cx.size.width - 12.0 - layout.size.width) * side + 6.0 - cx.size.width / 2.0;
+                let width = cx.size.width;
+                let (start, end) = self.look.area.map_or((0.0, width), |a| a.1);
+                let x = start + (end - start - layout.size.width) * self.look.alignment.0;
+                let x = if n.rtl { width - x - layout.size.width } else { x } - width / 2.0;
                 let mut color = self.look.color;
-                color[3] *= alpha as f32;
+                color[3] *= alpha as f32 * if allows(self.state.first.get() + row) { 1.0 } else { NOT_ALLOWED };
                 for run in &layout.runs {
                     let transform = cx.transform * Affine::translate((x, -layout.size.height / 2.0));
                     cx.scene.ops.push(crate::scene::DrawOp::Glyphs { run: run.clone(), color, gradient: None, transform });
@@ -453,7 +490,7 @@ impl Element for WheelEl {
         let mut e = cx.element(n);
         e.label.clone_from(&self.name);
         e.value = match &self.content {
-            WheelContent::Text(text) => text(first + row),
+            WheelContent::Text(text, _) => text(first + row),
             WheelContent::Views => combine(cx.element(n), cx.collect(|cx| n.access_some((row as usize)..(row as usize + 1).min(n.children.len()), cx))).label,
         };
         if self.disabled {
@@ -463,14 +500,14 @@ impl Element for WheelEl {
             e.adjust = Some(Rc::new(move |direction| {
                 let to = if direction == AccessibilityAdjustmentDirection::Increment { row + 1 } else { row - 1 };
                 if (0..count).contains(&to) {
-                    choose(first + to);
+                    choose(first + row, first + to);
                 }
             }));
         }
         cx.push(e);
     }
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
-        let width = self.look.width.or(p.width.filter(|w| w.is_finite())).unwrap_or(320.0);
+        let width = self.look.area.map(|a| a.0).or(p.width.filter(|w| w.is_finite())).unwrap_or(320.0);
         Size::new(width, p.height.filter(|h| h.is_finite()).map_or(WHEEL, |h| h.clamp(0.0, WHEEL)))
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
@@ -489,9 +526,10 @@ impl Element for WheelEl {
         let at = scroll.offset.get() / self.state.turn.get();
         if !moving && !scroll.is_held() && state.turned.replace(false) {
             let row = state.first.get() + at.round() as i64;
-            if state.selected.replace(Some(row)) != Some(row) {
+            let from = state.selected.replace(Some(row));
+            if from != Some(row) {
                 let choose = self.choose.clone();
-                cx.store.noticed.borrow_mut().push(Rc::new(move || choose(row)));
+                cx.store.noticed.borrow_mut().push(Rc::new(move || choose(from.unwrap_or(row), row)));
             }
         }
         let (size, last) = (cx.size, state.count.get() - 1);
@@ -502,10 +540,12 @@ impl Element for WheelEl {
             crate::platform::feedback(crate::platform::SensoryFeedback::Selection);
         }
         let rows = (near - 4).max(0)..=(near + 4).min(last);
-        cx.push_clip(cx.bounds().to_path(0.1));
-        let band = Rect::new(0.0, middle.y - self.band() / 2.0, size.width, middle.y + self.band() / 2.0);
+        // Long names of days can start before the wheel.
+        let all = cx.bounds().inflate(14.0, 0.0);
+        cx.push_clip(all.to_path(0.1));
+        let band = Rect { y0: middle.y - self.band() / 2.0, y1: middle.y + self.band() / 2.0, ..all };
         // Around the band, rows lie on a cylinder and fade towards its edges.
-        let mut around = cx.bounds().to_path(0.1);
+        let mut around = all.to_path(0.1);
         around.extend(band.to_path(0.1).reverse_subpaths());
         cx.push_clip(around);
         for row in rows.clone() {
