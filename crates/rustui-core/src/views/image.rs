@@ -3,16 +3,18 @@
 use super::ViewExt;
 use super::accessibility::{AccessibilityExt, Unseen, icon_words};
 use super::modifiers::ElementExt;
+use super::shapes::Paint;
 use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::element::*;
 use crate::env::{Env, MakeBody, Rows};
 use crate::geometry::*;
 use crate::picture::{self, Picture, VectorImage};
 use crate::resource::{self, ImageResource, Loaded};
-use crate::scene::DrawOp;
+use crate::scene::{DrawOp, Effect};
 use crate::style::{Color, ColorScheme, Font, FontWeight, LayoutDirection};
 use crate::view::{AnyView, IntoLabel, View, primitive};
 use kurbo::{Cap, Join, Stroke, StrokeOpts};
+use peniko::Brush;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -57,6 +59,39 @@ pub struct Image {
     source: Source,
     resizable: bool,
     decorative: bool,
+    /// Whether it is drawn as it is, if the app says so.
+    rendering: Option<TemplateRenderingMode>,
+    interpolation: Interpolation,
+}
+/// How a picture is drawn, for `Image(.logo).renderingMode(..)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TemplateRenderingMode {
+    /// In its own colours.
+    Original,
+    /// In the colour of text, wherever it is not transparent.
+    Template,
+}
+impl TemplateRenderingMode {
+    pub const ORIGINAL: Self = Self::Original;
+    pub const TEMPLATE: Self = Self::Template;
+}
+/// What becomes of the pixels of a picture that is shown larger, for
+/// `Image(.sprite).interpolation(.none)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Interpolation {
+    /// They stay squares with sharp edges.
+    None,
+    /// Smooth. All that are not `None` are the same.
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+impl Interpolation {
+    pub const NONE: Self = Self::None;
+    pub const LOW: Self = Self::Low;
+    pub const MEDIUM: Self = Self::Medium;
+    pub const HIGH: Self = Self::High;
 }
 impl std::fmt::Debug for Image {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -75,7 +110,7 @@ pub fn Image(resource: ImageResource) -> Image {
 }
 impl Image {
     fn from(source: Source) -> Self {
-        Image { source, resizable: false, decorative: false }
+        Image { source, resizable: false, decorative: false, rendering: None, interpolation: Interpolation::default() }
     }
     /// A picture that says nothing, which VoiceOver leaves out.
     pub fn decorative(resource: ImageResource) -> Self {
@@ -121,6 +156,16 @@ impl Image {
     pub(crate) fn picture(picture: Rc<Picture>, scale: f64) -> Self {
         Self::from(Source::Picture(picture, scale))
     }
+    /// Draws a picture in the colour of text, or in its own colours.
+    pub fn rendering_mode(mut self, mode: impl Into<Option<TemplateRenderingMode>>) -> Self {
+        self.rendering = mode.into();
+        self
+    }
+    /// Keeps the pixels of small pictures sharp when they are shown larger.
+    pub fn interpolation(mut self, interpolation: Interpolation) -> Self {
+        self.interpolation = interpolation;
+        self
+    }
     /// Lets the image take the size it is offered instead of its own.
     pub fn resizable(mut self) -> Self {
         self.resizable = true;
@@ -129,9 +174,14 @@ impl Image {
 
     /// What to draw here for text in this font.
     pub(crate) fn art(&self, env: &Env, font: Font) -> Art {
+        let mut art = self.look(env, font);
+        (art.template, art.sharp) = (self.rendering == Some(TemplateRenderingMode::Template), self.interpolation == Interpolation::None);
+        art
+    }
+    fn look(&self, env: &Env, font: Font) -> Art {
         let picture = |picture: &Rc<Picture>, scale: f64, label: String| {
             let size = Size::new(f64::from(picture.natural.0) / scale, f64::from(picture.natural.1) / scale);
-            Art { kind: ArtKind::Picture(picture.clone()), size, baseline: size.height, label, name: String::new() }
+            Art { kind: ArtKind::Picture(picture.clone()), size, baseline: size.height, label, name: String::new(), template: false, sharp: false }
         };
         let height = font.size * if env.in_bar { 1.45 } else { 1.18 };
         match &self.source {
@@ -142,7 +192,7 @@ impl Image {
                 let outlines = icon.map(|i| i.outline(font.weight.0)).into_iter().map(|o| (o, 1.0)).collect();
                 let label = resource::spoken(&icon_words(name), &env.locale, &[]);
                 let kind = ArtKind::Icon(outlines, Size::new(24.0, 24.0));
-                Art { kind, size: Size::new(height, height), baseline: height * ICON_BASELINE, label, name: name.clone() }
+                Art { kind, size: Size::new(height, height), baseline: height * ICON_BASELINE, label, name: name.clone(), template: false, sharp: false }
             }
             Source::Symbol(Symbol::Own(own)) => {
                 let label = own.name().replace('_', " ");
@@ -150,13 +200,21 @@ impl Image {
                     Loaded::Picture(p, scale) => picture(&p, scale, label),
                     Loaded::Drawing(d) => {
                         let size = Size::new(d.width, d.height);
-                        Art { kind: ArtKind::Drawing(d), size, baseline: size.height, label, name: String::new() }
+                        Art { kind: ArtKind::Drawing(d), size, baseline: size.height, label, name: String::new(), template: false, sharp: false }
                     }
                     Loaded::Icon(d) => {
                         let outlines = picture::outlines(d, Some(font.weight.0));
                         let outlines = outlines.iter().map(|(path, _, opacity)| (Rc::new(path.clone()), *opacity)).collect();
                         let size = Size::new(height * d.width / d.height.max(1e-6), height);
-                        Art { kind: ArtKind::Icon(outlines, Size::new(d.width, d.height)), size, baseline: height * ICON_BASELINE, label, name: String::new() }
+                        Art {
+                            kind: ArtKind::Icon(outlines, Size::new(d.width, d.height)),
+                            size,
+                            baseline: height * ICON_BASELINE,
+                            label,
+                            name: String::new(),
+                            template: false,
+                            sharp: false,
+                        }
                     }
                 }
             }
@@ -175,6 +233,10 @@ pub(crate) struct Art {
     pub label: String,
     /// The name of a built-in icon.
     name: String,
+    /// It has the colour of text, whatever it is.
+    template: bool,
+    /// Its pixels stay squares.
+    sharp: bool,
 }
 enum ArtKind {
     /// Outlines on a grid, with their opacities. They have the colour of text.
@@ -186,25 +248,48 @@ impl Art {
     pub fn is_icon(&self) -> bool {
         matches!(self.kind, ArtKind::Icon(..))
     }
-    pub fn paint(&self, rect: Rect, color: [f32; 4], moves: bool, cx: &mut PaintCx) {
+    /// Whether it is painted with the brush of the text around it.
+    fn takes_color(&self) -> bool {
+        self.template || self.is_icon()
+    }
+    /// `brush` is what icons are painted with, and is laid out like `rect`.
+    pub fn paint(&self, rect: Rect, brush: &Brush, moves: bool, cx: &mut PaintCx) {
         let into = |grid: Size| Affine::translate(rect.origin().to_vec2()) * Affine::scale_non_uniform(rect.width() / grid.width, rect.height() / grid.height);
         match &self.kind {
-            ArtKind::Icon(outlines, grid) => cx.with_transform(into(*grid), |cx| {
+            ArtKind::Icon(outlines, grid) => {
                 for (path, opacity) in outlines {
-                    cx.fill((**path).clone(), super::shapes::solid([color[0], color[1], color[2], color[3] * opacity]));
+                    cx.fill(into(*grid) * (**path).clone(), brush.clone().multiply_alpha(*opacity));
                 }
-            }),
+            }
+            ArtKind::Drawing(d) if self.template => {
+                for (path, _, opacity) in picture::outlines(d, None).iter() {
+                    cx.fill(into(Size::new(d.width, d.height)) * path.clone(), brush.clone().multiply_alpha(*opacity));
+                }
+            }
             ArtKind::Drawing(d) => cx.with_transform(into(Size::new(d.width, d.height)), |cx| {
                 for (path, brush, _) in picture::outlines(d, None).iter() {
                     cx.fill(path.clone(), brush.clone());
                 }
             }),
+            // The colour, where the picture is.
+            ArtKind::Picture(_) if self.template => {
+                let below = std::mem::take(&mut cx.scene.ops);
+                self.paint_picture(rect, moves, cx);
+                let mask = Rc::new(std::mem::replace(&mut cx.scene.ops, below));
+                cx.group(Effect::Mask(mask), |cx| cx.fill(rect.to_path(0.1), brush.clone()));
+            }
+            ArtKind::Picture(_) => self.paint_picture(rect, moves, cx),
+        }
+    }
+    fn paint_picture(&self, rect: Rect, moves: bool, cx: &mut PaintCx) {
+        match &self.kind {
+            ArtKind::Icon(..) | ArtKind::Drawing(_) => {}
             ArtKind::Picture(p) => {
                 let c = cx.transform.as_coeffs();
                 let grown = c[0].hypot(c[1]).max(c[2].hypot(c[3]));
                 let pixels = rect.width().max(rect.height()) * grown * cx.display_scale;
                 if let Some((image, left)) = p.image(pixels, now(), moves) {
-                    cx.scene.ops.push(DrawOp::Image { image, rect, transform: cx.transform });
+                    cx.scene.ops.push(DrawOp::Image { image, rect, sharp: self.sharp, transform: cx.transform });
                     if let Some(left) = left {
                         cx.wake_at(now() + left);
                     }
@@ -237,8 +322,11 @@ pub(crate) fn filled(symbol: &Symbol) -> Symbol {
 impl Image {
     pub(crate) fn element(self, env: &Env) -> Rc<dyn Element> {
         let art = self.art(env, env.resolved_font());
-        let color = env.foreground.unwrap_or(Color::PRIMARY).resolve(env.look());
-        Rc::new(ArtEl { art, resizable: self.resizable, speaks: !self.decorative, moves: !env.settings.reduce_motion, color })
+        let fill = env.foreground.clone().filter(|f| f.first_color().is_some()).unwrap_or(Color::PRIMARY.into());
+        let paint = Paint::new(&fill, env.look());
+        // As large as the letters around it.
+        let redacted = env.is_redacted().then(|| (fill.first_color().unwrap_or(Color::PRIMARY).resolve(env.look()), env.resolved_font().size));
+        Rc::new(ArtEl { art, resizable: self.resizable, speaks: !self.decorative, moves: !env.settings.reduce_motion, paint, redacted })
     }
 }
 primitive!([] Image, |this, cx| {
@@ -253,7 +341,9 @@ struct ArtEl {
     speaks: bool,
     /// Whether pictures that can move do.
     moves: bool,
-    color: [f32; 4],
+    paint: Paint,
+    /// The colour of the square that is shown instead, and its size for an icon.
+    redacted: Option<([f32; 4], f64)>,
 }
 impl Element for ArtEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
@@ -274,17 +364,21 @@ impl Element for ArtEl {
         self.first_baseline(n, size, cx)
     }
     fn animatable(&self, out: &mut Vec<f64>) {
-        if self.art.is_icon() {
-            out.extend(self.color.map(f64::from));
+        if self.art.takes_color() {
+            self.paint.animatable(out);
         }
     }
     fn paint(&self, _: &Node, cx: &mut PaintCx) {
-        let mut color = [0.0; 4];
-        color.iter_mut().zip(&cx.data).for_each(|(c, v)| *c = *v as f32);
-        self.art.paint(cx.bounds(), color, self.moves, cx);
+        let bounds = cx.bounds();
+        if let Some((color, size)) = self.redacted {
+            let area = if self.art.is_icon() && !self.resizable { Rect::from_center_size(bounds.center(), (size, size)) } else { bounds };
+            return cx.fill_rect(area, super::redacted::faint(color));
+        }
+        let brush = self.paint.brush(bounds, &cx.data);
+        self.art.paint(bounds, &brush, self.moves, cx);
     }
     fn access(&self, n: &Node, cx: &mut AccessCx) {
-        if self.speaks {
+        if self.speaks && self.redacted.is_none() {
             let mut e = cx.element(n);
             e.label.clone_from(&self.art.label);
             e.identifier.clone_from(&self.art.name);
@@ -565,7 +659,7 @@ primitive!([T: View] LabelView<T>, |this, cx| {
         }
         // Rows of a list have a column for icons too.
         _ if cx.env.in_list => {
-            let color = cx.env.foreground.unwrap_or(cx.env.tint);
+            let color = cx.env.foreground.clone().unwrap_or(cx.env.tint.into());
             HStack((icon.foreground_style(color).frame(Frame::new().width(24)), this.title)).spacing(16.0).build(cx)
         }
         _ => HStack((icon, this.title)).spacing(8.0).build(cx),

@@ -260,29 +260,35 @@ component!([L: View] Button<L>, |this, cx| {
         _ => GlassOutline::Capsule,
     };
     let label = AnyView::new(this.label);
+    let label = if env.default_action && env.weight.is_none() { AnyView::new(label.font_weight(FontWeight::SEMIBOLD)) } else { label };
+    // What the app says about the colour goes before all of these.
+    let given = env.foreground_given;
+    let faded = if env.disabled { 0.75 } else { 1.0 };
+    let in_color = move |v: AnyView, color: Color| if given { AnyView::new(v.opacity(faded)) } else { AnyView::new(v.colored(color)) };
     let body = match &env.button_style {
-        ButtonStyle::Automatic => AnyView::new(label.foreground_style(tint).opacity(dim)),
+        ButtonStyle::Automatic if given => AnyView::new(label.opacity(dim)),
+        ButtonStyle::Automatic => AnyView::new(label.colored(tint).opacity(dim)),
         ButtonStyle::Plain => AnyView::new(label.opacity(dim)),
         ButtonStyle::Bordered => {
             let back = if is_pressed { Color::SYSTEM_FILL } else { Color::TERTIARY_SYSTEM_FILL };
-            AnyView::new(padded(label).foreground_style(tint).background(outline.fill(back)))
+            AnyView::new(in_color(padded(label), tint).background(outline.fill(back)))
         }
         ButtonStyle::BorderedProminent => {
             let (front, back) = if env.disabled { (Color::TERTIARY, Color::TERTIARY_SYSTEM_FILL) } else { (Color::WHITE, prominent) };
             let grey = if env.tinted || env.disabled || this.destructive { None } else { Some(INACTIVE_FILL) };
-            AnyView::new(padded(label).foreground_style(front).background(AccentFill(back.opacity(press), grey, outline)))
+            AnyView::new(in_color(padded(label), front).background(AccentFill(back.opacity(press), grey, outline)))
         }
         ButtonStyle::Glass => {
-            let front = if env.disabled || this.destructive { tint } else { env.foreground.unwrap_or(Color::PRIMARY) };
-            AnyView::new(padded(label).foreground_style(front).glass_effect(Glass::REGULAR.interactive(), outline))
+            let front = if env.disabled || this.destructive { tint } else { env.foreground_color().unwrap_or(Color::PRIMARY) };
+            AnyView::new(in_color(padded(label), front).glass_effect(Glass::REGULAR.interactive(), outline))
         }
         ButtonStyle::GlassProminent if env.disabled => {
-            AnyView::new(padded(label).foreground_style(tint).glass_effect(Glass::REGULAR, outline))
+            AnyView::new(in_color(padded(label), tint).glass_effect(Glass::REGULAR, outline))
         }
         ButtonStyle::GlassProminent => {
             let glass = Glass::REGULAR.tint(prominent).interactive();
             let glass = if env.tinted || this.destructive { glass } else { glass.accent() };
-            AnyView::new(padded(label).foreground_style(Color::WHITE).glass_effect(glass, outline))
+            AnyView::new(in_color(padded(label), Color::WHITE).glass_effect(glass, outline))
         }
         ButtonStyle::Custom(make) => make(ButtonConfiguration { label, is_pressed }),
     };
@@ -886,13 +892,13 @@ primitive!([] ProgressView, |this, cx| {
         ProgressViewStyle::Linear => false,
         ProgressViewStyle::Automatic => value.is_none(),
     };
-    let current = this.current.map(|c| c.font(Font::CAPTION).foreground_style(Color::SECONDARY));
+    let current = this.current.map(|c| c.font(Font::CAPTION).colored(Color::SECONDARY));
     if round {
         let ring = value.map(|v| {
             let v = v.clamp(0.0, 1.0);
             ZStack((Circle().stroke(Color::SYSTEM_FILL, 3), Circle().trim(0.0, v).stroke(cx.env.tint, 3).rotation_effect(-90))).frame(Frame::new().width(24).height(24))
         });
-        let label = this.label.map(|l| l.font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY));
+        let label = this.label.map(|l| l.font(Font::SUBHEADLINE).colored(Color::SECONDARY));
         // A label says better what is in progress.
         let spinner = value.is_none().then(|| Progress(None).accessibility_hidden(label.is_some()));
         let text = value.map(|v| crate::format::percent(v.clamp(0.0, 1.0), &cx.env.locale)).unwrap_or_default();

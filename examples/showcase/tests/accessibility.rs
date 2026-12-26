@@ -89,11 +89,13 @@ const PALE: [&str; 12] = [
 /// in the middle of a text.
 const SMALL: [&str; 4] = ["springs", "More", "Open a web page", "Share…"];
 /// The pages about lists, pickers and other parts of apps.
-const PARTS: [&str; 18] = [
+const PARTS: [&str; 24] = [
     "Swipe, refresh, edit",
     "Select rows",
     "Headers that stay",
     "Rows of their own",
+    "Space between rows",
+    "While it loads",
     "Sheets and covers",
     "Menus in menus",
     "Pages from values",
@@ -103,9 +105,13 @@ const PARTS: [&str; 18] = [
     "Numbers and gauges",
     "Boxes and links",
     "Styles of your own",
+    "Keys and pointers",
     "Scroll to a row",
     "Starting at the end",
     "Pages and cards",
+    "Up to the edges",
+    "What scrolling tells",
+    "One in front",
     "Grids",
     "A layout of your own",
 ];
@@ -247,7 +253,7 @@ fn the_largest_text_stays_on_screen() {
             app.nothing_sticks_out(page);
         }
         // Cards scroll sideways, and a table with three columns is too wide.
-        for page in PARTS.into_iter().filter(|p| !["Pages and cards", "Grids"].contains(p)) {
+        for page in PARTS.into_iter().filter(|p| !["Pages and cards", "Up to the edges", "Grids"].contains(p)) {
             let mut app = App::with(shot(), move || NavigationStack(showcase::parts::PartsTour()).environment(direction));
             app.open(page);
             app.nothing_sticks_out(page);

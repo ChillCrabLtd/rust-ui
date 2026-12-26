@@ -206,7 +206,7 @@ fn card(look: &Rc<ListLook>, traits: Vec<RowTrait>, place: &RowPlace, first: boo
     let env = |s: Rc<RowState>| {
         move |e: &mut crate::env::Env| {
             (e.row, e.list, e.in_list, e.stack) = (None, None, false, None);
-            (e.rows, e.tint, e.foreground, e.font) = (Choices::Swipe(s), Color::GRAY, None, Font::FOOTNOTE);
+            (e.rows, e.tint, e.foreground, e.foreground_given, e.font) = (Choices::Swipe(s), Color::GRAY, None, false, Font::FOOTNOTE);
         }
     };
     for (side, views) in actions.into_iter().enumerate() {
@@ -822,7 +822,9 @@ impl Element for RowEl {
             let x = if n.rtl { -x } else { x };
             let round = apart * (bounds.height() / 2.0).min(ROW_HEIGHT / 2.0);
             let (left, right) = if x > 0.0 { (round, 0.0) } else { (0.0, round) };
-            let shape = smooth_rect(bounds, [t.max(left), t.max(right), b.max(right), b.max(left)]);
+            // Without cards, rows reach the sides of the screen.
+            let whole = if apart > 0.0 { bounds } else { self.reach(bounds, n.rtl) };
+            let shape = smooth_rect(whole, [t.max(left), t.max(right), b.max(right), b.max(left)]);
             cx.with_transform(Affine::translate((x, 0.0)), |cx| {
                 let behind = &n.children[1..1 + self.parts.background];
                 if behind.is_empty() || self.selected || apart > 0.0 {
@@ -921,17 +923,27 @@ impl Element for RowEl {
     }
 }
 impl RowEl {
+    /// The area that a row without a card fills.
+    fn reach(&self, bounds: Rect, rtl: bool) -> Rect {
+        if self.look.inset() || self.look.pane {
+            return bounds;
+        }
+        let (before, after) = self.look.state.scroll.borrow().as_ref().map_or((0.0, 0.0), |s| s.beside.get());
+        let (left, right) = if rtl { (after, before) } else { (before, after) };
+        Rect { x0: bounds.x0 - left, x1: bounds.x1 + right, ..bounds }
+    }
     fn paint_lines(&self, n: &Node, (first, last): (bool, bool), hidden: f64, cx: &mut PaintCx) {
         let look = &self.look;
         let (w, h) = (cx.size.width, cx.size.height);
+        let whole = self.reach(cx.bounds(), n.rtl);
         let mut color = look.separator;
         color[3] *= 1.0 - hidden.clamp(0.0, 1.0) as f32;
         if look.style == ListStyle::Grouped {
             if first {
-                cx.fill_rect(Rect::new(0.0, 0.0, w, 1.0), color);
+                cx.fill_rect(Rect { y1: 1.0, ..whole }, color);
             }
             if last {
-                return cx.fill_rect(Rect::new(0.0, h - 1.0, w, h), color);
+                return cx.fill_rect(Rect { y0: h - 1.0, ..whole }, color);
             }
         }
         if look.pane || self.hides.1 || (last && !look.pins_headers()) || look.state.line_is_hidden(self.index) {

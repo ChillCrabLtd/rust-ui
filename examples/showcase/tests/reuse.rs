@@ -79,7 +79,7 @@ fn describe(ops: &[DrawOp], out: &mut Vec<String>) {
             DrawOp::Fill { path, brush, transform } => format!("fill {:?} {brush:?} {transform:?}", path.elements()),
             DrawOp::FillRect { rect, color, transform } => format!("rect {rect:?} {color:?} {transform:?}"),
             DrawOp::Stroke { path, style, brush, transform } => format!("stroke {:?} {style:?} {brush:?} {transform:?}", path.elements()),
-            DrawOp::Glyphs { run, color, transform } => format!("text {:?} {} {color:?} {transform:?}", run.glyphs, run.size),
+            DrawOp::Glyphs { run, color, gradient, transform } => format!("text {:?} {} {color:?} {gradient:?} {transform:?}", run.glyphs, run.size),
             DrawOp::Shadow { rect, radius, blur, color, transform } => format!("shadow {rect:?} {radius} {blur} {color:?} {transform:?}"),
             DrawOp::Image { rect, transform, .. } => format!("image {rect:?} {transform:?}"),
             DrawOp::PushClip { path, transform } => format!("clip {:?} {transform:?}", path.elements()),

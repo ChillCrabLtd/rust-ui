@@ -502,7 +502,11 @@ impl LazyEl {
                     Some(Odd::Section(_, footer)) => footer,
                     _ => self.rows.segment(b).0.role == Role::Footer,
                 });
-                y += style.gap(before.is_some() || i > 0, footer, has_header);
+                let own = segment.env.list_section_spacing;
+                let above = before.map_or(own, |(b, _)| self.rows.segment(b).0.env.list_section_spacing);
+                y += style.gap(before.is_some() || i > 0, footer, has_header, style.section_spacing(above, own));
+            } else if section.is_none() && segment.role == Role::Row && (i > 0 || !first) {
+                y += style.row_spacing();
             }
             y += style.place(n, segment.role, (first && i == 0, last && i + 1 == count), Some(index), y, across, cx);
         }

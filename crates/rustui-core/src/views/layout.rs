@@ -56,19 +56,21 @@ fn given<T: Clone + 'static>(n: &Node, key: TypeId) -> Option<T> {
 /// A way of arranging views, like SwiftUI's `Layout`.
 ///
 /// ```ignore
-/// #[derive(Clone)]
-/// struct Diagonal;
+/// #[layout]
+/// struct Diagonal { step: f64 }
 /// impl Layout for Diagonal {
 ///     fn size_that_fits(&self, proposal: Proposal, views: &mut LayoutSubviews) -> Size { .. }
 ///     fn place_subviews(&self, bounds: Rect, proposal: Proposal, views: &mut LayoutSubviews) {
 ///         for i in 0..views.count() {
-///             let step = i as f64 * 30.0;
+///             let step = i as f64 * self.step;
 ///             views.place(i, bounds.origin() + (step, step), UnitPoint::TOP_LEADING, Proposal::UNSPECIFIED);
 ///         }
 ///     }
 /// }
-/// Diagonal.content((Text("A"), Text("B")))
+/// ui! { Diagonal(step: 30) { Text("A"); Text("B") } }
 /// ```
+///
+/// Without `#[layout]`, `.content(..)` gives a layout its views.
 pub trait Layout: Clone + 'static {
     /// How large all of it is when the parent offers `proposal`.
     fn size_that_fits(&self, proposal: Proposal, views: &mut LayoutSubviews) -> Size;
@@ -498,46 +500,86 @@ impl Element for RelativeFrame {
     }
 }
 
-/// Content with a bar at the top or the bottom that it scrolls under.
+/// Content with a bar at one side that it scrolls under.
 #[derive(Clone)]
 pub(crate) struct SafeAreaInset<V, B> {
     pub content: V,
     pub bar: B,
-    pub top: bool,
-    /// Where a bar that is narrower goes, as a share of the width.
+    pub edge: Edge,
+    /// Where a bar that is shorter than the side goes, as a share of it.
     pub alignment: f64,
     pub spacing: f64,
 }
 primitive!([V: View, B: View] SafeAreaInset<V, B>, |this, cx| {
     let mut kids = cx.collect("inset content", |cx| VStack(this.content).build(cx));
     kids.append(&mut cx.collect("inset bar", |cx| VStack(this.bar).build(cx)));
-    cx.push(InsetAreaEl { top: this.top, alignment: this.alignment, spacing: this.spacing }, kids);
+    cx.push(InsetAreaEl { edge: this.edge, alignment: this.alignment, spacing: this.spacing }, kids);
 });
 struct InsetAreaEl {
-    top: bool,
+    edge: Edge,
     alignment: f64,
     spacing: f64,
 }
-impl Element for InsetAreaEl {
-    fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
-        p.or_default()
+impl InsetAreaEl {
+    fn is_beside(&self) -> bool {
+        Edge::HORIZONTAL.contains(self.edge)
     }
-    fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
-        let [content, bar] = &mut n.children[..] else { return };
-        let p = Proposal::new(size.width, None);
-        let s = bar.measure(p, cx);
-        let taken = (s.height + self.spacing).min(size.height);
-        bar.place(Point::new((size.width - s.width) * self.alignment, if self.top { 0.0 } else { size.height - s.height }), p, cx);
-        let (origin, frame) = (cx.origin, Rect::from_origin_size(cx.origin, size));
-        let (y, area) = (if self.top { taken } else { 0.0 }, Size::new(size.width, size.height - taken));
+    /// How large the bar is, and what it leaves less of.
+    fn bar(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> (Proposal, Size, Insets) {
+        let q = if self.is_beside() { Proposal { width: None, ..p } } else { Proposal { height: None, ..p } };
+        let s = n.children[1].measure(q, cx);
+        (q, s, self.edge.insets(if self.is_beside() { s.width } else { s.height } + self.spacing))
+    }
+}
+impl Element for InsetAreaEl {
+    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
+        let (_, _, taken) = self.bar(n, p, cx);
+        n.children[0].measure(p.inset(taken), cx) + taken.size()
+    }
+    fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
+        // Beside the content the bar is no longer than that.
+        let (q, s, taken) = self.bar(n, Proposal { width: p.width.map(|_| size.width), height: p.height.map(|_| size.height) }, cx);
+        let rest = (size.to_vec2() - s.to_vec2()) * self.alignment;
+        let at = match self.edge {
+            Edge::TOP => Point::new(rest.x, 0.0),
+            Edge::BOTTOM => Point::new(rest.x, size.height - s.height),
+            Edge::LEADING => Point::new(0.0, rest.y),
+            _ => Point::new(size.width - s.width, rest.y),
+        };
+        n.children[1].place(at, q, cx);
         // The safe area ends at the bar, and what scrolls goes on under it.
-        let safe = Rect { y0: if self.top { origin.y + taken } else { cx.safe.y0 }, y1: if self.top { cx.safe.y1 } else { frame.y1 - taken }, ..cx.safe };
-        let nowhere = cx.safe == NOWHERE;
-        cx.with_safe(if nowhere { NOWHERE } else { safe }, |cx| {
-            let q = Proposal::exact(area);
-            let s = content.measure(q, cx);
-            content.place(Point::new((area.width - s.width) / 2.0, y + (area.height - s.height) / 2.0), q, cx);
-        });
+        place_inside(&mut n.children[0], size, p, taken, cx);
+    }
+    fn first_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
+        let (_, _, taken) = self.bar(n, Proposal::exact(size), cx);
+        let s = n.children[0].measure(Proposal::exact(size).inset(taken), cx);
+        taken.y0 + n.children[0].first_baseline(s, cx)
+    }
+}
+/// Puts a view where some of the space at the edges is taken.
+fn place_inside(content: &mut Node, size: Size, p: Proposal, taken: Insets, cx: &mut LayoutCx) {
+    cx.reserve(size, taken, |cx| {
+        let q = p.inset(taken);
+        let (area, s) = ((size.to_vec2() - taken.size().to_vec2()).to_size(), content.measure(q, cx));
+        content.place(Point::new(taken.x0, taken.y0) + Alignment::CENTER.offset(area, s).to_vec2(), q, cx);
+    });
+}
+
+/// Space at the edges that belongs to the safe area: what scrolls goes on in it.
+pub(crate) struct SafeAreaPadding(pub Insets);
+impl Element for SafeAreaPadding {
+    fn measure(&self, n: &Node, p: Proposal, cx: &mut LayoutCx) -> Size {
+        n.children[0].measure(p.inset(self.0), cx) + self.0.size()
+    }
+    fn place(&self, n: &mut Node, size: Size, p: Proposal, cx: &mut LayoutCx) {
+        place_inside(&mut n.children[0], size, p, self.0, cx);
+    }
+    fn first_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
+        let s = n.children[0].measure(Proposal::exact(size).inset(self.0), cx);
+        self.0.y0 + n.children[0].first_baseline(s, cx)
+    }
+    fn is_modifier(&self) -> bool {
+        true
     }
 }
 

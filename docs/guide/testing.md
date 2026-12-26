@@ -59,6 +59,10 @@ fn it_fits_an_ipad_in_vietnamese() {
 
 `app.assert_picture("tests/pictures/home.png")` compares the app with a picture that you have approved. `RUSTUI_UPDATE=1 cargo test` makes the pictures, or replaces them. Graphics cards draw edges a little differently, which is allowed; a letter that is gone is not. `app.save("home.png")` only writes one.
 
+## Keys and pointers
+
+`app.press_keys("s")` presses command and S on an attached keyboard, for a button with `.keyboardShortcut("s")`. `app.hover("Save")` moves the pointer of a trackpad above something, and `app.hover(None)` takes it away.
+
 ## The network and the system
 
 Nothing in a test reaches the system. Pickers close again, and secrets are kept in memory. Answer in their place:

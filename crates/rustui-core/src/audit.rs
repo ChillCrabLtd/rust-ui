@@ -100,7 +100,7 @@ impl Host {
         tree.walk(&mut |n| bars.extend(n.traits.contains(AccessibilityTraits::IS_TAB_BAR).then_some(n.frame)));
         let mut out: Vec<(f32, AccessibilityIssue)> = Vec::new();
         for (i, op) in ops.iter().enumerate() {
-            let DrawOp::Glyphs { run, color, transform } = op else { continue };
+            let DrawOp::Glyphs { run, color, transform, .. } = op else { continue };
             let (x, y, width) = run.baseline;
             let line = transform.transform_rect_bbox(Rect::new(x, y - f64::from(run.size) * 0.7, x + width, y));
             let element = owner(&elements, line.center());

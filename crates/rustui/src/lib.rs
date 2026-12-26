@@ -68,10 +68,10 @@
 #[cfg(target_os = "ios")]
 pub use rustui_core::ui_kit;
 pub use rustui_core::{
-    BindCx, SizeClasses, accessibility, attributed, audit, editing, format, geometry, gesture, host, kurbo, peniko, picture, platform, preview, resource,
+    BindCx, SizeClasses, accessibility, attributed, audit, editing, format, geometry, gesture, host, keys, kurbo, peniko, picture, platform, preview, resource,
     scene, state, storage, style, task, view, views,
 };
-pub use rustui_macros::{animatable, observable, preview, resources, ui, view};
+pub use rustui_macros::{animatable, layout, observable, preview, resources, ui, view};
 pub use rustui_render as render;
 pub use rustui_render::Snapshot;
 pub use rustui_render::testing::{self, TestApp};
@@ -92,7 +92,7 @@ pub mod prelude {
         NotificationContent, NotificationRequest, NotificationResponse, NotificationTrigger, Notifications, Permission, PermissionStatus, PhotosPicker,
         PhotosPickerFilter, PhotosPickerItem, SystemExt, UTType, UserNotificationCenter,
     };
-    pub use crate::{animatable, observable, preview, ui, view};
+    pub use crate::{animatable, layout, observable, preview, ui, view};
     pub use rustui_core::animation::{Animation, Transition};
     pub use rustui_core::attributed::{AttributeContainer, AttributedString, LinePattern, LineStyle};
     pub use rustui_core::format::{DateStyle, FormatStyle, Formatted, TimeStyle};
@@ -103,6 +103,7 @@ pub mod prelude {
         CoordinateSpace, DragGesture, DragValue, ExclusiveValue, Gesture, GestureState, LongPressGesture, MagnifyGesture, MagnifyValue, RotateGesture,
         RotateValue, SequenceValue, SimultaneousValue, SpatialTapGesture, SpatialTapValue, TapGesture, Transaction,
     };
+    pub use rustui_core::keys::{EventModifiers, KeyEquivalent, KeyboardShortcut};
     pub use rustui_core::platform::{CachePolicy, ImpactWeight, SensoryFeedback, UrlRequest, UrlSession};
     pub use rustui_core::resource::{ImageResource, Locale, LocalizedStringResource};
     pub use rustui_core::state::{AppStorage, Binding, Environment, State, with_animation, with_animation_completion};
@@ -115,8 +116,8 @@ pub mod prelude {
     pub use rustui_core::view::{AnyView, Either, Group, Identifiable, IndexSet, IntoLabel, RemoveAndMove, View};
     pub use rustui_core::views::*;
     pub use rustui_core::{
-        AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey, HorizontalSizeClass, ScenePhase,
-        UserInterfaceSizeClass, VerticalSizeClass,
+        AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey, HorizontalSizeClass,
+        RedactionReasons, ScenePhase, UserInterfaceSizeClass, VerticalSizeClass,
     };
 }
 

@@ -47,7 +47,17 @@ pub struct Env {
     /// What charts look like, and the chart that marks are for.
     pub(crate) chart: Rc<crate::views::charts::ChartSettings>,
     pub(crate) chart_sink: Option<Rc<crate::views::charts::Sink>>,
-    pub(crate) foreground: Option<Color>,
+    pub(crate) foreground: Option<crate::views::Fill>,
+    /// The app has chosen it, which goes before the colours of controls.
+    pub(crate) foreground_given: bool,
+    /// Why texts and pictures are replaced by shapes, and whether they are only
+    /// for the user.
+    pub(crate) redaction: RedactionReasons,
+    pub(crate) sensitive: bool,
+    /// A colour is a background here, and reaches under bars.
+    pub(crate) fills_edges: bool,
+    /// What the return key does, as the title of a button shows.
+    pub(crate) default_action: bool,
     pub(crate) tint: Color,
     pub(crate) scheme: ColorScheme,
     /// What the user has chosen in the system's settings.
@@ -107,6 +117,14 @@ pub struct Env {
     /// What the views in a row tell it.
     pub(crate) row: Option<Rc<crate::views::RowInfo>>,
     pub(crate) list_style: crate::views::ListStyle,
+    pub(crate) list_row_spacing: f64,
+    pub(crate) list_section_spacing: crate::views::ListSectionSpacing,
+    /// Lists and text editors have nothing behind their content.
+    pub(crate) scroll_background_hidden: bool,
+    /// What sticks out of scroll views is seen.
+    pub(crate) scroll_clip_disabled: bool,
+    /// Told what the next scroll view inside does.
+    pub(crate) scroll_observers: Vec<Rc<crate::views::ScrollObserver>>,
     pub(crate) tab_view_style: crate::views::TabViewStyle,
     /// Whether rows can be deleted, moved and selected.
     pub(crate) edit_mode: Option<Binding<crate::views::EditMode>>,
@@ -168,6 +186,11 @@ impl Default for Env {
             chart: Rc::default(),
             chart_sink: None,
             foreground: None,
+            foreground_given: false,
+            redaction: RedactionReasons::default(),
+            sensitive: false,
+            default_action: false,
+            fills_edges: false,
             tint: Color::BLUE,
             scheme: ColorScheme::Light,
             settings: AccessibilitySettings::default(),
@@ -206,6 +229,11 @@ impl Default for Env {
             list: None,
             row: None,
             list_style: Default::default(),
+            list_row_spacing: 0.0,
+            list_section_spacing: Default::default(),
+            scroll_background_hidden: false,
+            scroll_clip_disabled: false,
+            scroll_observers: Vec::new(),
             tab_view_style: Default::default(),
             edit_mode: None,
             edit_given: false,
@@ -262,6 +290,8 @@ impl Env {
             pad: self.pad,
             side_bars: self.side_bars,
             custom: self.custom.clone(),
+            redaction: self.redaction,
+            sensitive: self.sensitive,
             dismiss,
             ..Env::default()
         }
@@ -281,6 +311,7 @@ impl Env {
             .or_else(|| give(key, self.look().contrast))
             .or_else(|| give(key, self.direction))
             .or_else(|| give(key, s.dynamic_type_size))
+            .or_else(|| give(key, self.redaction))
             .or_else(|| give(key, Keyed::<HorizontalSizeClass>(self.room.horizontal)))
             .or_else(|| give(key, Keyed::<VerticalSizeClass>(self.room.vertical)))
             .or_else(|| give(key, if s.bold_text { LegibilityWeight::Bold } else { LegibilityWeight::Regular }))
@@ -296,6 +327,7 @@ impl Env {
             self.scheme = *value.downcast_ref().unwrap_or(&self.scheme);
             self.open_url = value.downcast_ref::<OpenUrlAction>().cloned().or(self.open_url.take());
             self.direction = *value.downcast_ref().unwrap_or(&self.direction);
+            self.redaction = *value.downcast_ref().unwrap_or(&self.redaction);
             s.dynamic_type_size = *value.downcast_ref().unwrap_or(&s.dynamic_type_size);
             s.increase_contrast = value.downcast_ref().map_or(s.increase_contrast, |c: &ColorSchemeContrast| *c == ColorSchemeContrast::Increased);
             s.bold_text = value.downcast_ref().map_or(s.bold_text, |w: &LegibilityWeight| *w == LegibilityWeight::Bold);
@@ -334,6 +366,15 @@ impl Env {
         let contrast = if self.settings.increase_contrast { ColorSchemeContrast::Increased } else { ColorSchemeContrast::Standard };
         let AccessibilitySettings { reduce_transparency, reduce_motion, .. } = self.settings;
         Appearance { scheme: self.scheme, contrast, reduce_transparency, reduce_motion, direction: self.direction }
+    }
+    /// The colour of text here, or the first one of a gradient.
+    pub(crate) fn foreground_color(&self) -> Option<Color> {
+        self.foreground.as_ref().and_then(crate::views::Fill::first_color)
+    }
+    /// Whether texts and pictures are shapes here.
+    pub(crate) fn is_redacted(&self) -> bool {
+        let reason = if self.sensitive { RedactionReasons::PRIVACY } else { RedactionReasons::PLACEHOLDER };
+        self.redaction.contains(reason)
     }
     /// A font at the user's text size and weight.
     pub(crate) fn scaled(&self, font: Font) -> Font {
@@ -396,6 +437,11 @@ impl PartialEq for Env {
             chart,
             chart_sink,
             foreground,
+            foreground_given,
+            redaction,
+            sensitive,
+            default_action,
+            fills_edges,
             tint,
             scheme,
             settings,
@@ -440,6 +486,11 @@ impl PartialEq for Env {
             sheet: _,
             list,
             list_style,
+            list_row_spacing,
+            list_section_spacing,
+            scroll_background_hidden,
+            scroll_clip_disabled,
+            scroll_observers,
             tab_view_style,
             edit_mode,
             edit_given,
@@ -474,6 +525,12 @@ impl PartialEq for Env {
             && (Rc::ptr_eq(chart, &other.chart) || chart == &other.chart)
             && same(chart_sink.as_ref(), other.chart_sink.as_ref())
             && (font, weight, italic, foreground, tint, scheme) == (&other.font, &other.weight, &other.italic, &other.foreground, &other.tint, &other.scheme)
+            && (foreground_given, redaction, sensitive, default_action, fills_edges)
+                == (&other.foreground_given, &other.redaction, &other.sensitive, &other.default_action, &other.fills_edges)
+            && (list_row_spacing, list_section_spacing, scroll_background_hidden, scroll_clip_disabled)
+                == (&other.list_row_spacing, &other.list_section_spacing, &other.scroll_background_hidden, &other.scroll_clip_disabled)
+            && scroll_observers.len() == other.scroll_observers.len()
+            && scroll_observers.iter().zip(&other.scroll_observers).all(|(a, b)| Rc::ptr_eq(a, b))
             && (locale, display_scale, settings, direction) == (&other.locale, &other.display_scale, &other.settings, &other.direction)
             && (room, window, pad, tab_bar_above, split_style) == (&other.room, &other.window, &other.pad, &other.tab_bar_above, &other.split_style)
             && (tab_section, side_bars) == (&other.tab_section, &other.side_bars)
@@ -683,6 +740,39 @@ impl<C> PartialEq for MakeBody<C> {
 impl<C: 'static> MakeBody<C> {
     pub(crate) fn new<V: crate::view::View>(make: impl Fn(C) -> V + 'static) -> Self {
         MakeBody(Rc::new(move |c| crate::view::AnyView::new(make(c))))
+    }
+}
+
+/// Why texts and pictures are shown as shapes, for `.redacted(reason: ..)`. Read
+/// it with `#[environment] reasons: RedactionReasons`, for views that show
+/// something else then.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RedactionReasons(u8);
+impl RedactionReasons {
+    /// The real content is not there yet.
+    pub const PLACEHOLDER: Self = Self(1);
+    /// Others may be looking. Only what is `.privacySensitive()` is hidden.
+    pub const PRIVACY: Self = Self(2);
+    /// The content is out of date. It changes nothing by itself.
+    pub const INVALIDATED: Self = Self(4);
+    /// Whether these include all of the others.
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+    /// Whether there is none.
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+impl FromIterator<RedactionReasons> for RedactionReasons {
+    fn from_iter<I: IntoIterator<Item = Self>>(all: I) -> Self {
+        all.into_iter().fold(Self::default(), |a, b| a | b)
+    }
+}
+impl std::ops::BitOr for RedactionReasons {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
     }
 }
 

@@ -201,7 +201,7 @@ component!([] TextField, |this, cx| {
     }
     let focused = focus() == Some(scope);
     let colors = Colors::new(&env);
-    let color = if env.disabled { Color::TERTIARY } else { env.foreground.unwrap_or(Color::PRIMARY) };
+    let color = if env.disabled { Color::TERTIARY } else { env.foreground_color().unwrap_or(Color::PRIMARY) };
     let text = TextArea {
         editor: editor.clone(),
         text: editor.text(),
@@ -212,6 +212,7 @@ component!([] TextField, |this, cx| {
         colors,
         align,
         wraps: this.kind != Kind::Line,
+        redacted: env.is_redacted(),
     };
     let text = Node::new(id.child("text"), text, vec![]);
     let inside = match this.kind {
@@ -237,6 +238,8 @@ component!([] TextField, |this, cx| {
         lines: (env.min_lines, env.line_limit),
         disabled: env.disabled,
         on_focus: this.on_focus,
+        // Forms have their own behind it.
+        back: (this.kind == Kind::Page && !env.in_list && !env.scroll_background_hidden).then(|| Color::SYSTEM_BACKGROUND.resolve(env.look())),
         border: bordered.then(|| (Color::SEPARATOR.resolve(env.look()), Color::SYSTEM_BACKGROUND.resolve(env.look()))),
     };
     cx.push(el, vec![inside]);
@@ -284,6 +287,8 @@ struct FieldEl {
     disabled: bool,
     on_focus: Option<Rc<dyn Fn()>>,
     border: Option<([f32; 4], [f32; 4])>,
+    /// What a page of text is written on.
+    back: Option<[f32; 4]>,
 }
 impl FieldEl {
     /// The text reaches a point further on both sides, where the caret stands
@@ -317,6 +322,9 @@ impl Element for FieldEl {
         self.inset.1 + n.children[0].first_baseline(room, cx)
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
+        if let Some(back) = self.back.filter(|_| self.border.is_none()) {
+            cx.fill_rect(cx.bounds(), back);
+        }
         if let Some((line, back)) = self.border {
             let path = smooth_rect(cx.bounds().inset(-super::stacks::HAIRLINE / 2.0), [6.0; 4]);
             cx.fill(path.clone(), solid(back));
@@ -381,6 +389,7 @@ struct TextArea {
     colors: Colors,
     align: TextAlignment,
     wraps: bool,
+    redacted: bool,
 }
 impl TextArea {
     fn wrap(&self, width: f64) -> Option<f64> {
@@ -409,6 +418,11 @@ impl Element for TextArea {
     fn paint(&self, _: &Node, cx: &mut PaintCx) {
         let e = &self.editor;
         let text = &self.text;
+        if self.redacted {
+            let (font, shown) = (self.placeholder.font, if text.is_empty() { &self.placeholder.text } else { text });
+            let (length, baseline) = (super::redacted::length_of(shown, font).min(cx.size.width - 2.0), cx.text.baseline(font));
+            return super::redacted::bar(cx, (1.0, 1.0 + length), baseline, font, self.color);
+        }
         let (size, room) = (cx.size, cx.size.width - 2.0);
         let layout = e.layout(text, self.wrap(size.width), cx.text);
         let caret = layout.caret(e.to_shown(text, e.caret_in(text)));
@@ -431,7 +445,7 @@ impl Element for TextArea {
         cx.push_clip(Rect::new(0.0, -2.0, size.width, size.height + 2.0).to_path(0.1));
         cx.with_transform(Affine::translate((x + 1.0, 0.0)), |cx| {
             let glyphs = |cx: &mut PaintCx, l: &crate::text::TextLayout, color: [f32; 4]| {
-                cx.scene.ops.extend(l.runs.iter().map(|run| DrawOp::Glyphs { run: run.clone(), color, transform: cx.transform }));
+                cx.scene.ops.extend(l.runs.iter().map(|run| DrawOp::Glyphs { run: run.clone(), color, gradient: None, transform: cx.transform }));
             };
             if text.is_empty() {
                 let placeholder = self.placeholder(size.width, cx.text);

@@ -3,6 +3,7 @@
 pub mod access;
 pub mod content;
 pub mod data;
+pub mod details;
 mod glass;
 pub mod motion;
 pub mod pad;
@@ -337,6 +338,7 @@ impl View for Backdrop {
         ui! {
             ZStack {
                 LinearGradient([Color::INDIGO, Color::PINK, Color::ORANGE, Color::TEAL], UnitPoint::TOP_LEADING, UnitPoint::BOTTOM_TRAILING)
+                    .ignoresSafeArea()
                 squares(true).fill(.white.opacity(0.35)).ignoresSafeArea()
                 squares(false).fill(.black.opacity(0.15)).ignoresSafeArea()
             }

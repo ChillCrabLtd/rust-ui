@@ -66,7 +66,7 @@ impl Emoji {
             let at = (Affine::scale(scale) * transform).inverse() * at.round();
             let corner = Point::new(at.x - (LEFT * pixels).round() * k, at.y - (ABOVE * pixels).round() * k);
             let rect = Rect::from_origin_size(corner, (f64::from(image.width) * k, f64::from(image.height) * k));
-            out.push(DrawOp::Image { image, rect, transform });
+            out.push(DrawOp::Image { image, rect, sharp: false, transform });
         }
     }
 }

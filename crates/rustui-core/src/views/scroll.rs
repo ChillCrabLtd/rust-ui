@@ -88,12 +88,15 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
         tab: cx.env.tab_top.clone().filter(|_| vertical),
         edges: cx.env.scroll_edges,
         disabled: cx.env.scroll_disabled,
+        unclipped: cx.env.scroll_clip_disabled,
+        observers: cx.env.scroll_observers.clone(),
     };
     let inside = |e: &mut crate::env::Env| {
         (e.stack, e.scroll) = (Some(this.axis), Some(scroll));
         // These are for this scroll view, not for those inside it.
         (e.content_margins, e.scroll_targets, e.scroll_position, e.scroll_goal) = (Insets::ZERO, None, None, None);
-        e.scroll_anchor = None;
+        (e.scroll_anchor, e.scroll_clip_disabled) = (None, false);
+        e.scroll_observers.clear();
         if vertical {
             e.refresh = None;
         }
@@ -105,7 +108,7 @@ primitive!([C: View] ScrollView<C>, |this, cx| {
     let backdrop = cx.env.backdrop.resolve(cx.env.look());
     let dismisses = cx.env.scroll_dismisses;
     let indicators = this.indicators && !cx.env.indicators_hidden;
-    cx.push(ScrollEl { axis: this.axis, state, sideways, indicators, bar, folding, dark, backdrop, dismisses, passive: false, extras }, kids);
+    cx.push(ScrollEl { axis: this.axis, state, sideways, indicators, bar, folding, dark, backdrop, dismisses, passive: false, extras, laid: Cell::default() }, kids);
 });
 
 /// Position and momentum along one axis, in points.
@@ -126,6 +129,9 @@ pub(crate) struct ScrollState {
     pub viewport: Cell<f64>,
     /// How far the view extends past its frame, under bars.
     insets: Cell<(f64, f64)>,
+    /// How far what scrolls down can go on beside the frame, at its leading and its
+    /// trailing side.
+    pub beside: Cell<(f64, f64)>,
     /// Scrolling never comes to rest between the top and here, so that a large
     /// title is either whole or gone.
     snap: Cell<f64>,
@@ -384,6 +390,11 @@ impl ScrollState {
     pub fn is_held(&self) -> bool {
         self.grabbed.get().is_some()
     }
+    /// Whether it goes on by itself, or comes back from past an edge.
+    fn is_moving(&self) -> bool {
+        let x = self.offset.get();
+        self.velocity.get() != 0.0 || self.snapping.get().is_some() || self.clamped(x) != x
+    }
     /// How far a large title has been scrolled away.
     pub fn collapsed(&self) -> f64 {
         self.offset.get().clamp(0.0, self.snap.get())
@@ -554,6 +565,9 @@ pub(crate) struct ScrollEl {
     /// Leaves drags to the views around it while everything fits.
     passive: bool,
     extras: Extras,
+    /// The size of the content without the space around it, that of the frame, and
+    /// what is in the way at its edges.
+    laid: Cell<(Size, Size, Insets)>,
 }
 /// What the modifiers of a scroll view ask for.
 #[derive(Default)]
@@ -574,6 +588,9 @@ struct Extras {
     edges: (super::ScrollEdgeEffectStyle, super::ScrollEdgeEffectStyle),
     /// Only code scrolls it.
     disabled: bool,
+    /// What sticks out is seen.
+    unclipped: bool,
+    observers: Vec<Rc<ScrollObserver>>,
 }
 impl ScrollEl {
     fn pick(&self, p: Point) -> f64 {
@@ -735,6 +752,43 @@ impl ScrollEl {
             }
         }
     }
+    /// Tells what `.onScrollGeometryChange` and `.onScrollPhaseChange` ask for.
+    fn tell_observers(&self, cx: &mut PaintCx) {
+        if self.extras.observers.is_empty() {
+            return;
+        }
+        let (s, (content, frame, o), m) = (&self.state, self.laid.get(), self.extras.margins);
+        // Only along the way that it scrolls.
+        let o = if self.axis == Axis::Vertical && self.sideways.is_none() { Insets { x0: 0.0, x1: 0.0, ..o } } else { o };
+        let insets = Insets::new(o.x0 + m.x0, o.y0 + m.y0, o.x1 + m.x1, o.y1 + m.y1);
+        let across = self.sideways.as_ref().map_or(0.0, |s| s.offset.get());
+        let (x, y) = if self.axis == Axis::Horizontal { (s.offset.get(), 0.0) } else { (across, s.offset.get()) };
+        let geometry = ScrollGeometry {
+            content_offset: Point::new(x - insets.x0, y - insets.y0),
+            content_size: content,
+            content_insets: insets,
+            container_size: (frame.to_vec2() - m.size().to_vec2()).to_size(),
+        };
+        let both = || std::iter::once(s).chain(&self.sideways);
+        // Nothing says that a wheel has stopped but the time that goes by.
+        both().map(|s| s.hold.get()).filter(|t| *t > now()).for_each(|t| cx.wake_at(t));
+        let phase = if both().any(|s| s.is_held() || now() < s.hold.get()) {
+            ScrollPhase::Interacting
+        } else if both().any(|s| s.heading.get().is_some() || s.seeking.get().is_some()) {
+            ScrollPhase::Animating
+        } else if both().any(|s| s.is_moving()) {
+            ScrollPhase::Decelerating
+        } else {
+            ScrollPhase::Idle
+        };
+        let speed = |s: &ScrollState| s.velocity.get() / 1000.0;
+        let velocity = match self.axis {
+            Axis::Horizontal => Vec2::new(speed(s), 0.0),
+            Axis::Vertical => Vec2::new(self.sideways.as_ref().map_or(0.0, |s| speed(s)), speed(s)),
+        };
+        let news = ScrollNews { geometry, phase, velocity };
+        cx.store.noticed.borrow_mut().extend(self.extras.observers.iter().filter_map(|o| (o.0.borrow().clone())(&news)));
+    }
     fn paint_refresh(&self, cx: &mut PaintCx) {
         let (s, color) = (&self.state, self.extras.spinner);
         let pull = -s.offset.get();
@@ -767,7 +821,14 @@ impl ScrollEl {
             dismisses: ScrollDismissesKeyboardMode::Interactively,
             passive: true,
             extras: Extras::default(),
+            laid: Cell::default(),
         }
+    }
+    /// Where its content is seen: also under what is in the way at the edges.
+    fn area(&self, size: Size, rtl: bool) -> Rect {
+        let o = self.laid.get().2;
+        let (left, right) = if rtl { (o.x1, o.x0) } else { (o.x0, o.x1) };
+        Rect::new(-left, -o.y0, size.width + right, size.height + o.y1)
     }
     fn along(&self, v: f64, rtl: bool) -> Vec2 {
         match self.axis {
@@ -821,11 +882,14 @@ impl Element for ScrollEl {
         // Content that is smaller goes to the same side.
         let at = at + share.map_or(Vec2::ZERO, |a| self.along((length - extent).max(0.0) * a, false));
         let o = match self.axis {
-            Axis::Horizontal => Insets::ZERO,
-            Axis::Vertical => cx.overflow(size, Edge::VERTICAL),
+            _ if self.sideways.is_some() => cx.overflow(size, Edge::ALL),
+            Axis::Horizontal => cx.overflow(size, Edge::HORIZONTAL),
+            Axis::Vertical => cx.overflow(size, Edge::ALL),
         };
+        self.state.beside.set((o.x0, o.x1));
+        self.laid.set((content - margins.size(), size, o));
         let s = &self.state;
-        s.insets.set((o.y0, o.y1));
+        s.insets.set(if self.axis == Axis::Horizontal { (o.x0, o.x1) } else { (o.y0, o.y1) });
         s.viewport.set(length);
         s.snap.set(self.bar.as_ref().map_or(0.0, |b| b.large.get()));
         // Content that scrolls at all can scroll the large title away.
@@ -845,8 +909,9 @@ impl Element for ScrollEl {
                 s.offset.set(s.clamped(s.offset.get()));
             }
         }
-        // Nothing inside touches the screen's edges in a fixed way.
-        cx.with_safe(NOWHERE, |cx| n.children[0].place(at + Vec2::new(margins.x0, margins.y0), q, cx));
+        // What moves touches the edges of the screen in no fixed way.
+        let safe = if self.axis == Axis::Vertical && self.sideways.is_none() { nowhere_down(cx.safe) } else { NOWHERE };
+        cx.with_safe(safe, |cx| n.children[0].place(at + Vec2::new(margins.x0, margins.y0), q, cx));
         cx.container = container;
     }
     fn child_transform(&self, n: &Node, _: Size, _: &[f64]) -> Affine {
@@ -892,9 +957,10 @@ impl Element for ScrollEl {
                 f.scrolled(before, now, &self.state.down);
             }
         }
-        let (top, bottom) = self.state.insets.get();
-        let clip = Rect::new(0.0, -top, cx.size.width, cx.size.height + bottom);
-        cx.push_clip(clip.to_path(0.1));
+        self.tell_observers(cx);
+        if !self.extras.unclipped {
+            cx.push_clip(self.area(cx.size, n.rtl).to_path(0.1));
+        }
         self.paint_refresh(cx);
         cx.with_transform(Affine::translate(-self.scrolled(n.rtl)), |cx| {
             let around = cx.scrollers.len();
@@ -902,7 +968,9 @@ impl Element for ScrollEl {
             n.paint_children(cx);
             cx.scrollers.truncate(around);
         });
-        cx.pop();
+        if !self.extras.unclipped {
+            cx.pop();
+        }
         self.paint_indicator(&self.state, self.axis, n.rtl, cx);
         if let Some(s) = &self.sideways {
             self.paint_indicator(s, Axis::Horizontal, n.rtl, cx);
@@ -910,6 +978,10 @@ impl Element for ScrollEl {
     }
     fn clips_hits(&self) -> bool {
         true
+    }
+    /// What has scrolled out of the frame can be touched as long as it is seen.
+    fn hit_area(&self, n: &Node) -> Rect {
+        self.area(n.frame.size(), n.rtl)
     }
     fn gesture(&self, n: &Node) -> Option<Gesture> {
         if self.extras.disabled || self.passive && self.state.max.get() <= 0.0 {
@@ -1037,6 +1109,117 @@ impl Element for TargetLayoutEl {
         true
     }
 }
+
+/// What there is to scroll and how far that has gone, for
+/// `.onScrollGeometryChange`. Distances are from the leading edge and the top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollGeometry {
+    /// Which point of the content is at the corner of the scroll view. Below zero
+    /// at rest where bars or margins keep space free.
+    pub content_offset: Point,
+    /// The size of all of the content.
+    pub content_size: Size,
+    /// The space that bars, the edges of the screen and margins take.
+    pub content_insets: Insets,
+    /// The size of the scroll view without that space.
+    pub container_size: Size,
+}
+impl ScrollGeometry {
+    /// The part of the content that is seen, also under bars.
+    pub fn visible_rect(&self) -> Rect {
+        Rect::from_origin_size(self.content_offset, self.container_size + self.content_insets.size())
+    }
+    /// The container, where it is in the content.
+    pub fn bounds(&self) -> Rect {
+        Rect::from_origin_size(self.content_offset, self.container_size)
+    }
+}
+/// What makes a scroll view move, for `.onScrollPhaseChange`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollPhase {
+    /// Nothing.
+    #[default]
+    Idle,
+    /// A finger.
+    Interacting,
+    /// It goes on by itself after a finger has let go.
+    Decelerating,
+    /// Code, in an animation.
+    Animating,
+}
+impl ScrollPhase {
+    pub const IDLE: Self = Self::Idle;
+    pub const INTERACTING: Self = Self::Interacting;
+    pub const DECELERATING: Self = Self::Decelerating;
+    pub const ANIMATING: Self = Self::Animating;
+    /// Whether it moves, or may do so at any time.
+    pub fn is_scrolling(self) -> bool {
+        self != Self::Idle
+    }
+}
+/// How things are when the phase changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollPhaseChangeContext {
+    /// Where the scroll view is.
+    pub geometry: ScrollGeometry,
+    /// Points per millisecond.
+    pub velocity: Vec2,
+}
+struct ScrollNews {
+    geometry: ScrollGeometry,
+    phase: ScrollPhase,
+    velocity: Vec2,
+}
+/// Looks at every frame, and returns what there is to do about it. It stays the
+/// same one for as long as the modifier exists, as what is inside depends on it.
+pub(crate) struct ScrollObserver(RefCell<Watch>);
+type Watch = Rc<dyn Fn(&ScrollNews) -> Option<Rc<dyn Fn()>>>;
+fn observed(content: impl View, watch: impl Fn(&ScrollNews) -> Option<Rc<dyn Fn()>> + 'static, cx: &mut BuildCx) {
+    let watch: Watch = Rc::new(watch);
+    let observer = (*cx.scope("observer", |cx| cx.local(|| Rc::new(ScrollObserver(RefCell::new(watch.clone())))))).clone();
+    observer.0.replace(watch);
+    // A scope of its own, so that several on the same view do not share storage.
+    cx.scope("observed", |cx| cx.with_env(|e| e.scroll_observers.push(observer), |cx| content.build(cx)));
+}
+pub(crate) struct GeometryWatch<V, T> {
+    pub content: V,
+    pub of: Rc<dyn Fn(ScrollGeometry) -> T>,
+    pub action: Rc<dyn Fn(T, T)>,
+}
+impl<V: Clone, T> Clone for GeometryWatch<V, T> {
+    fn clone(&self) -> Self {
+        GeometryWatch { content: self.content.clone(), of: self.of.clone(), action: self.action.clone() }
+    }
+}
+primitive!([V: View, T: PartialEq + Clone + 'static] GeometryWatch<V, T>, |this, cx| {
+    let last = cx.local(|| RefCell::new(None::<T>));
+    let (of, action) = (this.of, this.action);
+    let watch = move |news: &ScrollNews| {
+        let new = of(news.geometry);
+        if last.borrow().as_ref() == Some(&new) {
+            return None;
+        }
+        // Told once at the start, like other changes of the geometry.
+        let old = last.borrow_mut().replace(new.clone()).unwrap_or_else(|| new.clone());
+        let action = action.clone();
+        Some(Rc::new(move || action(old.clone(), new.clone())) as Rc<dyn Fn()>)
+    };
+    observed(this.content, watch, cx);
+});
+type PhaseAction = Rc<dyn Fn(ScrollPhase, ScrollPhase, ScrollPhaseChangeContext)>;
+#[derive(Clone)]
+pub(crate) struct PhaseWatch<V>(pub V, pub PhaseAction);
+primitive!([V: View] PhaseWatch<V>, |this, cx| {
+    let last = cx.local(|| Cell::new(ScrollPhase::Idle));
+    let action = this.1;
+    let watch = move |news: &ScrollNews| {
+        let (old, new) = (last.replace(news.phase), news.phase);
+        let context = ScrollPhaseChangeContext { geometry: news.geometry, velocity: news.velocity };
+        let action = action.clone();
+        (old != new).then(|| Rc::new(move || action(old, new, context)) as Rc<dyn Fn()>)
+    };
+    observed(this.0, watch, cx);
+});
 
 /// The binding given to `.scrollPosition(id: ..)`, whatever its type.
 pub(crate) trait Position {

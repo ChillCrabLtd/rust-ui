@@ -26,6 +26,8 @@ use rustui_core::ScenePhase;
 use rustui_core::editing::{EditCommand, Motion, TextEvent};
 use rustui_core::geometry::{Insets, Point, Size, Vec2};
 use rustui_core::host::{Host, NextFrame};
+#[cfg(not(target_os = "ios"))]
+use rustui_core::keys::{EventModifiers, KeyEquivalent, KeyPress};
 use rustui_core::resource::Locale;
 use rustui_core::style::ColorScheme;
 use rustui_core::task;
@@ -42,6 +44,8 @@ use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, StartCause, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{Theme, Window, WindowId};
 
 #[cfg(target_os = "android")]
@@ -390,6 +394,13 @@ impl App {
             return;
         }
         let time = self.time();
+        // On iOS they come from UIKit.
+        #[cfg(not(target_os = "ios"))]
+        if let Some(press) = key_press(&event, self.modifiers)
+            && self.host.borrow_mut().key_press(press, time)
+        {
+            return;
+        }
         if matches!(event.logical_key, Key::Named(NamedKey::BrowserBack | NamedKey::GoBack | NamedKey::Escape)) {
             if !self.host.borrow_mut().go_back(time) && cfg!(target_os = "android") {
                 event_loop.exit();
@@ -405,6 +416,51 @@ impl App {
         let mhz = monitor.and_then(|m| m.refresh_rate_millihertz()).unwrap_or(60_000).clamp(30_000, 240_000);
         Duration::from_secs_f64(1000.0 / mhz as f64)
     }
+}
+
+/// A key as shortcuts know it. The command key is the one that the system has for
+/// that.
+#[cfg(not(target_os = "ios"))]
+fn key_press(event: &KeyEvent, held: ModifiersState) -> Option<KeyPress> {
+    let mac = cfg!(target_os = "macos");
+    let mut modifiers = Vec::new();
+    modifiers.extend((if mac { held.super_key() } else { held.control_key() }).then_some(EventModifiers::COMMAND));
+    modifiers.extend(held.shift_key().then_some(EventModifiers::SHIFT));
+    modifiers.extend(held.alt_key().then_some(EventModifiers::OPTION));
+    modifiers.extend((mac && held.control_key()).then_some(EventModifiers::CONTROL));
+    let named = |key: &NamedKey| {
+        Some(match key {
+            NamedKey::Enter => KeyEquivalent::RETURN,
+            NamedKey::Escape => KeyEquivalent::ESCAPE,
+            NamedKey::Space => KeyEquivalent::SPACE,
+            NamedKey::Tab => KeyEquivalent::TAB,
+            NamedKey::Backspace => KeyEquivalent::DELETE,
+            NamedKey::Delete => KeyEquivalent::DELETE_FORWARD,
+            NamedKey::ArrowUp => KeyEquivalent::UP_ARROW,
+            NamedKey::ArrowDown => KeyEquivalent::DOWN_ARROW,
+            NamedKey::ArrowLeft => KeyEquivalent::LEFT_ARROW,
+            NamedKey::ArrowRight => KeyEquivalent::RIGHT_ARROW,
+            NamedKey::Home => KeyEquivalent::HOME,
+            NamedKey::End => KeyEquivalent::END,
+            NamedKey::PageUp => KeyEquivalent::PAGE_UP,
+            NamedKey::PageDown => KeyEquivalent::PAGE_DOWN,
+            _ => return None,
+        })
+    };
+    let (key, written) = match &event.logical_key {
+        Key::Named(key) => (named(key)?, None),
+        Key::Character(text) => {
+            // Android does not say what the key is without them.
+            #[cfg(target_os = "android")]
+            let base = event.logical_key.clone();
+            #[cfg(not(target_os = "android"))]
+            let base = event.key_without_modifiers();
+            let Key::Character(base) = &base else { return None };
+            (KeyEquivalent::from(base.as_str()), text.chars().next())
+        }
+        _ => return None,
+    };
+    Some(KeyPress { key, written, modifiers: modifiers.into_iter().collect() })
 }
 
 /// What a key does to text, with the shortcuts of the platform.
@@ -515,6 +571,7 @@ impl ApplicationHandler for App {
             {
                 ios::attach_to_scene(&window);
                 ios::accessibility::attach(&window, self.host.clone(), self.origin);
+                ios::keys::attach(&window, self.host.clone(), self.origin);
             }
             if let Some(theme) = window.theme() {
                 self.host.borrow_mut().set_color_scheme(scheme_from(theme));
@@ -603,11 +660,13 @@ impl App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = self.to_points(position);
+                self.host.borrow_mut().hover(Some(self.cursor), time);
                 self.host.borrow_mut().pointer_move(self.cursor, time);
                 if self.pinching {
                     self.host.borrow_mut().touch_move(1, self.opposite(), time);
                 }
             }
+            WindowEvent::CursorLeft { .. } => self.host.borrow_mut().hover(None, time),
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 self.host.borrow_mut().pointer_down(self.cursor, time);
                 // As in Apple's simulator, the option key adds a second finger

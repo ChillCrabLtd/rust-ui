@@ -6,6 +6,14 @@ What changes for people who write apps with RustUI. [CONTRIBUTING.md](CONTRIBUTI
 
 ### New
 
+- What is in front and where content goes: `.zIndex`, `.safeAreaPadding`, `.safeAreaInset(edge: .leading)` and `.trailing`, `.scrollClipDisabled`.
+- Placeholders: `.redacted(reason: .placeholder)`, `.unredacted`, `.privacySensitive`, and `#[environment] reasons: RedactionReasons`.
+- Lists: `.listRowSpacing`, `.listSectionSpacing`, `.scrollContentBackground(.hidden)`.
+- `.onScrollGeometryChange` and `.onScrollPhaseChange` say how far a scroll view is and why it moves.
+- Gradients on text and icons with `.foregroundStyle`, also written `.linearGradient(..)`, and `Color.blue.gradient`.
+- `#[layout]` lets a `Layout` of your own take views in braces: `Flow(spacing: 8) { .. }`.
+- `.keyboardShortcut`, `.onHover` and `.hoverEffect`, for iPads with a keyboard or a trackpad and in windows. Tests have `press_keys` and `hover`.
+- `.presentationBackground`, `.presentationCornerRadius`, `Image(.logo).renderingMode(.template)` and `.interpolation(.none)`.
 - Example apps: notes, news from Wikipedia, and a chat. Guides, a table that compares RustUI with SwiftUI, and pictures of the components.
 - `.defaultScrollAnchor(.bottom)` starts scroll views at their end and keeps them there, as in a chat.
 - `.contentShape`, `.scrollDisabled`, `.scrollIndicators(.hidden)`, `.buttonStyle(.borderless)`.
@@ -19,6 +27,10 @@ What changes for people who write apps with RustUI. [CONTRIBUTING.md](CONTRIBUTI
 
 ### Changed
 
+- **A colour or a gradient as a view ends where the safe area does,** as in SwiftUI. Give it `.ignoresSafeArea()` where it is to fill the screen. `.background(.red)` still reaches the edges by itself, but views in braces do not: `.background { Color.red }`.
+- **`.foregroundStyle` decides the colour of buttons, links and menus too,** on them and around them. They kept their tint before.
+- `.safeAreaInset` makes a view only as large as it is with its bar. It took all the space before.
+- A `TextEditor` has a background, which `.scrollContentBackground(.hidden)` takes away.
 - **Actions copy what they use.** That goes for `self` as a whole, so that they can call its methods, and for what `ForEach`, `if let`, `match` and `let` in `ui!` give a name. Such values have to be `Clone`.
 - **Colours have Apple's names:** `.systemGroupedBackground`, `.secondarySystemGroupedBackground`, `.systemFill`, `.secondarySystemFill`, `.tertiarySystemFill` and `.quaternarySystemFill` were called the same without `system`.
 - **`rustui::views_api` is `rustui::views`.**
@@ -29,6 +41,10 @@ What changes for people who write apps with RustUI. [CONTRIBUTING.md](CONTRIBUTI
 
 ### Fixed
 
+- Content of a horizontal scroll view goes on to the edge of the screen, and what is seen past the frame of a scroll view can be touched.
+- A bar of `.safeAreaInset` in the middle of a screen no longer lets the content go on over what is below it.
+- Gradients blend their colours as SwiftUI does, without getting darker in between.
+- The section after a footer in a list is as close to it as on iOS.
 - A selection that code sets in a `NavigationSplitView` opens the page on a phone, and dropping it closes the page.
 - Holding a row of a list beside its text opens its `.contextMenu`.
 - Cells of a lazy grid can be as high as the highest of their row.

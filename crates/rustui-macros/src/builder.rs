@@ -433,7 +433,17 @@ fn static_member(ty: &Ident, p: &mut Parser) -> Result<Option<TokenStream>> {
     }
     let Some(name) = ident(p.look(1)).cloned() else { return Ok(None) };
     p.at += 2;
-    member(ty.to_token_stream(), &name, p.group(Delimiter::Parenthesis)).map(Some)
+    let value = member(ty.to_token_stream(), &name, p.group(Delimiter::Parenthesis))?;
+    Ok(Some(if ty == "Color" { lighter(p, value) } else { value }))
+}
+/// `.blue.gradient`, which is a property in Swift.
+fn lighter(p: &mut Parser, color: TokenStream) -> TokenStream {
+    let is_gradient = is_punct(p.peek(), '.') && ident(p.look(1)).is_some_and(|i| i == "gradient") && !matches!(p.look(2), Some(T::Group(_)));
+    if !is_gradient {
+        return color;
+    }
+    p.at += 2;
+    quote!(#color.gradient())
 }
 
 /// `Type::NAME` or `Type::name(args)`.
@@ -638,9 +648,16 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         ("swipe_actions", "edge") => "HorizontalEdge",
         ("safe_area_inset", "edge") => "Edge",
         ("safe_area_inset", "alignment") => "HorizontalAlignment",
+        ("redacted", _) => "RedactionReasons",
+        ("list_section_spacing", _) => "ListSectionSpacing",
+        ("keyboard_shortcut", "modifiers") => "EventModifiers",
+        ("keyboard_shortcut", _) => "KeyEquivalent",
+        ("hover_effect", _) => "HoverEffect",
+        ("rendering_mode", _) => "TemplateRenderingMode",
+        ("interpolation", _) => "Interpolation",
         ("list_row_background", _) => "Color",
         ("confirmation_dialog", "title_visibility") => "Visibility",
-        ("list_row_separator" | "presentation_drag_indicator" | "scroll_indicators", "") => "Visibility",
+        ("list_row_separator" | "presentation_drag_indicator" | "scroll_indicators" | "scroll_content_background", "") => "Visibility",
         ("list_style", _) => "ListStyle",
         ("tab_view_style", _) => "TabViewStyle",
         ("menu_order", _) => "MenuOrder",
@@ -682,14 +699,26 @@ fn dot_type(callee: &str, label: &str) -> Option<&'static str> {
         (_, "allowed_content_types" | "content_type") => "UTType",
         (_, "image") => "ImageResource",
         (_, "color" | "colors") => "Color",
-        (_, "edges") | ("padding" | "content_margins", _) => "Edge",
+        (_, "edges") | ("padding" | "content_margins" | "safe_area_padding", _) => "Edge",
         (_, "content_mode") | ("aspect_ratio", _) => "ContentMode",
         ("frame", _) | (_, "width" | "height") => "f64",
         (_, "weight") | ("font_weight" | "weight", _) => "FontWeight",
         ("font", _) => "Font",
         ("glass_effect" | "background", "in") => "GlassOutline",
         ("dynamic_type_size", _) => "DynamicTypeSize",
-        ("foreground_style" | "tint" | "fill" | "stroke" | "stroke_border" | "border" | "background" | "overlay" | "color_multiply", _) => "Color",
+        (
+            "foreground_style"
+            | "tint"
+            | "fill"
+            | "stroke"
+            | "stroke_border"
+            | "border"
+            | "background"
+            | "overlay"
+            | "color_multiply"
+            | "presentation_background",
+            _,
+        ) => "Color",
         ("multiline_text_alignment", _) => "TextAlignment",
         ("button_style", _) => "ButtonStyle",
         ("glass_effect", _) => "Glass",
@@ -1027,7 +1056,7 @@ fn postfix(p: &mut Parser, mut out: TokenStream) -> Result<TokenStream> {
         let parentheses = args.as_ref().map(Group::span);
         let args = args.map(|g| arguments(g.stream())).unwrap_or_default();
         // `{ actions } message: { text }`.
-        const SECOND: [&str; 6] = ["preview", "message", "animation", "keyframes", "onPressingChanged", "isTargeted"];
+        const SECOND: [&str; 7] = ["preview", "message", "animation", "keyframes", "onPressingChanged", "isTargeted", "action"];
         let second = match (ident(p.peek()), p.look(2)) {
             (Some(i), Some(T::Group(g)))
                 if trailing.is_some() && is_punct(p.look(1), ':') && g.delimiter() == Delimiter::Brace && SECOND.iter().any(|s| i == s) =>
@@ -1077,7 +1106,7 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
             }
             quote!(#out.#f(#spec))
         }
-        "padding" | "content_margins" => {
+        "padding" | "content_margins" | "safe_area_padding" => {
             let v = values()?;
             match &v[..] {
                 [] => quote!(#out.#f(())),
@@ -1124,6 +1153,11 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
         }
         "background" | "overlay" => {
             let content = match body {
+                // Unlike `.background(.red)` this is a view, which stays where it is.
+                Some(b) if name == "background" => {
+                    let content = views(b)?;
+                    quote!((#content,))
+                }
                 Some(b) => views(b)?,
                 None => args.iter().find(|a| a.label.is_none()).map_or(Ok(quote!(())), |a| a.value(&name, "content"))?,
             };
@@ -1326,9 +1360,56 @@ fn modifier(out: TokenStream, f: &Ident, args: Vec<Arg>, trailing: Option<Group>
         "safe_area_inset" if args.len() > 1 => {
             let pick = |l: &str, otherwise: TokenStream| args.iter().find(|a| a.label(l)).map_or(Ok(otherwise), |a| a.value(&name, ""));
             let edge = pick("edge", quote!(Edge::BOTTOM))?;
-            let (alignment, spacing) = (pick("alignment", quote!(HorizontalAlignment::CENTER))?, pick("spacing", quote!(8))?);
+            let is_beside = args.iter().any(|a| a.label("edge") && ["leading", "trailing"].iter().any(|e| a.value.to_string().ends_with(e)));
+            let alignment = match args.iter().find(|a| a.label("alignment")) {
+                Some(a) if is_beside => argument(a.value.clone(), Some("VerticalAlignment"))?,
+                _ => pick("alignment", quote!(HorizontalAlignment::CENTER))?,
+            };
+            let spacing = pick("spacing", quote!(8))?;
             let bar = views(body.unwrap_or_default())?;
             quote!(#out.safe_area_inset_with(#edge, #alignment, #spacing, #bar))
+        }
+        // `.keyboardShortcut(.defaultAction)` and `.keyboardShortcut("s", modifiers: [.command])`
+        "keyboard_shortcut" => {
+            let whole = args.first().is_some_and(|a| ["defaultAction", "cancelAction"].iter().any(|w| a.value.to_string().ends_with(w)));
+            match &args[..] {
+                [only] if whole => {
+                    let v = argument(only.value.clone(), Some("KeyboardShortcut"))?;
+                    quote!(#out.#f(#v))
+                }
+                [_] => {
+                    let v = values()?;
+                    quote!(#out.#f(#(#v),*))
+                }
+                _ => {
+                    let v = values()?;
+                    quote!(#out.keyboard_shortcut_with(#(#v),*))
+                }
+            }
+        }
+        "hover_effect" if args.is_empty() => quote!(#out.#f(HoverEffect::AUTOMATIC)),
+        "scroll_clip_disabled" if args.is_empty() => quote!(#out.#f(true)),
+        // `.onScrollGeometryChange(for: bool) { |g| .. } action: { |old, new| .. }`
+        "on_geometry_change" | "on_scroll_geometry_change" if args.iter().any(|a| a.label("for")) => {
+            let ty = args.iter().find(|a| a.label("for")).map(|a| a.value.clone()).unwrap_or_default();
+            let of = closure_with(body.unwrap_or_default(), "_")?;
+            let Some(change) = message else { return Err(Error::new(f.span(), "this needs `action: { .. }` after its braces")) };
+            let run = action(change.stream(), if name == "on_geometry_change" { "_" } else { "_, _" })?;
+            quote!(#out.#f::<#ty>(#of, #run))
+        }
+        "on_scroll_geometry_change" if body.is_some() => {
+            let (v, run) = (values()?, action(body.unwrap_or_default(), "_, _")?);
+            quote!(#out.#f(#(#v,)* #run))
+        }
+        "on_scroll_phase_change" if body.is_some() => {
+            let body = body.unwrap_or_default();
+            let count = parameters(body.clone()).0.map_or(2, |p| p.into_iter().filter(|t| is_punct(Some(t), ',')).count() + 1);
+            let (f, run) = (if count > 2 { format_ident!("{}_with", name) } else { f.clone() }, action(body, "_, _")?);
+            quote!(#out.#f(#run))
+        }
+        "on_hover" if body.is_some() => {
+            let run = action(body.unwrap_or_default(), "_")?;
+            quote!(#out.#f(#run))
         }
         "alignment_guide" if body.is_some() => {
             // `.top` and the like belong to the other direction.
@@ -1711,12 +1792,25 @@ pub fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStrea
                     format!("cannot tell which type `.{name}` belongs to here; write it in full, such as `Type::{}`", snake(&name.to_string()).to_uppercase()),
                 ));
             };
+            // `.linearGradient(colors: ..)`, as `LinearGradient(colors: ..)`
+            let gradient = match name.to_string().as_str() {
+                "linearGradient" => Some("LinearGradient"),
+                "radialGradient" => Some("RadialGradient"),
+                "angularGradient" => Some("AngularGradient"),
+                _ => None,
+            };
+            if let Some(gradient) = gradient.filter(|_| ty == "Color") {
+                let mut p = Parser { tokens: tokens.clone(), at: 1 };
+                p.tokens[1] = T::Ident(Ident::new(gradient, name.span()));
+                return view(&mut p);
+            }
             // Materials go where colours do.
             let ty = if ty == "Color" && name.to_string().ends_with("Material") { "Material" } else { ty };
             let ty = Ident::new(ty, name.span());
             let mut p = Parser { tokens: tokens.clone(), at: 2 };
             let args = p.group(Delimiter::Parenthesis);
             let head = member(ty.to_token_stream(), name, args)?;
+            let head = lighter(&mut p, head);
             let mut rest = Parser::new(p.tokens[p.at.min(p.tokens.len())..].iter().cloned().collect());
             let value = postfix(&mut rest, head)?;
             let tail = rust(rest.tokens[rest.at.min(rest.tokens.len())..].iter().cloned().collect())?;
@@ -1735,11 +1829,15 @@ pub fn argument(ts: TokenStream, dot: Option<&'static str>) -> Result<TokenStrea
         // `[.blue, .red]`
         (Some(T::Group(g)), None) if g.delimiter() == Delimiter::Bracket => {
             let items = arguments(g.stream()).into_iter().map(|a| argument(a.value, dot)).collect::<Result<Vec<_>>>()?;
+            // `.redacted(reason: [])`
+            if dot == Some("RedactionReasons") {
+                return Ok(quote!(<RedactionReasons as ::core::iter::FromIterator<RedactionReasons>>::from_iter([#(#items),*])));
+            }
             Ok(quote!([#(#items),*]))
         }
         // `if x { .blue } else { .red }`
         (Some(T::Ident(i)), _) if i == "if" => branches(tokens, dot),
-        (Some(T::Ident(i)), Some(T::Group(g))) if is_type_name(i) && !is_rust_constructor(i) && !has_fields(g) => {
+        (Some(T::Ident(i)), Some(T::Group(g))) if is_type_name(i) && !is_rust_constructor(i) && !has_fields(g) && !is_bare_layout(i, g) => {
             let mut p = Parser { tokens, at: 0 };
             let v = view(&mut p)?;
             if p.done() { Ok(v) } else { rust(ts) }
@@ -1770,6 +1868,11 @@ fn names_in(ts: TokenStream, ty: &str) -> TokenStream {
 fn has_fields(g: &Group) -> bool {
     let tokens: Vec<T> = g.stream().into_iter().take(3).collect();
     g.delimiter() == Delimiter::Brace && ident(tokens.first()).is_some() && is_punct(tokens.get(1), ':') && !is_punct(tokens.get(2), ':')
+}
+
+/// `AnyLayout(Diagonal {})`: a struct without fields.
+fn is_bare_layout(i: &Ident, g: &Group) -> bool {
+    g.delimiter() == Delimiter::Brace && g.stream().is_empty() && !check::is_known(&i.to_string())
 }
 
 fn is_rust_constructor(i: &Ident) -> bool {

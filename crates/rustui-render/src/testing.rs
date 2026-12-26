@@ -16,6 +16,7 @@ use rustui_core::accessibility::{AccessibilityAction, AccessibilityNode, Accessi
 use rustui_core::editing::{Motion, TextEvent};
 use rustui_core::geometry::{Edge, Point, Rect, Vec2};
 use rustui_core::host::{Host, NextFrame};
+use rustui_core::keys::{KeyPress, KeyboardShortcut};
 use rustui_core::style::Axis;
 use rustui_core::view::View;
 use std::path::Path;
@@ -252,11 +253,35 @@ impl TestApp {
         self.settle();
     }
 
+    // Keys and pointers
+
+    /// Presses the keys of a shortcut, as on an attached keyboard: `"s"` with the
+    /// command key, or `KeyboardShortcut::CANCEL_ACTION`.
+    #[track_caller]
+    pub fn press_keys(&mut self, shortcut: impl Into<KeyboardShortcut>) {
+        let shortcut = shortcut.into();
+        let press = KeyPress { key: shortcut.key, written: None, modifiers: shortcut.modifiers };
+        let used = self.host.key_press(press, self.time);
+        self.settle();
+        assert!(used, "nothing on screen has the shortcut {shortcut:?}");
+    }
+    /// Moves the pointer of a trackpad above an element, or away with `None`.
+    #[track_caller]
+    pub fn hover<'a>(&mut self, name: impl Into<Option<&'a str>>) {
+        let at = name.into().map(|n| expect(self.reach(n)));
+        self.host.hover(at, self.time);
+        self.settle();
+    }
+
     // Waiting
 
     fn frame(&mut self) -> NextFrame {
         self.time += FRAME;
         self.host.frame(self.time).1
+    }
+    /// Seconds since the app started, on the clock that `host` is given.
+    pub fn time(&self) -> f64 {
+        self.time
     }
     /// Waits until nothing moves any more, or for a while if something always
     /// does. All other methods do this after what they do.

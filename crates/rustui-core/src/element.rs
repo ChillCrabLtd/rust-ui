@@ -13,6 +13,7 @@ use crate::editing::Editor;
 use crate::env::Env;
 use crate::geometry::*;
 pub use crate::gesture::DragValue;
+use crate::keys::KeyboardShortcut;
 use crate::scene::{DrawOp, Effect, Scene};
 use crate::state::{self, Mark, Scope, SlotId};
 use crate::text::TextSystem;
@@ -555,6 +556,10 @@ pub struct Node {
     /// Whether its frame is where it is on screen, and not yet as if
     /// everything started from the left.
     turned: bool,
+    /// How far in front of the views next to it it is, and whether its children
+    /// differ in that. Known once it has been placed.
+    depth: f64,
+    layered: bool,
 }
 
 /// Everything the layout of a node depends on, apart from the node itself.
@@ -572,6 +577,10 @@ struct Placed {
 /// The safe area of content that scrolls: it touches the screen's edges
 /// nowhere in a fixed way, so its layout does not depend on where it is.
 pub(crate) const NOWHERE: Rect = Rect::new(-1e9, -1e9, -1e9, -1e9);
+/// The same for what scrolls up and down, whose sides stay where they are.
+pub(crate) fn nowhere_down(safe: Rect) -> Rect {
+    Rect { y0: NOWHERE.y0, y1: NOWHERE.y1, ..safe }
+}
 /// How many answers to different proposals a node remembers.
 const SIZES: usize = 16;
 
@@ -593,6 +602,8 @@ impl Node {
             scrolled_in: false,
             rtl: false,
             turned: false,
+            depth: 0.0,
+            layered: false,
         }
     }
     /// Makes the next layout visit this node.
@@ -630,7 +641,8 @@ impl Node {
     pub fn place(&mut self, at: Point, p: Proposal, cx: &mut LayoutCx) {
         let outer = cx.origin;
         let inner = outer + at.to_vec2();
-        let origin = if cx.safe == NOWHERE { Point::ZERO } else { inner };
+        // It only matters where there is an edge of the screen.
+        let origin = Point::new(if cx.safe.x0 == NOWHERE.x0 { 0.0 } else { inner.x }, if cx.safe.y0 == NOWHERE.y0 { 0.0 } else { inner.y });
         let mut input = Placed { proposal: p, origin, safe: cx.safe, full: cx.full, keyboard: cx.keyboard, rtl: cx.rtl, container: None };
         if let Some((last, ..)) = &self.placed {
             input.container = last.container.map(|_| cx.container);
@@ -665,6 +677,22 @@ impl Node {
         }
         cx.origin = outer;
         self.placed = Some((input, at, self.frame));
+        self.layered = self.children.iter().any(|c| c.depth != 0.0);
+        self.depth = self.el.depth().unwrap_or(match &self.children[..] {
+            [first, ..] if self.el.is_modifier() => first.depth,
+            _ => 0.0,
+        });
+    }
+    /// The children from back to front.
+    pub(crate) fn in_order(&self) -> impl DoubleEndedIterator<Item = usize> + use<> {
+        let mut order = Vec::new();
+        if self.layered {
+            order.extend(0..self.children.len());
+            // Those that are as far in front stay in the order they were written.
+            order.sort_by(|a: &usize, b| self.children[*a].depth.total_cmp(&self.children[*b].depth));
+        }
+        let plain = if self.layered { 0..0 } else { 0..self.children.len() };
+        plain.chain(order)
     }
 
     pub(crate) fn priority(&self) -> f64 {
@@ -746,23 +774,22 @@ impl Node {
     }
 
     pub(crate) fn paint_children(&self, cx: &mut PaintCx) {
-        for (i, c) in self.children.iter().enumerate() {
+        for i in self.in_order() {
             if self.el.child_visible(self, i) {
-                c.paint(cx);
+                self.children[i].paint(cx);
             }
         }
     }
 
     /// Collects the gestures under `p`, innermost first. `p` and `to_window`
     /// are in the parent's space.
-    pub(crate) fn hit(&self, p: Point, to_window: Affine, out: &mut Vec<Hit>) -> bool {
+    pub(crate) fn hit(&self, p: Point, to_window: Affine, seeks: Seeks, out: &mut Vec<Hit>) -> bool {
         if self.el.ignores_hits() {
             return false;
         }
         let to_window = to_window * Affine::translate(self.frame.origin().to_vec2());
         let local = p - self.frame.origin().to_vec2();
-        let bounds = Rect::from_origin_size(Point::ZERO, self.frame.size());
-        let inside = bounds.contains(local);
+        let inside = self.el.hit_area(self).contains(local);
         let shaped = if inside { self.touch_shape(local) } else { None };
         if !inside && (self.children.is_empty() || self.el.clips_hits()) || shaped == Some(false) {
             return false;
@@ -773,15 +800,14 @@ impl Node {
             self.el.animatable(&mut data);
             let inner = self.el.hit_transform(self, self.frame.size(), &data, local);
             let (inner_point, to_window) = if inner == Affine::IDENTITY { (local, to_window) } else { (inner.inverse() * local, to_window * inner) };
-            let count = self.children.len();
             // Front to back.
             let moved = self.el.moved_children(self);
-            child = moved.iter().rev().any(|(i, by)| self.children[*i].hit(by.inverse() * inner_point, to_window * *by, out));
-            child = child
-                || (0..count)
-                    .map(|i| if self.el.first_child_in_front() { i } else { count - 1 - i })
-                    .filter(|i| self.el.child_visible(self, *i) && self.el.child_takes_hits(self, *i))
-                    .any(|i| self.children[i].hit(inner_point, to_window, out));
+            child = moved.iter().rev().any(|(i, by)| self.children[*i].hit(by.inverse() * inner_point, to_window * *by, seeks, out));
+            let mut any = |i: usize| {
+                let reached = self.el.child_visible(self, i) && self.el.child_takes_hits(self, i) && self.el.child_takes_hits_at(self, i, inner_point);
+                reached && self.children[i].hit(inner_point, to_window, seeks, out)
+            };
+            child = child || if self.el.first_child_in_front() { (0..self.children.len()).any(&mut any) } else { self.in_order().rev().any(&mut any) };
         }
         // Most views are somewhere else.
         if !child && !inside {
@@ -797,10 +823,15 @@ impl Node {
             }
         }
         let gesture = self.el.gesture(self).filter(|_| self.el.takes_touch_at(local));
-        if !child && !(inside && (gesture.is_some() || shaped == Some(true) || self.el.is_opaque())) {
+        let hovers = seeks == Seeks::Hover && self.el.hover().is_some();
+        if !child && !(inside && (gesture.is_some() || hovers || shaped == Some(true) || self.el.is_opaque())) {
             return !out.is_empty() && inside;
         }
-        if let Some(gesture) = gesture {
+        let found = match seeks {
+            Seeks::Touches => gesture,
+            Seeks::Hover => self.el.hover().map(|f| Gesture { press: Some(f), ..Gesture::default() }),
+        };
+        if let Some(gesture) = found {
             out.push(Hit { id: self.id, gesture, to_local: to_window.inverse(), size: self.frame.size(), rtl: self.rtl });
         }
         true
@@ -841,6 +872,29 @@ impl Node {
         inside || found
     }
 
+    /// The controls that keys stand for, from the back to the front, with what a tap
+    /// on them does. Each has the shortcut of the nearest view around it.
+    pub(crate) fn shortcuts(&self, around: Option<KeyboardShortcut>, out: &mut Vec<Shortcut>) {
+        if self.el.is_unreachable() {
+            return;
+        }
+        let shortcut = self.el.keyboard_shortcut().copied().or(around);
+        if let Some((keys, run)) = shortcut.zip(self.el.gesture(self).filter(|g| g.tap_count == 1).and_then(|g| g.tap)) {
+            // Only the first one, should there be several.
+            if out.iter().all(|s| s.keys != keys) {
+                let middle = (self.frame.size().to_vec2() / 2.0).to_point();
+                out.push(Shortcut { keys, control: self.id, run: Rc::new(move || run(middle)) });
+            }
+            return;
+        }
+        let modal = self.children.iter().rposition(|c| c.el.is_modal()).unwrap_or(0);
+        for (i, c) in self.children.iter().enumerate().skip(modal) {
+            if self.el.child_visible(self, i) {
+                c.shortcuts(shortcut, out);
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn walk(&self, origin: Vec2, f: &mut dyn FnMut(&Node, Rect)) {
         let frame = self.frame + origin;
@@ -852,6 +906,22 @@ impl Node {
             }
         }
     }
+}
+
+/// Keys that do what a tap on a control does.
+pub(crate) struct Shortcut {
+    pub keys: KeyboardShortcut,
+    pub control: Id,
+    pub run: Rc<dyn Fn()>,
+}
+
+/// What is looked for under a point.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Seeks {
+    Touches,
+    /// Views that want to know that a pointer is above them. They are told
+    /// through `press` of the gestures that are found.
+    Hover,
 }
 
 pub(crate) struct Hit {
@@ -954,6 +1024,14 @@ pub(crate) trait Element: 'static {
     fn child_takes_hits(&self, n: &Node, index: usize) -> bool {
         true
     }
+    /// The same for a touch at one place.
+    fn child_takes_hits_at(&self, n: &Node, index: usize, at: Point) -> bool {
+        true
+    }
+    /// Where touches are for the view and what is in it.
+    fn hit_area(&self, n: &Node) -> Rect {
+        Rect::from_origin_size(Point::ZERO, n.frame.size())
+    }
     fn first_baseline(&self, n: &Node, size: Size, cx: &mut LayoutCx) -> f64 {
         match n.children.first() {
             Some(c) => {
@@ -1000,11 +1078,11 @@ pub(crate) trait Element: 'static {
     fn is_opaque(&self) -> bool {
         false
     }
-    /// Whether children are painted in reverse, so touches reach the first one first.
     /// Children that are painted somewhere else, in front of the others.
     fn moved_children(&self, n: &Node) -> Vec<(usize, Affine)> {
         Vec::new()
     }
+    /// Whether children are painted in reverse, so touches reach the first one first.
     fn first_child_in_front(&self) -> bool {
         false
     }
@@ -1031,6 +1109,26 @@ pub(crate) trait Element: 'static {
     }
     fn priority(&self) -> Option<f64> {
         None
+    }
+    /// How far in front of its siblings it says that it is.
+    fn depth(&self) -> Option<f64> {
+        None
+    }
+    /// Told when a pointer comes above the view and when it leaves.
+    fn hover(&self) -> Option<Rc<dyn Fn(bool)>> {
+        None
+    }
+    /// The keys that stand for a tap on the first control inside.
+    fn keyboard_shortcut(&self) -> Option<&KeyboardShortcut> {
+        None
+    }
+    /// Whether keys do nothing here either, as in what is disabled or hidden.
+    fn is_unreachable(&self) -> bool {
+        false
+    }
+    /// Whether it keeps everything behind it from being used while it is open.
+    fn is_modal(&self) -> bool {
+        false
     }
     /// What the system's back button does while this is on screen.
     fn back(&self) -> Option<Rc<dyn Fn()>> {
@@ -1364,7 +1462,7 @@ impl LayoutCx<'_> {
             return f(self);
         }
         let ends = 2.0 * self.origin.x + size.width;
-        let turn = |r: Rect| if r == NOWHERE { r } else { Rect::new(ends - r.x1, r.y0, ends - r.x0, r.y1) };
+        let turn = |r: Rect| if r.x0 == NOWHERE.x0 { r } else { Rect::new(ends - r.x1, r.y0, ends - r.x0, r.y1) };
         let outer = (self.safe, self.full, self.to_window);
         let (factor, start) = self.to_window;
         (self.safe, self.full, self.to_window, self.rtl) = (turn(outer.0), turn(outer.1), (-factor, start + factor * ends), rtl);
@@ -1398,6 +1496,26 @@ impl LayoutCx<'_> {
         let finite = |v: Option<f64>, or: f64| v.filter(|v| v.is_finite()).unwrap_or(or);
         self.container = Size::new(finite(offer.width, outer.width), finite(offer.height, outer.height));
         outer
+    }
+
+    /// Keeps space free at the edges of a frame of this size: what is in it is
+    /// laid out without that, and can go on under it.
+    pub(crate) fn reserve<R>(&mut self, size: Size, taken: Insets, f: impl FnOnce(&mut Self) -> R) -> R {
+        // Where the safe area ends on one side, and how far it can be left there.
+        // Beside something else that is no further than the frame.
+        let side = |frame: f64, taken: f64, safe: f64, full: f64, way: f64| match safe == NOWHERE.x0 {
+            // A place in what scrolls does not matter by itself.
+            true if taken == 0.0 => (safe, full),
+            false if (frame - safe) * way <= 0.5 => (((frame + taken * way) * way).max(safe * way) * way, full),
+            _ => (frame + taken * way, frame),
+        };
+        let (frame, outer, full) = (Rect::from_origin_size(self.origin, size), self.safe, self.full);
+        let (x0, y0) = (side(frame.x0, taken.x0, outer.x0, full.x0, 1.0), side(frame.y0, taken.y0, outer.y0, full.y0, 1.0));
+        let (x1, y1) = (side(frame.x1, taken.x1, outer.x1, full.x1, -1.0), side(frame.y1, taken.y1, outer.y1, full.y1, -1.0));
+        self.full = Rect::new(x0.1, y0.1, x1.1, y1.1);
+        let result = self.with_safe(Rect::new(x0.0, y0.0, x1.0, y1.0), f);
+        self.full = full;
+        result
     }
 
     pub(crate) fn with_safe<R>(&mut self, safe: Rect, f: impl FnOnce(&mut Self) -> R) -> R {

@@ -431,6 +431,9 @@ impl Element for PopupEl {
     fn is_opaque(&self) -> bool {
         true
     }
+    fn is_modal(&self) -> bool {
+        self.source.state.is_shown()
+    }
     fn presence(&self) -> f64 {
         // Controls stay as they are behind a menu.
         if self.kind == Kind::Popover { self.source.state.progress() } else { 0.0 }
@@ -697,7 +700,7 @@ impl Element for GapEl {
 }
 /// The title of a section in a menu.
 pub(crate) fn menu_heading(title: impl View) -> impl View {
-    let title = title.font(Font::FOOTNOTE.weight(FontWeight::MEDIUM)).foreground_style(Color::SECONDARY).line_limit(1);
+    let title = title.font(Font::FOOTNOTE.weight(FontWeight::MEDIUM)).colored(Color::SECONDARY).line_limit(1);
     let title = title.accessibility_add_traits(AccessibilityTraits::IS_HEADER);
     let frame = Frame::new().max_width(f64::INFINITY).min_height(30).alignment(Alignment::TOP_LEADING);
     (MenuGap(), MenuInset(title.padding(EdgeInsets(2, 28, 0, 28)).frame(frame)))

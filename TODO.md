@@ -202,7 +202,7 @@ Ví dụ nằm ở tab Motion của showcase ([motion.rs](examples/showcase/src/
 - [ ] **7.10** Mua trong app (StoreKit, Play Billing)
 - [ ] **7.11** Tác vụ nền
 - [ ] **7.12** Widget và Live Activity: khảo sát phần nào làm được, vì iOS bắt buộc widget dùng SwiftUI
-- [ ] **7.13** Desktop chính thức: macOS, Windows, Linux với menu, nhiều cửa sổ, hover (`.hoverEffect`, `.onHover`), phím tắt (`.keyboardShortcut`), con trỏ chuột; cả ba cũng thiếu trên iPad có bàn phím rời
+- [ ] **7.13** Desktop chính thức: macOS, Windows, Linux với menu, nhiều cửa sổ, hover (`.hoverEffect`, `.onHover`), phím tắt (`.keyboardShortcut`), con trỏ chuột. **Đã có** `.keyboardShortcut`, `.onHover` và `.hoverEffect` cho iPad và cho cửa sổ trên máy tính; phím tắt đã chạy trên simulator iPhone Duo, con trỏ mới có test, chưa thử trên iPad. Còn thiếu cho iPad: cuộn bằng bàn di, con trỏ đổi hình theo nút, `.onKeyPress`
 - [ ] **7.14** Web qua WebAssembly
 
 ## 8. Công cụ cho lập trình viên
@@ -237,7 +237,7 @@ Ví dụ nằm ở tab Motion của showcase ([motion.rs](examples/showcase/src/
 - [x] **9.12** [CHANGELOG.md](CHANGELOG.md); cách đánh số phiên bản và phiên bản Rust tối thiểu ở [CONTRIBUTING.md](CONTRIBUTING.md). Tối thiểu là Rust 1.96, do `parley` 0.14; đã thử `cargo check --all-targets` bằng 1.96. CI không chạy bản đó (thêm khoảng 2 phút), chỉ có clippy báo khi dùng hàm mới hơn của thư viện chuẩn
 - [~] **9.13** Đưa lên crates.io. Manifest đã sẵn sàng, `cargo package` chạy được cho cả 12 crate theo đúng thứ tự. **Cần quyết định tên:** `rustui` trên crates.io là của một dự án khác (giao diện dòng lệnh), `rust-ui` cũng đã có người dùng; đã thử đóng gói với tên tạm `rustui-kit` (còn trống) mà `[lib] name = "rustui"` giữ nguyên thì mọi thứ chạy. Đã rà tên: màu nền và màu phủ gọi như của Apple, `rustui::views`, tab chọn theo giá trị bất kỳ, xem CHANGELOG. Còn lại: rà lần cuối trước 1.0, và `cargo rustui new` lấy RustUI từ crates.io thay vì git
 - [ ] **9.14** Đưa một app viết bằng RustUI lên App Store và Google Play
-- [ ] **9.15** Những thứ SwiftUI hay dùng mà chưa có, thấy khi viết app mẫu và bảng đối chiếu: `.zIndex`, `.safeAreaPadding`, `.redacted`, `.listRowSpacing`, `.scrollContentBackground`, `.onScrollGeometryChange`, `Text` tô gradient, `Layout` tự viết nhận view trong ngoặc nhọn, `.safeAreaInset` cho cạnh trái và phải
+- [~] **9.15** Những thứ SwiftUI hay dùng mà trước đây chưa có: `.zIndex`, `.safeAreaPadding`, `.safeAreaInset` cho cạnh trái và phải, `.redacted`, `.privacySensitive`, `.listRowSpacing`, `.listSectionSpacing`, `.scrollContentBackground`, `.scrollClipDisabled`, `.onScrollGeometryChange`, `.onScrollPhaseChange`, gradient trên chữ và icon, `Color.gradient`, `#[layout]` để `Layout` tự viết nhận view trong ngoặc nhọn, `.presentationBackground`, `.presentationCornerRadius`, `.renderingMode`, `.interpolation`. Đo theo SwiftUI trên iPhone Duo và so ảnh với app SwiftUI tương ứng; mỗi thứ có trong showcase. Chưa chạy trên Android. Còn lại trong [bảng đối chiếu](docs/swiftui.md): `.symbolEffect`, `MeshGradient`, `.inspector`, `.navigationSubtitle`, `.toolbarBackground`, `.toolbarTitleMenu` (ba thứ sau cần đo trên iPhone thường)
 
 ## Nên làm trước
 

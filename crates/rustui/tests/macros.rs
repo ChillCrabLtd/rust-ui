@@ -26,7 +26,7 @@ fn ops(ops: &[DrawOp]) -> Vec<String> {
             DrawOp::FillRect { rect, color, transform } => format!("rect {rect:?} {:?} {transform:?}", c(color)),
             DrawOp::Group { .. } | DrawOp::Material { .. } | DrawOp::Texture { .. } | DrawOp::Native { .. } => "effect".into(),
             DrawOp::Stroke { path, style, transform, .. } => format!("stroke {:?} {style:?} {transform:?}", path.elements()),
-            DrawOp::Glyphs { run, color, transform } => format!("text {:?} {} {:?} {transform:?}", run.glyphs, run.size, c(color)),
+            DrawOp::Glyphs { run, color, transform, .. } => format!("text {:?} {} {:?} {transform:?}", run.glyphs, run.size, c(color)),
             DrawOp::Shadow { rect, radius, blur, color, transform } => format!("shadow {rect:?} {radius} {blur} {:?} {transform:?}", c(color)),
             DrawOp::Image { rect, transform, .. } => format!("image {rect:?} {transform:?}"),
             DrawOp::PushClip { path, transform } => format!("clip {:?} {transform:?}", path.elements()),

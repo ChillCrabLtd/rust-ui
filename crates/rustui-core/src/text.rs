@@ -338,6 +338,10 @@ impl TextSystem {
         }
         self.layout(&[ShapedSpan::new("x".into(), font)], None, &Paragraph::new(1, TextAlignment::Leading)).size.height
     }
+    /// How far the letters of this font stand below the top of their line.
+    pub(crate) fn baseline(&mut self, font: Font) -> f64 {
+        self.layout(&[ShapedSpan::new("x".into(), font)], None, &Paragraph::new(1, TextAlignment::Leading)).first_baseline
+    }
     pub(crate) fn tallest_line(&mut self, spans: &[ShapedSpan]) -> f64 {
         spans.iter().map(|s| self.line_height(s.font)).fold(1.0, f64::max)
     }

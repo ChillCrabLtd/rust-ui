@@ -722,7 +722,7 @@ impl ChartEl {
     }
     fn paint_text(&self, layout: &TextLayout, x: f64, y: f64, cx: &mut PaintCx) {
         let transform = cx.transform * Affine::translate((x, y));
-        cx.scene.ops.extend(layout.runs.iter().map(|run| DrawOp::Glyphs { run: run.clone(), color: self.label, transform }));
+        cx.scene.ops.extend(layout.runs.iter().map(|run| DrawOp::Glyphs { run: run.clone(), color: self.label, gradient: None, transform }));
     }
 
     fn arrange(&self, size: Size, text: &mut TextSystem) -> Around {

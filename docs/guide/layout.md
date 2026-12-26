@@ -55,6 +55,8 @@ A `VStack` makes all of its views at once, a `LazyVStack` only those near the sc
 
 `.defaultScrollAnchor(.bottom)` starts at the end and stays there, as in a chat. `.scrollPosition($position)` with a `ScrollPosition` lets code scroll to an edge or a view. `.scrollTargetBehavior(.paging)` stops at whole pages.
 
+`.onScrollGeometryChange(for: bool) { |g| g.content_offset.y > 200.0 } action: { |_, far| self.far = far }` says when something about the position changes, such as for a button that leads back to the top.
+
 ## Grids
 
 <!-- view: -->
@@ -103,40 +105,50 @@ impl View for Card {
 
 ## The edges of the screen
 
-Content stays clear of the clock, the rounded corners and the keyboard by itself. Backgrounds go on under them with `.ignoresSafeArea()`:
+Content stays clear of the clock, the rounded corners and the keyboard by itself. The colour of a `.background(..)` goes on under them, and any other view does with `.ignoresSafeArea()`:
 
 <!-- view: -->
 ```rust
-Text("Safe").background(Color.orange.ignoresSafeArea())
+Text("Safe").frame(maxWidth: .infinity).background(.orange)
 ScrollView { Text("Goes on under the bar") }
     .safeAreaInset(edge: .bottom) { Button("Pay") {}.buttonStyle(.borderedProminent) }
+ScrollView(.horizontal) { Text("Starts at the margin, leaves at the edge") }
+    .safeAreaPadding(.horizontal, 20)
 ```
+
+## In front
+
+What is written later is in front. `.zIndex(1)` puts a view in front of the others in its stack, and `.overlay { .. }` puts something in front of one view.
 
 ## A layout of your own
 
-Implement `Layout` with two functions: how large it is for a proposal, and where its views go. Its views go into `.content(..)`:
+Implement `Layout` with two functions: how large it is for a proposal, and where its views go. `#[layout]` lets it take views in braces, with its fields as labels:
 
 ```rust
 use rustui::prelude::*;
 
 /// Every view a little further to the right than the last.
-#[derive(Clone)]
-pub struct Stairs;
+#[layout]
+pub struct Stairs {
+    step: f64,
+}
 impl Layout for Stairs {
     fn size_that_fits(&self, proposal: Proposal, views: &mut LayoutSubviews) -> Size {
         let sizes: Vec<Size> = (0..views.count()).map(|i| views.size_that_fits(i, proposal)).collect();
-        let width = sizes.iter().enumerate().map(|(i, s)| s.width + 20.0 * i as f64).fold(0.0, f64::max);
+        let width = sizes.iter().enumerate().map(|(i, s)| s.width + self.step * i as f64).fold(0.0, f64::max);
         Size::new(width, sizes.iter().map(|s| s.height).sum())
     }
     fn place_subviews(&self, bounds: Rect, proposal: Proposal, views: &mut LayoutSubviews) {
         let mut y = bounds.y0;
         for i in 0..views.count() {
-            views.place(i, Point::new(bounds.x0 + 20.0 * i as f64, y), Alignment::TOP_LEADING, proposal);
+            views.place(i, Point::new(bounds.x0 + self.step * i as f64, y), Alignment::TOP_LEADING, proposal);
             y += views.size_that_fits(i, proposal).height;
         }
     }
 }
 fn steps() -> impl View {
-    Stairs.content((Text("One"), Text("Two"), Text("Three")))
+    ui! {
+        Stairs(step: 20) { Text("One"); Text("Two"); Text("Three") }
+    }
 }
 ```

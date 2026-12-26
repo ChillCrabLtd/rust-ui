@@ -78,10 +78,40 @@ Các số này lấy từ app SwiftUI chạy trên simulator iPhone 18 Pro (402 
 | `.defaultFocus` | Không có tác dụng trên iPhone và iPad |
 | Tiếng Anh ở Việt Nam | `15 Nov 2023`, `15/11/2023, 05:13`, `12.345,6` |
 
+## Mép, lớp và ô giữ chỗ
+
+Đo trên iPhone Duo (iOS 27.3, gập: 466 × 678, vùng an toàn bên phải 84, đáy 34).
+
+| Mục | Số đo |
+|---|---|
+| `Color`, gradient là một view | Dừng ở vùng an toàn. `.background(màu)` thì tràn ra mép, `.background { Color.red }` thì không |
+| `.safeAreaPadding` | Mặc định 16. View thường to thêm đúng bằng phần đệm, như `.padding`; nội dung cuộn và `.ignoresSafeArea()` dùng được phần đệm đó |
+| `.safeAreaInset` | View to bằng nội dung + 8 + thanh, không giãn hết chỗ. Thanh ở cạnh trái, phải được đề nghị hết chiều cao |
+| `ScrollView` ngang | Nội dung đi tiếp tới mép màn hình, qua cả vùng an toàn; trong một `ScrollView` dọc cũng vậy |
+| `.zIndex` | Chỉ so với các view cùng chứa; đi qua modifier và thân của view tự viết, không đi qua stack |
+| `ScrollGeometry` | `contentOffset` khi đứng yên = −(thanh + lề). `contentSize` và `containerSize` không tính lề. `visibleRect` tính cả phần dưới thanh |
+| `onScrollPhaseChange` | `idle → interacting → decelerating → idle`; code cuộn: `idle → animating → idle`. Chỉ chạm thì không báo. Vận tốc tính bằng điểm trên mili giây |
+| Chữ khi `.redacted(.placeholder)` | Mỗi dòng một thanh từ đường cơ sở lên tới đỉnh chữ hoa (0,705 × cỡ), bo 0,2 × chiều cao, 16% màu chữ |
+| Bề rộng thanh đó | Mọi ký tự, kể cả dấu cách và xuống dòng, rộng như nhau: 7,9 ở cỡ 17, 14,07 ở cỡ 28, 17 ở cỡ 34; không đổi theo độ đậm. Ngắt dòng ở bất cứ đâu, dòng đầy thì thanh dài hết dòng |
+| Hình khi `.redacted(.placeholder)` | Icon thành ô vuông cạnh bằng cỡ chữ, ảnh thành khung của nó, 16%. Hình vẽ và màu giữ nguyên, nút vẫn bấm được |
+| `.privacySensitive()` | Chỉ ẩn khi lý do là `.privacy`; với `.placeholder` thì vẫn hiện |
+| Gradient trên chữ | Trải hết phần chữ có gradient đó, qua mọi dòng, cả gạch chân; mỗi icon và hình một lần riêng. Emoji giữ màu |
+| Pha màu trong gradient | Trong không gian Oklab: giữa (255, 56, 60) và (0, 136, 255) là (171, 120, 168) |
+| `Color.gradient` | Từ trên xuống: (47, 169, 255) → (0, 136, 255), (255, 99, 102) → (255, 56, 60), đen (50, 50, 50) → đen; trắng thì tối đi, còn (229, 229, 229) |
+| `.foregroundStyle` quanh nút | Thắng màu nhấn ở mọi kiểu nút, `Link` và `Menu`, cả nút xóa. Nút `.bordered` đang tắt: 75% |
+| `.presentationBackground` | Phủ lên kính của sheet, trong góc bo. Sheet kính vẫn là kính ở chỗ trong suốt |
+| `.keyboardShortcut` | Nút đầu tiên trùng phím được chọn. Nút đang tắt hoặc `.hidden()` thì không, `.opacity(0)` thì có. Khi sheet mở, phím của trang phía sau không chạy. Tên nút `.defaultAction` đậm hơn |
+
+`.hoverEffect` chưa đo được vì cần iPad có con trỏ; màu và cỡ là tự chọn.
+
 ## Danh sách
 
 | Thành phần | Số đo |
 |---|---|
+| Khoảng cách giữa hai nhóm | 35; còn một nửa khi giữa chúng có chân mục hoặc đầu mục, và 0 khi có cả hai |
+| `.listSectionSpacing(.compact)` | 12, và 6 cạnh đầu mục hoặc chân mục; kiểu `plain` không đổi. Số tự chọn thì thêm đúng số đó trong mọi trường hợp. Đặt trên một `Section` thì tính cho cả hai phía |
+| `.listRowSpacing(10)` | Chỉ giữa các hàng cùng nhóm. Kiểu có thẻ: mỗi hàng một thẻ bo 26, không còn đường kẻ. `grouped`: hàng nào cũng có đường trên suốt bề ngang. `plain`: giữ đường kẻ |
+| `.scrollContentBackground(.hidden)` | Kiểu `plain`: hàng vẫn có nền trắng tới hai mép, chỉ chỗ trống và đầu mục cho thấy nền phía sau |
 | Nhóm | Cách hai bên 16, bo liên tục 26 |
 | Hàng | Cao ít nhất 54, đệm dọc 15, đệm ngang 20 |
 | Đường kẻ | Dày 1, bắt đầu từ chữ ngoài cùng bên trái của hàng, kết thúc cách mép 20 |

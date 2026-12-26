@@ -6,6 +6,7 @@
 
 pub mod accessibility;
 pub mod input;
+pub mod keys;
 pub mod native;
 pub mod storage;
 

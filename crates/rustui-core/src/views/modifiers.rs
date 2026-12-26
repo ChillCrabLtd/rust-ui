@@ -9,9 +9,10 @@ use crate::animation::{Animation, Transition};
 use crate::attributed::LineStyle;
 use crate::editing::{FocusLink, KeyboardType, SubmitLabel, TextContentType, TextInputAutocapitalization};
 use crate::element::*;
-use crate::env::{Env, EnvironmentKey, Keyed};
+use crate::env::{Env, EnvironmentKey, Keyed, RedactionReasons};
 use crate::geometry::*;
 use crate::gesture::{Attached, Gesture as _, LongPressGesture, Priority as Rank, TapGesture};
+use crate::keys::{EventModifiers, KeyEquivalent, KeyboardShortcut};
 use crate::platform::{SensoryFeedback, feedback};
 use crate::resource::LocalizedStringResource;
 use crate::scene::Effect;
@@ -249,6 +250,26 @@ impl Element for AspectRatio {
     }
 }
 
+struct Depth(f64);
+impl Element for Depth {
+    fn depth(&self) -> Option<f64> {
+        Some(self.0)
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+/// The keys that stand for a tap on what is inside.
+struct ShortcutEl(KeyboardShortcut);
+impl Element for ShortcutEl {
+    fn keyboard_shortcut(&self) -> Option<&KeyboardShortcut> {
+        Some(&self.0)
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
 struct Priority(f64);
 impl Element for Priority {
     fn priority(&self) -> Option<f64> {
@@ -270,8 +291,11 @@ pub struct Layered<V, W> {
 }
 /// The colour that a background fills everything with.
 fn page_color(background: &dyn Any) -> Option<Color> {
-    let past_edges = || background.downcast_ref::<Modified<Color, IgnoresSafeArea>>().map(|m| &m.content);
-    background.downcast_ref::<Color>().or_else(past_edges).copied().filter(Color::is_opaque)
+    type Past = Modified<Color, IgnoresSafeArea>;
+    let past_edges = || background.downcast_ref::<Past>().map(|m| &m.content);
+    // In braces it is a view among others.
+    let in_braces = || background.downcast_ref::<(Past,)>().map(|m| &m.0.content);
+    background.downcast_ref::<Color>().or_else(past_edges).or_else(in_braces).copied().filter(Color::is_opaque)
 }
 primitive!([V: View, W: View] Layered<V, W>, |this, cx| {
     // Bars over a scroll view look like what is behind it.
@@ -279,7 +303,9 @@ primitive!([V: View, W: View] Layered<V, W>, |this, cx| {
     let kids = cx.with_env(|e| e.backdrop = page, |cx| cx.collect("p", |cx| this.content.build(cx)));
     // Built once per node the primary view produces; almost always one.
     let single = kids.len() == 1;
-    let mut other = cx.with_env(|e| e.stack = None, |cx| cx.collect("o", |cx| this.other.build(cx)));
+    // Unlike a view, a colour goes on under what is at the edges of the screen.
+    let spills = this.behind && shapes::is_fill(&this.other);
+    let mut other = cx.with_env(|e| (e.stack, e.fills_edges) = (None, spills), |cx| cx.collect("o", |cx| this.other.build(cx)));
     let base = if single { kids } else { vec![Node::new(cx.id.child("group"), GroupEl, kids)] };
     let el = LayeredEl { alignment: this.alignment, behind: this.behind };
     let mut children = base;
@@ -353,6 +379,22 @@ impl Element for Opacity {
         if self.0 > 0.0 {
             n.access_children(cx);
         }
+    }
+    fn is_modifier(&self) -> bool {
+        true
+    }
+}
+
+/// Leaves only the space of a view.
+struct HiddenEl;
+impl Element for HiddenEl {
+    fn paint(&self, _: &Node, _: &mut PaintCx) {}
+    fn access(&self, _: &Node, _: &mut AccessCx) {}
+    fn ignores_hits(&self) -> bool {
+        true
+    }
+    fn is_unreachable(&self) -> bool {
+        true
     }
     fn is_modifier(&self) -> bool {
         true
@@ -557,10 +599,14 @@ impl Element for GestureEl {
     }
 }
 
-struct HitTesting(bool);
+/// Whether touches reach the view, and whether that is because it is disabled.
+struct HitTesting(bool, bool);
 impl Element for HitTesting {
     fn ignores_hits(&self) -> bool {
         !self.0
+    }
+    fn is_unreachable(&self) -> bool {
+        self.1
     }
     fn is_modifier(&self) -> bool {
         true
@@ -806,6 +852,11 @@ pub(crate) trait ElementExt: View {
     fn element<E: Element>(self, element: E) -> Modified<Self, E> {
         Modified { content: self, element: Rc::new(element) }
     }
+    /// The usual colour of a part of a control, instead of one that the app chose
+    /// for what is around it.
+    fn colored(self, color: Color) -> impl View {
+        EnvModified { content: self, change: move |e: &mut Env| (e.foreground, e.foreground_given) = (Some(color.into()), false) }
+    }
     fn hook<F: FnOnce(&mut BuildCx) + Clone + 'static>(self, hook: F) -> Hooked<Self, F> {
         Hooked { content: self, hook }
     }
@@ -847,6 +898,12 @@ pub trait ViewExt: View {
     fn layout_priority(self, priority: impl Into<f64>) -> impl View {
         self.element(Priority(priority.into()))
     }
+    /// Puts the view in front of the others in its container, or behind them with a
+    /// number below 0. Those with the same number come in the order they are
+    /// written.
+    fn z_index(self, value: impl Into<f64>) -> impl View {
+        self.element(Depth(value.into()))
+    }
     /// Keeps width / height at `ratio`, inside of the space (`.fit`) or filling all of it
     /// (`.fill`).
     fn aspect_ratio(self, ratio: impl Into<f64>, mode: ContentMode) -> impl View {
@@ -875,16 +932,29 @@ pub trait ViewExt: View {
         let axes = (axis == Axis::Horizontal, axis == Axis::Vertical);
         self.element(layout::RelativeFrame { axes, alignment: Alignment::CENTER, count: count.max(1), span: span.max(1), spacing: spacing.into() })
     }
-    /// Puts a bar at the top or the bottom. What scrolls in the view goes on
-    /// under it, and can be scrolled out from there. There are 8 points between
-    /// them, as in SwiftUI.
+    /// Puts a bar at one of the edges. What scrolls in the view goes on under it,
+    /// and can be scrolled out from there. There are 8 points between them, as in
+    /// SwiftUI.
     fn safe_area_inset(self, edge: Edge, bar: impl View) -> impl View {
         self.safe_area_inset_with(edge, HorizontalAlignment::CENTER, 8, bar)
     }
-    /// The same with a bar at one side, and with space between it and the content.
-    /// In `ui!`: `.safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 8) { .. }`.
-    fn safe_area_inset_with(self, edge: Edge, alignment: HorizontalAlignment, spacing: impl Into<f64>, bar: impl View) -> impl View {
-        layout::SafeAreaInset { content: self, bar, top: edge == Edge::TOP, alignment: alignment.0, spacing: spacing.into() }
+    /// The same with a bar at one end of the edge, and with space between it and
+    /// the content. In `ui!`:
+    /// `.safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 8) { .. }`.
+    fn safe_area_inset_with(self, edge: Edge, alignment: impl AnyAlignment, spacing: impl Into<f64>, bar: impl View) -> impl View {
+        let alignment = match alignment.parts() {
+            (Some(across), _) => across.0,
+            (_, Some(VerticalAlignment::Top | VerticalAlignment::FirstTextBaseline)) => 0.0,
+            (_, Some(VerticalAlignment::Bottom | VerticalAlignment::LastTextBaseline)) => 1.0,
+            _ => 0.5,
+        };
+        layout::SafeAreaInset { content: self, bar, edge, alignment, spacing: spacing.into() }
+    }
+    /// Space around the view that what scrolls in it can use as well: the first
+    /// card of a row starts at the margin of the page, and the others leave at the
+    /// edge of the screen. Accepts what `.padding(..)` does.
+    fn safe_area_padding(self, padding: impl IntoPadding) -> impl View {
+        self.element(layout::SafeAreaPadding(padding.into_insets()))
     }
     /// Says where this view lines up with others in a `VStack` of this alignment:
     /// `.alignmentGuide(HorizontalAlignment::LEADING) { |d| d.width / 2.0 }`.
@@ -920,7 +990,8 @@ pub trait ViewExt: View {
     // Layers and appearance
 
     /// Puts something behind the view, as large as it. In `ui!`: `.background(.yellow)`,
-    /// `.background { .. }`, `.background(.yellow, in: .capsule)`.
+    /// `.background { .. }`, `.background(.yellow, in: .capsule)`. A colour goes on
+    /// under bars, to the edges of the screen; views need `.ignoresSafeArea()` for that.
     fn background<W: View>(self, background: W) -> Layered<Self, W> {
         self.background_aligned(Alignment::CENTER, background)
     }
@@ -981,7 +1052,7 @@ pub trait ViewExt: View {
     }
     /// Keeps the view's space but neither shows it nor lets it be touched.
     fn hidden(self) -> impl View {
-        self.element(Opacity(0.0))
+        self.element(HiddenEl)
     }
     /// Draws the view somewhere else, while its place stays empty.
     fn offset(self, x: impl Into<f64>, y: impl Into<f64>) -> impl View {
@@ -1089,7 +1160,8 @@ pub trait ViewExt: View {
         /// Slants the text inside.
         italic() |e| e.italic = true;
         /// The colour of text, icons and shapes: `.foregroundStyle(.secondary)`.
-        foreground_style(color: Color) |e| e.foreground = Some(color);
+        /// Gradients go across each text, icon and shape by itself.
+        foreground_style(style: impl Into<Fill> + Clone + 'static) |e| (e.foreground, e.foreground_given) = (Some(style.into()), true);
         /// The accent colour of controls.
         tint(color: Color) |e| (e.tint, e.tinted) = (color, true);
         /// The most lines of text to show, or a range such as `2..=5`, whose
@@ -1168,6 +1240,26 @@ pub trait ViewExt: View {
         scroll_disabled(disabled: bool) |e| e.scroll_disabled = disabled;
         /// Shows or hides how far the scroll views inside have scrolled.
         scroll_indicators(visibility: Visibility) |e| e.indicators_hidden = visibility == Visibility::Hidden;
+        /// Shows what sticks out of the scroll views inside, such as the shadows of
+        /// cards.
+        scroll_clip_disabled(disabled: bool) |e| e.scroll_clip_disabled = disabled;
+        /// `.scrollContentBackground(.hidden)` leaves out what lists, forms and text
+        /// editors have behind their content, so that a `.background(..)` is seen.
+        scroll_content_background(visibility: Visibility) |e| e.scroll_background_hidden = visibility == Visibility::Hidden;
+        /// Space between the rows of the lists inside. Those of a list with cards
+        /// become cards of their own.
+        list_row_spacing(spacing: impl Into<f64> + Clone + 'static) |e| e.list_row_spacing = length(spacing).unwrap_or(0.0);
+        /// Space between the sections of the lists inside, or around one section:
+        /// `.listSectionSpacing(.compact)`, or a number of points.
+        list_section_spacing(spacing: impl Into<super::ListSectionSpacing> + Clone + 'static) |e| e.list_section_spacing = spacing.into();
+        /// Shows shapes in place of texts and pictures, such as while the real ones
+        /// are loaded: `.redacted(reason: .placeholder)`.
+        redacted(reason: RedactionReasons) |e| e.redaction = e.redaction | reason;
+        /// Shows this view in one that is redacted.
+        unredacted() |e| e.redaction = RedactionReasons::default();
+        /// Marks what nobody else should see. It is redacted for the reason
+        /// `.privacy`, and for no other.
+        privacy_sensitive() |e| e.sensitive = true;
         /// Leaves out the labels of controls that are next to them.
         labels_hidden() |e| e.labels_hidden = true;
         /// Sets the text size, or a range such as `..=.xxxLarge` that the
@@ -1224,7 +1316,7 @@ pub trait ViewExt: View {
     }
     /// Stops interaction and dims controls.
     fn disabled(self, disabled: bool) -> impl View {
-        EnvModified { content: self.element(HitTesting(!disabled)), change: move |e: &mut Env| e.disabled |= disabled }
+        EnvModified { content: self.element(HitTesting(!disabled, disabled)), change: move |e: &mut Env| e.disabled |= disabled }
     }
 
     // Geometry and preferences
@@ -1334,9 +1426,31 @@ pub trait ViewExt: View {
         let press = LongPressGesture().minimum_duration(minimum_duration).maximum_distance(maximum_distance).pressing(on_pressing_changed);
         self.gesture(press.on_ended(move |_| action()))
     }
+    /// Has a key on an attached keyboard do what a tap on the first button or toggle
+    /// in this view does: `.keyboardShortcut("s")` for command and S. What is
+    /// disabled, hidden or behind a sheet does not react.
+    fn keyboard_shortcut(self, shortcut: impl Into<KeyboardShortcut>) -> impl View {
+        let shortcut = shortcut.into();
+        let is_default = shortcut == KeyboardShortcut::DEFAULT_ACTION;
+        EnvModified { content: self.element(ShortcutEl(shortcut)), change: move |e: &mut Env| e.default_action = is_default }
+    }
+    /// The same with other modifiers, or with none. In `ui!`:
+    /// `.keyboardShortcut("s", modifiers: [.command, .shift])`.
+    fn keyboard_shortcut_with(self, key: impl Into<KeyEquivalent>, modifiers: impl IntoIterator<Item = EventModifiers>) -> impl View {
+        self.keyboard_shortcut(KeyboardShortcut::new(key, modifiers))
+    }
+    /// Says when the pointer of a trackpad or a mouse comes above the view, and
+    /// when it leaves. Fingers do not count.
+    fn on_hover(self, action: impl Fn(bool) + 'static) -> impl View {
+        self.element(hover::HoverEl(Rc::new(action)))
+    }
+    /// Shows when such a pointer is above the view.
+    fn hover_effect(self, effect: HoverEffect) -> impl View {
+        hover::Hovered(self, effect)
+    }
     /// Lets touches go through to what is behind.
     fn allows_hit_testing(self, enabled: bool) -> impl View {
-        self.element(HitTesting(enabled))
+        self.element(HitTesting(enabled, false))
     }
 
     /// Lets a value be dragged out of the view, by holding it and moving the
@@ -1514,6 +1628,28 @@ pub trait ViewExt: View {
     /// when the content or the keyboard changes, until the user scrolls away.
     fn default_scroll_anchor(self, anchor: UnitPoint) -> impl View {
         EnvModified { content: self, change: move |e: &mut Env| e.scroll_anchor = Some(anchor) }
+    }
+    /// Calls `action(old, new)` when the value that `of` makes from where a scroll
+    /// view inside is has changed, and once at the start. In `ui!`:
+    /// `.onScrollGeometryChange(for: bool) { |g| g.content_offset.y > 200.0 } action: { |_, far| self.far = far }`.
+    /// Ask for no more than you need: a value that is new in every frame runs the
+    /// action as often.
+    fn on_scroll_geometry_change<T: PartialEq + Clone + 'static>(
+        self,
+        of: impl Fn(ScrollGeometry) -> T + 'static,
+        action: impl Fn(T, T) + 'static,
+    ) -> impl View {
+        scroll::GeometryWatch { content: self, of: Rc::new(of), action: Rc::new(action) }
+    }
+    /// Calls `action(old, new)` when a scroll view inside starts to move, comes to
+    /// rest, or goes on without the finger.
+    fn on_scroll_phase_change(self, action: impl Fn(ScrollPhase, ScrollPhase) + 'static) -> impl View {
+        self.on_scroll_phase_change_with(move |old, new, _| action(old, new))
+    }
+    /// The same, and says where the scroll view is and how fast. In `ui!`:
+    /// `.onScrollPhaseChange { |old, new, context| .. }`.
+    fn on_scroll_phase_change_with(self, action: impl Fn(ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) + 'static) -> impl View {
+        scroll::PhaseWatch(self, Rc::new(action))
     }
     /// Space around the content of the scroll views inside.
     fn content_margins(self, margins: impl IntoPadding) -> impl View {
@@ -1752,6 +1888,17 @@ pub trait ViewExt: View {
     /// when there are several detents.
     fn presentation_drag_indicator(self, visibility: Visibility) -> impl View {
         self.hook(move |cx| cx.tell_sheet(move |s| s.indicator.set(visibility)))
+    }
+    /// What is behind the content of the sheet or the cover this is in, instead of
+    /// what the system has there: `.presentationBackground(.yellow)`, a material, or
+    /// a view in braces. A sheet of glass stays glass where nothing covers it.
+    fn presentation_background(self, background: impl View) -> impl View {
+        self.hook(move |cx| cx.tell_sheet(move |s| *s.backdrop.borrow_mut() = Some(AnyView::new(background.clone()))))
+    }
+    /// How round the corners of the sheet are that this is in.
+    fn presentation_corner_radius(self, radius: impl Into<f64>) -> impl View {
+        let radius = length(radius);
+        self.hook(move |cx| cx.tell_sheet(move |s| s.corner.set(radius)))
     }
     /// Keeps the sheet this is in open until a button closes it.
     fn interactive_dismiss_disabled(self, disabled: bool) -> impl View {

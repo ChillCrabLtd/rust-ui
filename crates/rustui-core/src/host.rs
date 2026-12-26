@@ -58,6 +58,9 @@ pub enum NextFrame {
     Now,
 }
 
+/// A view below a pointer, and what to tell when that leaves.
+type Hovered = (Id, Rc<dyn Fn(bool)>);
+
 /// How content follows the on-screen keyboard.
 const KEYBOARD: Animation = Animation::spring(0.4, 1.0);
 
@@ -80,6 +83,9 @@ pub struct Host {
     pub(crate) locale: Locale,
     display_scale: f64,
     contest: Contest,
+    /// Where a pointer is that touches nothing, and the views that know of it.
+    pointer: Option<Point>,
+    hovered: Vec<Hovered>,
     /// Callbacks for when animations are done, and when that is.
     completions: Vec<(f64, Box<dyn FnOnce()>)>,
     /// In the environment as it is, so that only views that read it run again.
@@ -131,6 +137,8 @@ impl Host {
             locale: Locale::choose(&[Locale("en")]),
             display_scale: 1.0,
             contest: Contest::default(),
+            pointer: None,
+            hovered: Vec::new(),
             completions: Vec::new(),
             phase: Rc::new(Observed::new(Rc::default())),
             scene: Scene::default(),
@@ -310,6 +318,7 @@ impl Host {
             }
         }
         self.store.drop_finished_ghosts();
+        self.follow_pointer();
         // Scrolling moves views without an update.
         self.store.noticed.take().into_iter().for_each(|f| f());
         let tick = self.store.ticks.borrow().iter().map(|t| t.0).reduce(f64::min);
@@ -520,7 +529,7 @@ impl Host {
         set_now(time);
         let mut hits = Vec::new();
         if let Some(tree) = &self.tree {
-            tree.hit(at, Affine::IDENTITY, &mut hits);
+            tree.hit(at, Affine::IDENTITY, Seeks::Touches, &mut hits);
         }
         // Around a view of the system things can scroll, but what it is touched
         // for is its own affair.
@@ -537,7 +546,7 @@ impl Host {
     /// goes back it is for that.
     pub fn native_at(&self, at: Point) -> Option<u64> {
         let mut hits = Vec::new();
-        self.tree.as_ref()?.hit(at, Affine::IDENTITY, &mut hits);
+        self.tree.as_ref()?.hit(at, Affine::IDENTITY, Seeks::Touches, &mut hits);
         let id = hits.first()?.gesture.native?;
         (!hits.iter().any(|h| h.gesture.drag.as_ref().is_some_and(|d| d.starts_at_edge((h.to_local * at).x).unwrap_or(false)))).then_some(id)
     }
@@ -571,6 +580,34 @@ impl Host {
     pub fn pointer_up(&mut self, at: Point, time: f64) {
         self.touch_up(0, at, time);
     }
+    /// A pointer moves without touching anything, or is gone. Fingers never do.
+    pub fn hover(&mut self, at: Option<Point>, time: f64) {
+        set_now(time);
+        self.pointer = at;
+        self.follow_pointer();
+    }
+    /// Tells views when the pointer comes above them and when it leaves, also when
+    /// it is they who move.
+    fn follow_pointer(&mut self) {
+        if self.pointer.is_none() && self.hovered.is_empty() {
+            return;
+        }
+        let mut hits = Vec::new();
+        if let (Some(at), Some(tree)) = (self.pointer, &self.tree) {
+            tree.hit(at, Affine::IDENTITY, Seeks::Hover, &mut hits);
+        }
+        let now: Vec<Hovered> = hits.into_iter().filter_map(|h| Some((h.id, h.gesture.press?))).collect();
+        let before = std::mem::take(&mut self.hovered);
+        before.iter().filter(|b| now.iter().all(|n| n.0 != b.0)).for_each(|b| (b.1)(false));
+        now.iter().filter(|n| before.iter().all(|b| b.0 != n.0)).for_each(|n| (n.1)(true));
+        self.hovered = now;
+    }
+    /// What keys do on the screen in front.
+    pub(crate) fn shortcuts(&self) -> Vec<Shortcut> {
+        let mut all = Vec::new();
+        self.tree.iter().for_each(|t| t.shortcuts(None, &mut all));
+        all
+    }
     /// Takes all fingers away without triggering anything.
     pub fn pointer_cancel(&mut self) {
         self.contest(|c, out| c.cancel(None, out));
@@ -591,7 +628,7 @@ impl Host {
         set_now(time);
         let mut hits = Vec::new();
         if let Some(tree) = &self.tree {
-            tree.hit(at, Affine::IDENTITY, &mut hits);
+            tree.hit(at, Affine::IDENTITY, Seeks::Touches, &mut hits);
         }
         let mainly = if delta.x.abs() > delta.y.abs() { Axis::Horizontal } else { Axis::Vertical };
         let matching = hits.iter().find(|h| h.gesture.wheel.is_some() && h.gesture.drag.as_ref().is_some_and(|d| d.axis.is_none_or(|a| a == mainly)));

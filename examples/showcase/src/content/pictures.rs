@@ -92,6 +92,22 @@ impl View for WebPhoto {
     }
 }
 
+/// A ring from red to yellow, with nothing inside.
+fn ring() -> Image {
+    const SIDE: i32 = 96;
+    let pixel = |i: i32| {
+        let (x, y) = (f64::from(2 * (i % SIDE) - SIDE), f64::from(2 * (i / SIDE) - SIDE));
+        let away = (x.hypot(y) - 70.0).abs();
+        [255, (255 * (i / SIDE) / SIDE) as u8, 40, ((22.0 - away) * 128.0).clamp(0.0, 255.0) as u8]
+    };
+    Image::from_rgba((0..SIDE * SIDE).flat_map(pixel).collect(), SIDE as u32, SIDE as u32)
+}
+/// Four by four pixels.
+fn checkers() -> Image {
+    let pixel = |i: usize| if (i / 4 + i).is_multiple_of(2) { [255, 120, 60, 255] } else { [40, 60, 140, 255] };
+    Image::from_rgba((0..16).flat_map(pixel).collect(), 4, 4)
+}
+
 #[view]
 pub struct Drawings {}
 
@@ -125,6 +141,14 @@ impl View for Drawings {
                     .font(.title2)
                     .foregroundStyle(.teal)
                     .padding(.vertical, 6)
+                }
+                Section("In the colour of text", footer: "A picture as a template, and small pixels that stay sharp.") {
+                    HStack(spacing: 18) {
+                        ring().resizable().frame(width: 60, height: 60).accessibilityLabel("In its own colours")
+                        ring().renderingMode(.template).resizable().frame(width: 60, height: 60).foregroundStyle(.indigo).accessibilityLabel("In one colour")
+                        checkers().interpolation(.none).resizable().frame(width: 60, height: 60).accessibilityLabel("Sharp pixels")
+                        checkers().resizable().frame(width: 60, height: 60).accessibilityLabel("Soft pixels")
+                    }
                 }
                 Section("A moving picture") {
                     Image(.ball).accessibilityLabel("A ball that bounces").frame(maxWidth: .infinity)

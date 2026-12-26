@@ -153,10 +153,13 @@ fn aspect_ratio_fits_and_fills() {
 }
 
 #[test]
-fn colors_extend_under_the_system_bars_but_content_does_not() {
+fn backgrounds_extend_under_the_system_bars_but_views_do_not() {
     let insets = Insets::new(0.0, 60.0, 0.0, 40.0);
     let h = host_with(insets, || Color::RED);
-    expect(leaves(&h)[0], 0.0, 0.0, W, H);
+    expect(leaves(&h)[0], 0.0, 60.0, W, 500.0);
+    let h = host_with(insets, || Rectangle().background(Color::RED));
+    expect(leaves(&h)[0], 0.0, 60.0, W, 500.0);
+    expect(leaves(&h)[1], 0.0, 0.0, W, H);
     let h = host_with(insets, Rectangle);
     expect(leaves(&h)[0], 0.0, 60.0, W, 500.0);
     let h = host_with(insets, || Rectangle().ignores_safe_area());

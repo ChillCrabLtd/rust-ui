@@ -26,6 +26,9 @@ pub enum DrawOp {
     Glyphs {
         run: Rc<GlyphRun>,
         color: [f32; 4],
+        /// Goes before the colour, which is then its first one. It is laid out where
+        /// the glyphs are.
+        gradient: Option<Rc<Brush>>,
         transform: Affine,
     },
     Shadow {
@@ -38,6 +41,8 @@ pub enum DrawOp {
     Image {
         image: ImageData,
         rect: Rect,
+        /// Its pixels stay squares when it is shown larger.
+        sharp: bool,
         transform: Affine,
     },
     PushClip {

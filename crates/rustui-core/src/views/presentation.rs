@@ -155,6 +155,9 @@ pub(crate) struct SheetState {
     selection: RefCell<Option<Binding<PresentationDetent>>>,
     pub indicator: Cell<Visibility>,
     pub locked: Cell<bool>,
+    /// What the app wants behind the content, and the corners it wants.
+    pub backdrop: RefCell<Option<AnyView>>,
+    pub corner: Cell<Option<f64>>,
     chosen: Cell<Option<PresentationDetent>>,
     /// Where the detents are, highest first.
     tops: RefCell<Vec<(f64, PresentationDetent)>>,
@@ -177,6 +180,8 @@ impl SheetState {
             selection: RefCell::default(),
             indicator: Cell::default(),
             locked: Cell::default(),
+            backdrop: RefCell::default(),
+            corner: Cell::default(),
             chosen: Cell::default(),
             tops: RefCell::default(),
             at: Cell::default(),
@@ -304,6 +309,8 @@ pub(crate) fn build_sheet(cx: &mut BuildCx, cover: bool, binding: Binding<bool>,
     state.selection.take();
     state.indicator.set(Visibility::Automatic);
     state.locked.set(false);
+    state.backdrop.take();
+    state.corner.set(None);
     let mut env = cx.env.detached(Dismiss(Some(Rc::new(move || binding.set(false)))));
     let background = if cover { Color::SYSTEM_BACKGROUND } else { Color::light_dark(Color::SYSTEM_BACKGROUND, Color::SECONDARY_SYSTEM_BACKGROUND) };
     (env.sheet, env.in_sheet, env.backdrop) = (Some(state.clone()), !cover, background);
@@ -312,7 +319,12 @@ pub(crate) fn build_sheet(cx: &mut BuildCx, cover: bool, binding: Binding<bool>,
         env.room.horizontal = UserInterfaceSizeClass::Compact;
     }
     let outer = std::mem::replace(&mut cx.env, Rc::new(env));
-    let kids = cx.collect("sheet", |cx| super::VStack(content()).build(cx));
+    let mut kids = cx.collect("sheet", |cx| super::VStack(content()).build(cx));
+    let own = state.backdrop.borrow().clone();
+    let fills = |e: &mut crate::env::Env| (e.sheet, e.stack) = (None, None);
+    let backdrop = cx.with_env(fills, |cx| cx.collect("backdrop", |cx| own.map(super::ZStack).build(cx)));
+    let contents = kids.len();
+    kids.extend(backdrop);
     cx.env = outer;
     let centred = state.form.get() && state.detents.borrow().is_empty();
     if state.detents.borrow().is_empty() {
@@ -324,10 +336,12 @@ pub(crate) fn build_sheet(cx: &mut BuildCx, cover: bool, binding: Binding<bool>,
     }
     let scheme = cx.env.look();
     let el = SheetEl {
+        contents,
+        corner: state.corner.get().unwrap_or(CORNER),
+        background: if kids.len() > contents { [0.0; 4] } else { background.resolve(scheme) },
         state,
         centred,
         panel: Cell::new(Rect::ZERO),
-        background: background.resolve(scheme),
         glass: Look { shadow: false, ..Look::frosted(scheme) },
         grabber: Color::TERTIARY.resolve(scheme),
         locale: cx.env.locale.clone(),
@@ -364,6 +378,10 @@ pub(crate) fn build_item_sheet<T: Clone + 'static>(
 
 struct SheetEl {
     state: Rc<SheetState>,
+    /// How many of the children are its content. What the app wants behind it
+    /// comes after that.
+    contents: usize,
+    corner: f64,
     /// In the middle of the window rather than at its bottom.
     centred: bool,
     panel: Cell<Rect>,
@@ -373,6 +391,16 @@ struct SheetEl {
     locale: Locale,
 }
 impl SheetEl {
+    fn place_backdrop(&self, n: &mut Node, cx: &mut LayoutCx) {
+        let panel = self.panel.get();
+        let full = std::mem::replace(&mut cx.full, panel);
+        cx.with_safe(panel, |cx| n.children[self.contents..].iter_mut().for_each(|c| c.place(panel.origin(), Proposal::exact(panel.size()), cx)));
+        cx.full = full;
+    }
+    fn paint_all(&self, n: &Node, cx: &mut PaintCx) {
+        let (content, backdrop) = n.children.split_at(self.contents);
+        backdrop.iter().chain(content).for_each(|c| c.paint(cx));
+    }
     fn shift(&self) -> f64 {
         (1.0 - self.state.open.progress()) * (self.state.limits.get().1 - self.panel.get().y0) + if self.state.cover { 0.0 } else { self.state.pulled() }
     }
@@ -401,8 +429,9 @@ impl SheetEl {
     fn place_cover(&self, n: &mut Node, size: Size, cx: &mut LayoutCx) {
         self.panel.set(Rect::from_origin_size(Point::ZERO, size));
         self.state.limits.set((0.0, size.height));
+        self.place_backdrop(n, cx);
         let (safe, p) = (cx.safe, Proposal::exact(cx.safe.size()));
-        for c in &mut n.children {
+        for c in &mut n.children[..self.contents] {
             let s = c.measure(p, cx);
             c.place(safe.origin() + Alignment::CENTER.offset(safe.size(), s).to_vec2(), p, cx);
         }
@@ -448,11 +477,12 @@ impl Element for SheetEl {
             Rect::new(float, at, size.width - float, size.height - float)
         };
         self.panel.set(panel);
+        self.place_backdrop(n, cx);
         let safe = cx.safe.intersect(panel);
         let full = std::mem::replace(&mut cx.full, panel);
         cx.with_safe(safe, |cx| {
             let p = Proposal::exact(safe.size());
-            for c in &mut n.children {
+            for c in &mut n.children[..self.contents] {
                 let s = c.measure(p, cx);
                 c.place(safe.origin() + Alignment::CENTER.offset(safe.size(), s).to_vec2(), p, cx);
             }
@@ -475,29 +505,29 @@ impl Element for SheetEl {
             return cx.with_transform(Affine::translate((0.0, shift)), |cx| {
                 // Extends below the screen so a spring never uncovers the edge.
                 cx.fill_rect(Rect { y1: panel.y1 + 60.0, ..panel }, self.background);
-                n.paint_children(cx);
+                self.paint_all(n, cx);
             });
         }
         let dim = 0.2 * p.min(1.0) * (1.0 - (state.pulled() / panel.height().max(1.0)).clamp(0.0, 1.0));
         cx.fill_rect(cx.bounds(), [0.0, 0.0, 0.0, dim as f32]);
         cx.with_transform(Affine::translate((0.0, shift)), |cx| {
             let solid_part = state.solidity();
-            let form = state.form.get();
+            let (form, corner) = (state.form.get(), self.corner);
             if form {
-                cx.shadow(panel, CORNER, 80.0, [0.0, 0.0, 0.0, 0.12 * p.min(1.0) as f32]);
+                cx.shadow(panel, corner, 80.0, [0.0, 0.0, 0.0, 0.12 * p.min(1.0) as f32]);
             }
             let shape = if solid_part < 1.0 {
-                cx.glass(self.glass, panel, CORNER, None);
-                smooth_rect(panel, [CORNER; 4])
+                cx.glass(self.glass, panel, corner, None);
+                smooth_rect(panel, [corner; 4])
             } else if form {
-                smooth_rect(panel, [CORNER; 4])
+                smooth_rect(panel, [corner; 4])
             } else {
-                smooth_rect(Rect { y1: panel.y1 + 60.0, ..panel }, [CORNER, CORNER, 0.0, 0.0])
+                smooth_rect(Rect { y1: panel.y1 + 60.0, ..panel }, [corner, corner, 0.0, 0.0])
             };
             let [r, g, b, a] = self.background;
             cx.fill(shape.clone(), solid([r, g, b, a * (solid_part * 1.5 - 0.5).clamp(0.0, 1.0) as f32]));
             cx.push_clip(shape);
-            n.paint_children(cx);
+            self.paint_all(n, cx);
             cx.pop();
             if self.shows_grabber() {
                 let c = Point::new(panel.center().x, panel.y0 + 7.7);
@@ -523,8 +553,14 @@ impl Element for SheetEl {
     fn is_opaque(&self) -> bool {
         true
     }
+    fn child_takes_hits(&self, _: &Node, index: usize) -> bool {
+        index < self.contents
+    }
     fn presence(&self) -> f64 {
         self.state.open.progress()
+    }
+    fn is_modal(&self) -> bool {
+        self.state.open.is_shown()
     }
     fn gesture(&self, _: &Node) -> Option<Gesture> {
         if self.state.cover {
@@ -595,7 +631,7 @@ impl AlertButton {
 /// The title, message and buttons of an alert or dialog.
 /// It is in the middle of a dialog on an iPad.
 pub(crate) fn dialog(title: Option<LocalizedStringResource>, message: impl View, actions: impl View, stacked: bool, middle: bool) -> impl View {
-    let message = Optional(message, HorizontalAlignment::LEADING, None).font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY);
+    let message = Optional(message, HorizontalAlignment::LEADING, None).font(Font::SUBHEADLINE).colored(Color::SECONDARY);
     let (font, side, at) =
         if middle { (Font::BODY, HorizontalAlignment::CENTER, Alignment::CENTER) } else { (Font::HEADLINE, HorizontalAlignment::LEADING, Alignment::LEADING) };
     let heading = Optional((title.map(|t| Text(t).font(font)), message), side, Some(7.0));
@@ -741,6 +777,9 @@ impl Element for AlertEl {
     }
     fn presence(&self) -> f64 {
         self.state.progress()
+    }
+    fn is_modal(&self) -> bool {
+        self.state.is_shown()
     }
     fn allows_transition(&self) -> bool {
         false

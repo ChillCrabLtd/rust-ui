@@ -5,6 +5,7 @@ mod builder;
 mod check;
 #[cfg(test)]
 mod fuzz;
+mod layout;
 mod observable;
 mod preview;
 mod resources;
@@ -73,6 +74,24 @@ fn or_as_it_was(made: syn::Result<proc_macro2::TokenStream>, item: TokenStream) 
 #[proc_macro_attribute]
 pub fn animatable(_: TokenStream, item: TokenStream) -> TokenStream {
     or_as_it_was(animatable::expand(item.clone().into()), item)
+}
+
+/// Lets a layout of your own take views in braces, like a stack.
+///
+/// ```ignore
+/// #[layout]
+/// struct Flow { spacing: f64 }
+/// impl Layout for Flow { .. }
+///
+/// ui! { Flow(spacing: 8) { Text("A"); Text("B") } }
+/// ```
+///
+/// It defines a function named after the struct that takes its fields and then the
+/// views: `Flow(8, (Text("A"), Text("B")))`. The layout by itself, for `AnyLayout`,
+/// is `Flow { spacing: 8.0 }`.
+#[proc_macro_attribute]
+pub fn layout(_: TokenStream, item: TokenStream) -> TokenStream {
+    or_as_it_was(layout::expand(item.clone().into()), item)
 }
 
 /// Turns a struct into a model that views can share, like SwiftUI's

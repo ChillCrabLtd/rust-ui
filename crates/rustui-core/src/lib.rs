@@ -4,6 +4,7 @@
 //! - [`state`]: `State`, `Binding`, `Environment`
 //! - [`views`]: built-in views and modifiers
 //! - [`editing`]: what the system's keyboard and pasteboard talk to
+//! - [`keys`]: shortcuts on attached keyboards
 //! - [`resource`]: translated strings and images shipped with the app
 //! - [`accessibility`]: what screen readers and UI tests find on screen
 //! - [`audit`]: checks a screen for what makes it hard to use
@@ -28,6 +29,7 @@ pub mod host;
 mod hot;
 #[cfg(debug_assertions)]
 pub mod inspect;
+pub mod keys;
 pub mod picture;
 pub mod platform;
 pub mod preview;
@@ -50,8 +52,8 @@ mod tests_access;
 
 pub use element::{BindCx, BuildCx, DragValue};
 pub use env::{
-    AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey, HorizontalSizeClass, ScenePhase,
-    SizeClasses, UserInterfaceSizeClass, VerticalSizeClass,
+    AccessibilityReduceMotion, AccessibilityReduceTransparency, AccessibilityVoiceOverEnabled, Dismiss, EnvironmentKey, HorizontalSizeClass, RedactionReasons,
+    ScenePhase, SizeClasses, UserInterfaceSizeClass, VerticalSizeClass,
 };
 pub use kurbo;
 pub use peniko;

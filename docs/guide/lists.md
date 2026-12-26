@@ -53,6 +53,8 @@ impl TaskList {
 - `ForEach` needs to know which item is which, so that rows keep their state and move instead of changing. Implement `Identifiable`, or write `ForEach(items, id: |item| item.id)`.
 - Only the rows near the screen are made, so 100 000 of them are no problem.
 - `.listStyle(.plain)` and others change the look, `.listRowBackground(..)` and `.badge(3)` change one row.
+- `.listRowSpacing(10)` makes every row a card of its own, and `.listSectionSpacing(.compact)` puts sections closer together. `.scrollContentBackground(.hidden)` lets the `.background(..)` of the list be seen.
+- `.redacted(reason: .placeholder)` on rows shows shapes instead of their text while the real ones are loaded.
 - `List(selection: $chosen)` with `.tag(..)` on rows, or with the ids of a `ForEach`, remembers which row is chosen.
 - `.searchable(text: $query)` puts a search field on the page. Filtering is up to you.
 

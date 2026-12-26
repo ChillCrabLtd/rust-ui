@@ -1,6 +1,7 @@
 //! The standard parts of an app: lists, navigation, presentation, controls,
 //! scrolling and layout, with one screen for each group.
 
+use crate::details;
 use rustui::prelude::*;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -18,6 +19,8 @@ impl View for PartsTour {
                     NavigationLink("Select rows") { Selecting() }
                     NavigationLink("Headers that stay") { Contacts() }
                     NavigationLink("Rows of their own") { RowStyles() }
+                    NavigationLink("Space between rows") { details::RowSpacing() }
+                    NavigationLink("While it loads") { details::Placeholders() }
                 }
                 Section("Going places") {
                     NavigationLink("Sheets and covers") { Sheets() }
@@ -31,11 +34,15 @@ impl View for PartsTour {
                     NavigationLink("Numbers and gauges") { Numbers() }
                     NavigationLink("Boxes and links") { Boxes() }
                     NavigationLink("Styles of your own") { Styles() }
+                    NavigationLink("Keys and pointers") { details::Keyboards() }
                 }
                 Section("Scrolling and layout") {
                     NavigationLink("Scroll to a row") { ScrollTo() }
                     NavigationLink("Starting at the end") { Newest() }
                     NavigationLink("Pages and cards") { Paging() }
+                    NavigationLink("Up to the edges") { details::Edges() }
+                    NavigationLink("What scrolling tells") { details::Telling() }
+                    NavigationLink("One in front") { details::InFront() }
                     NavigationLink("Grids") { Grids() }
                     NavigationLink("A layout of your own") { Layouts() }
                 }
@@ -950,11 +957,11 @@ impl View for Grids {
 }
 
 /// Puts views in lines, and starts a new one when there is no more room.
-#[derive(Clone)]
-struct FlowLayout {
+#[layout]
+struct Flow {
     spacing: f64,
 }
-impl FlowLayout {
+impl Flow {
     fn places(&self, width: f64, views: &mut LayoutSubviews) -> (Vec<Point>, Size) {
         let (mut at, mut line, mut widest) = (Point::ZERO, 0.0_f64, 0.0_f64);
         let mut places = Vec::new();
@@ -972,7 +979,7 @@ impl FlowLayout {
         (places, Size::new(widest, at.y + line))
     }
 }
-impl Layout for FlowLayout {
+impl Layout for Flow {
     fn size_that_fits(&self, proposal: Proposal, views: &mut LayoutSubviews) -> Size {
         self.places(proposal.width.unwrap_or(f64::INFINITY), views).1
     }
@@ -981,11 +988,6 @@ impl Layout for FlowLayout {
             views.place(i, bounds.origin() + at.to_vec2(), UnitPoint::TOP_LEADING, Proposal::UNSPECIFIED);
         }
     }
-}
-
-#[allow(non_snake_case)]
-fn Flow<C: View>(spacing: f64, content: C) -> impl View {
-    FlowLayout { spacing }.content(content)
 }
 
 struct ColonAlignment;
@@ -1013,7 +1015,7 @@ impl View for Layouts {
         ui! {
             Form {
                 Section("Written in this app") {
-                    Flow(8.0) {
+                    Flow(spacing: 8) {
                         for word in WORDS {
                             Text(word).padding(.horizontal, 12).padding(.vertical, 6).background(Capsule().fill(.blue.opacity(0.15)))
                         }

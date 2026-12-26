@@ -3,6 +3,8 @@
 use super::field::Selecting;
 use super::image::Art;
 use super::motion::{ContentTransition, NumericDirection};
+use super::redacted::Bars;
+use super::shapes::{Paint, solid};
 use super::*;
 use crate::accessibility::{AccessCx, AccessibilityTraits};
 use crate::animation::Animation;
@@ -15,6 +17,7 @@ use crate::scene::DrawOp;
 use crate::style::*;
 use crate::text::{GlyphRun, PICTURE, Paragraph, ShapedSpan, TextLayout, TextSystem};
 use crate::view::{IntoText, component, primitive};
+use peniko::Brush;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -67,8 +70,6 @@ impl Text {
         monospaced() font_design = FontDesign::Monospaced;
         /// Digits that are all as wide, for numbers that change.
         monospaced_digit() monospaced_digit = true;
-        /// The colour of the text.
-        foreground_style(color: Color) foreground_color = color;
         /// A line under it.
         underline() underline_style = Some(LineStyle::SINGLE);
         /// With a pattern and a colour, or `None` for no line. In `ui!`:
@@ -84,6 +85,14 @@ impl Text {
         tracking(space: impl Into<f64>) tracking = space.into();
         /// Moves the text up, or down if below zero.
         baseline_offset(offset: impl Into<f64>) baseline_offset = offset.into();
+    }
+    /// The colour of the text, or a gradient across it.
+    pub fn foreground_style(self, style: impl Into<Fill>) -> Self {
+        let none = AttributeContainer::default();
+        self.with(match style.into() {
+            fill if fill.is_gradient() => AttributeContainer { foreground_gradient: Some(Rc::new(fill)), ..none },
+            fill => AttributeContainer { foreground_color: Some(fill.first_color().unwrap_or(Color::PRIMARY)), ..none },
+        })
     }
     pub(crate) fn parts(&self, locale: &Locale) -> Vec<Part> {
         let parts = |(text, a): &(LocalizedStringResource, AttributeContainer)| {
@@ -106,15 +115,38 @@ impl std::ops::Add for Text {
 }
 
 impl Text {
+    /// The same as bars, which say nothing about what is there.
+    fn bars(self, env: &Env) -> Bars {
+        let piece = |Part { content, attributes }: Part| {
+            let a = attributes.or(&env.text.attributes);
+            let count = if let Content::Words(text) = &content { text.chars().count() } else { 1 };
+            let color = a.foreground_color.or(env.foreground_color()).unwrap_or(Color::PRIMARY);
+            (count, env.scaled(a.font_over(env.font)), color)
+        };
+        Bars::new(self.parts(&env.locale).into_iter().map(piece).collect(), env)
+    }
     pub(crate) fn element(self, env: &Env) -> TextEl {
         let (mut spans, mut looks, mut label) = (Vec::new(), Vec::new(), String::new());
+        let mut gradients: Vec<(Rc<Fill>, Paint)> = Vec::new();
+        let around = env.foreground.as_ref().filter(|f| f.is_gradient()).map(|f| Rc::new(f.clone()));
         let mut links: Vec<TextLink> = Vec::new();
         for Part { content, attributes } in self.parts(&env.locale) {
             let outer = AttributeContainer { font_weight: env.weight, italic: env.italic.then_some(true), ..AttributeContainer::default() };
             let is_link = attributes.link.is_some() && attributes.foreground_color.is_none();
             let a = attributes.or(&outer).or(&env.text.attributes);
             let font = env.scaled(a.font_over(env.font));
-            let color = a.foreground_color.or(is_link.then_some(env.tint)).or(env.foreground).unwrap_or(Color::PRIMARY);
+            let gradient = a.foreground_gradient.clone().or_else(|| around.clone().filter(|_| a.foreground_color.is_none() && !is_link));
+            let first = gradient.as_ref().and_then(|g| g.first_color());
+            let color = first.or(a.foreground_color).or(is_link.then_some(env.tint)).or(env.foreground_color()).unwrap_or(Color::PRIMARY);
+            // Pieces with the same one share it.
+            let gradient = gradient.map(|g| match gradients.last() {
+                Some((last, _)) if **last == *g => gradients.len() - 1,
+                _ => {
+                    let paint = Paint::new(&g, env.look());
+                    gradients.push((g, paint));
+                    gradients.len() - 1
+                }
+            });
             let spacing = a.tracking.or(a.kerning).unwrap_or(0.0);
             let mut span =
                 ShapedSpan { spacing, ligatures: a.tracking.is_none(), raise: a.baseline_offset.unwrap_or(0.0), ..ShapedSpan::new(String::new(), font) };
@@ -143,6 +175,7 @@ impl Text {
             let resolved = |c: Color| c.resolve(env.look());
             looks.push(Look {
                 color: resolved(color),
+                gradient,
                 background: a.background_color.map(resolved),
                 underline: a.underline_style.flatten().map(|l| (l, l.color.map(resolved))),
                 strikethrough: a.strikethrough_style.flatten().map(|l| (l, l.color.map(resolved))),
@@ -167,6 +200,7 @@ impl Text {
         TextEl {
             words: Rc::new(Wording { spans: spans.into(), transition }),
             looks,
+            gradients: gradients.into_iter().map(|g| g.1).collect(),
             paragraph,
             min_lines: env.min_lines,
             minimum_scale: env.text.minimum_scale.unwrap_or(1.0).clamp(0.01, 1.0),
@@ -180,6 +214,10 @@ impl Text {
     }
 }
 primitive!([] Text, |this, cx| {
+    if cx.env.is_redacted() {
+        let bars = this.bars(&cx.env);
+        return cx.push(bars, vec![]);
+    }
     if cx.env.text.selectable {
         return Selectable(this).build(cx);
     }
@@ -237,11 +275,15 @@ fn letters<'a>(text: &str, layout: &'a TextLayout) -> Option<Vec<(char, Letter<'
 /// How a span is drawn.
 struct Look {
     color: [f32; 4],
+    /// Its number, if it has one.
+    gradient: Option<usize>,
     background: Option<[f32; 4]>,
     underline: Option<(LineStyle, Option<[f32; 4]>)>,
     strikethrough: Option<(LineStyle, Option<[f32; 4]>)>,
     art: Option<Art>,
 }
+/// The colour of each span, and the gradient that goes before it.
+type Paints = Vec<([f32; 4], Option<Rc<Brush>>)>;
 struct TextLink {
     to: Rc<str>,
     spans: std::ops::Range<usize>,
@@ -251,6 +293,7 @@ struct TextLink {
 pub(crate) struct TextEl {
     words: Rc<Wording>,
     looks: Vec<Look>,
+    gradients: Vec<Paint>,
     paragraph: Paragraph,
     min_lines: usize,
     minimum_scale: f64,
@@ -271,11 +314,28 @@ impl TextEl {
     }
     pub(crate) fn paint_in(&self, size: Size, cx: &mut PaintCx) {
         let layout = self.layout(Proposal::exact(size), cx.text);
-        let colors: Vec<[f32; 4]> = self.looks.iter().map(|s| s.color).collect();
-        self.paint_runs(&layout, &colors, cx);
+        let mut numbers = Vec::new();
+        self.animatable(&mut numbers);
+        self.paint_runs(&layout, &self.paints(&layout, &numbers), cx);
     }
-    fn paint_runs(&self, layout: &TextLayout, colors: &[[f32; 4]], cx: &mut PaintCx) {
-        let look = |run: &GlyphRun| self.looks.get(run.span).zip(colors.get(run.span).copied());
+    /// What the spans are painted with, from the numbers that can animate. A
+    /// gradient goes across all of the text that has it.
+    fn paints(&self, layout: &TextLayout, numbers: &[f64]) -> Paints {
+        let (colors, mut rest) = numbers.split_at((4 * self.looks.len()).min(numbers.len()));
+        let mut brushes = Vec::with_capacity(self.gradients.len());
+        for (i, paint) in self.gradients.iter().enumerate() {
+            let mine = |span: usize| self.looks.get(span).is_some_and(|l| l.gradient == Some(i));
+            let words = layout.runs.iter().filter(|r| mine(r.span)).map(|r| Rect::new(r.baseline.0, r.line.0, r.baseline.0 + r.baseline.2, r.line.1));
+            let area = words.chain(layout.pictures.iter().filter(|p| mine(p.0)).map(|p| p.1)).reduce(|a, b| a.union(b));
+            let own;
+            (own, rest) = rest.split_at(paint.count().min(rest.len()));
+            brushes.push(Rc::new(paint.brush(area.unwrap_or_default(), own)));
+        }
+        let color = |i: usize| std::array::from_fn(|k| colors.get(4 * i + k).map_or(0.0, |v| *v as f32));
+        self.looks.iter().enumerate().map(|(i, l)| (color(i), l.gradient.map(|g| brushes[g].clone()))).collect()
+    }
+    fn paint_runs(&self, layout: &TextLayout, paints: &Paints, cx: &mut PaintCx) {
+        let look = |run: &GlyphRun| self.looks.get(run.span).zip(paints.get(run.span));
         for run in &layout.runs {
             if let Some(back) = look(run).and_then(|l| l.0.background) {
                 cx.fill_rect(Rect::new(run.baseline.0, run.line.0, run.baseline.0 + run.baseline.2, run.line.1), back);
@@ -285,25 +345,27 @@ impl TextEl {
             s.paint_selection(layout, cx);
         }
         for run in &layout.runs {
-            let Some((look, color)) = look(run) else { continue };
+            let Some((look, (color, gradient))) = look(run) else { continue };
             let (x, y, w) = run.baseline;
             if let Some((line, own)) = &look.underline {
-                paint_line(cx, (x, x + w), run.underline(), *line, run.gaps(), own.unwrap_or(color));
+                let brush = own.map(solid).or(gradient.as_deref().cloned()).unwrap_or_else(|| solid(*color));
+                paint_line(cx, (x, x + w), run.underline(), *line, run.gaps(), brush);
             }
-            cx.scene.ops.push(DrawOp::Glyphs { run: run.clone(), color, transform: cx.transform });
+            cx.scene.ops.push(DrawOp::Glyphs { run: run.clone(), color: *color, gradient: gradient.clone(), transform: cx.transform });
             if let Some((line, own)) = &look.strikethrough {
                 let thickness = run.underline().1;
-                paint_line(cx, (x, x + w), (y - f64::from(run.size) * 0.255 - thickness / 2.0, thickness), *line, &[], own.unwrap_or(color));
+                let brush = own.map(solid).or(gradient.as_deref().cloned()).unwrap_or_else(|| solid(*color));
+                paint_line(cx, (x, x + w), (y - f64::from(run.size) * 0.255 - thickness / 2.0, thickness), *line, &[], brush);
             }
         }
         for (span, rect) in &layout.pictures {
-            if let Some((art, color)) = self.looks.get(*span).and_then(|l| l.art.as_ref()).zip(colors.get(*span)) {
-                art.paint(*rect, *color, self.moves, cx);
+            if let Some((art, (color, gradient))) = self.looks.get(*span).and_then(|l| l.art.as_ref()).zip(paints.get(*span)) {
+                art.paint(*rect, &gradient.as_deref().cloned().unwrap_or_else(|| solid(*color)), self.moves, cx);
             }
         }
     }
     /// Paints the way from the old text to this one. Returns false at its end.
-    fn paint_change(&self, change: &Change, layout: &TextLayout, colors: &[[f32; 4]], cx: &mut PaintCx) -> bool {
+    fn paint_change(&self, change: &Change, layout: &TextLayout, paints: &Paints, cx: &mut PaintCx) -> bool {
         let old = &change.old.spans;
         let elapsed = now() - change.since;
         let before = cx.text.layout(old, None, &self.paragraph);
@@ -322,10 +384,10 @@ impl TextEl {
             cx.animating = true;
             let p = p.clamp(0.0, 1.0);
             cx.push_opacity(1.0 - p);
-            cx.with_transform(Affine::translate((from, 0.0)), |cx| self.paint_runs(&before, colors, cx));
+            cx.with_transform(Affine::translate((from, 0.0)), |cx| self.paint_runs(&before, paints, cx));
             cx.pop();
             cx.push_opacity(p);
-            self.paint_runs(layout, colors, cx);
+            self.paint_runs(layout, paints, cx);
             cx.pop();
             return true;
         };
@@ -345,11 +407,11 @@ impl TextEl {
                 return;
             }
             let run = Rc::new(run.letter(i));
-            let color = colors.get(run.span).copied().unwrap_or_default();
+            let (color, gradient) = paints.get(run.span).cloned().unwrap_or_default();
             cx.push_opacity(shown.min(1.0));
             cx.blurred((1.0 - shown).max(0.0) * height * 0.11, |cx| {
                 let transform = cx.transform * Affine::translate((x, y));
-                cx.scene.ops.push(DrawOp::Glyphs { run, color, transform });
+                cx.scene.ops.push(DrawOp::Glyphs { run, color, gradient, transform });
             });
             cx.pop();
         };
@@ -438,7 +500,11 @@ impl TextEl {
     }
 }
 /// A line of a pattern from `from` to `to`, except where `gaps` are.
-fn paint_line(cx: &mut PaintCx, (from, to): (f64, f64), (y, thickness): (f64, f64), style: LineStyle, gaps: &[(f64, f64)], color: [f32; 4]) {
+fn paint_line(cx: &mut PaintCx, (from, to): (f64, f64), (y, thickness): (f64, f64), style: LineStyle, gaps: &[(f64, f64)], brush: Brush) {
+    let mut fill = |r: Rect| match &brush {
+        Brush::Solid(color) => cx.fill_rect(r, color.components),
+        brush => cx.fill(r.to_path(0.1), brush.clone()),
+    };
     let lengths = style.pattern.lengths(thickness);
     let mut pieces = Vec::new();
     if lengths.is_empty() {
@@ -455,12 +521,12 @@ fn paint_line(cx: &mut PaintCx, (from, to): (f64, f64), (y, thickness): (f64, f6
         let mut x = a;
         for (left, right) in gaps.iter().filter(|g| g.1 > a && g.0 < b) {
             if *left > x {
-                cx.fill_rect(Rect::new(x, y, *left, y + thickness), color);
+                fill(Rect::new(x, y, *left, y + thickness));
             }
             x = x.max(*right);
         }
         if x < b {
-            cx.fill_rect(Rect::new(x, y, b, y + thickness), color);
+            fill(Rect::new(x, y, b, y + thickness));
         }
     }
 }
@@ -487,17 +553,18 @@ impl Element for TextEl {
     }
     fn animatable(&self, out: &mut Vec<f64>) {
         out.extend(self.looks.iter().flat_map(|s| s.color).map(f64::from));
+        self.gradients.iter().for_each(|g| g.animatable(out));
     }
     fn paint(&self, n: &Node, cx: &mut PaintCx) {
         // Laid out for its final size even while its frame animates.
         let layout = self.layout(Proposal::exact(n.frame.size()), cx.text);
-        let colors: Vec<[f32; 4]> = cx.data.as_chunks::<4>().0.iter().map(|c| c.map(|v| v as f32)).collect();
+        let paints = self.paints(&layout, &cx.data);
         if let Some(s) = &self.selecting {
             s.follow(&layout, cx);
         }
-        let changed = cx.store.text_change(n.id).is_some_and(|c| self.paint_change(c, &layout, &colors, cx));
+        let changed = cx.store.text_change(n.id).is_some_and(|c| self.paint_change(c, &layout, &paints, cx));
         if !changed {
-            self.paint_runs(&layout, &colors, cx);
+            self.paint_runs(&layout, &paints, cx);
         }
         self.shown.replace(Some(layout));
     }

@@ -411,7 +411,7 @@ impl WheelEl {
                 color[3] *= alpha as f32;
                 for run in &layout.runs {
                     let transform = cx.transform * Affine::translate((x, -layout.size.height / 2.0));
-                    cx.scene.ops.push(crate::scene::DrawOp::Glyphs { run: run.clone(), color, transform });
+                    cx.scene.ops.push(crate::scene::DrawOp::Glyphs { run: run.clone(), color, gradient: None, transform });
                 }
             }
         }

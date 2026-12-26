@@ -1,6 +1,7 @@
 //! Text whose parts look different, and the Markdown it can be written in.
 
 use crate::style::{Color, Font, FontDesign, FontWeight, FontWidth};
+use crate::views::Fill;
 use std::ops::{Bound, Range, RangeBounds};
 use std::rc::Rc;
 
@@ -67,6 +68,8 @@ pub struct AttributeContainer {
     pub monospaced_digit: Option<bool>,
     /// The colour of the text.
     pub foreground_color: Option<Color>,
+    /// A gradient across the text, which goes before the colour.
+    pub foreground_gradient: Option<Rc<Fill>>,
     /// The colour behind the text.
     pub background_color: Option<Color>,
     /// `Some(None)` takes away the line of the view around it.
@@ -97,6 +100,8 @@ impl AttributeContainer {
             font_width: self.font_width.or(outer.font_width),
             monospaced_digit: self.monospaced_digit.or(outer.monospaced_digit),
             foreground_color: self.foreground_color.or(outer.foreground_color),
+            // One of the two is what this part asked for.
+            foreground_gradient: self.foreground_gradient.or_else(|| outer.foreground_gradient.clone().filter(|_| self.foreground_color.is_none())),
             background_color: self.background_color.or(outer.background_color),
             underline_style: self.underline_style.or(outer.underline_style),
             strikethrough_style: self.strikethrough_style.or(outer.strikethrough_style),

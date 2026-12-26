@@ -6,7 +6,7 @@ use crate::scene::DrawOp;
 use crate::style::{Appearance, Color, ColorScheme};
 use crate::view::{Dynamic, Never, View, primitive};
 use peniko::Brush;
-use peniko::color::{AlphaColor, Srgb};
+use peniko::color::{AlphaColor, ColorSpaceTag, Srgb};
 use std::rc::Rc;
 
 pub(crate) fn solid(c: [f32; 4]) -> Brush {
@@ -28,6 +28,21 @@ macro_rules! fills {
             Fill::$variant(v)
         }
     })*};
+}
+impl Fill {
+    /// The colour, or the first one of a gradient.
+    pub(crate) fn first_color(&self) -> Option<Color> {
+        match self {
+            Fill::Color(c) => Some(*c),
+            Fill::Linear(LinearGradient { colors, .. }) | Fill::Radial(RadialGradient { colors, .. }) | Fill::Angular(AngularGradient { colors, .. }) => {
+                colors.stops.first().map(|s| s.color)
+            }
+            Fill::Material(_) => None,
+        }
+    }
+    pub(crate) fn is_gradient(&self) -> bool {
+        matches!(self, Fill::Linear(_) | Fill::Radial(_) | Fill::Angular(_))
+    }
 }
 fills!(Color Color, LinearGradient Linear, RadialGradient Radial, AngularGradient Angular, Material Material);
 
@@ -103,6 +118,10 @@ impl Paint {
     pub fn animatable(&self, out: &mut Vec<f64>) {
         out.extend(&self.numbers);
     }
+    /// How many numbers that are.
+    pub fn count(&self) -> usize {
+        self.numbers.len()
+    }
     /// Whether nothing shows through it.
     fn is_opaque(&self) -> bool {
         self.colors > 0 && self.numbers.chunks(4).take(self.colors).all(|c| c[3] >= 1.0)
@@ -122,7 +141,8 @@ impl Paint {
             _ => peniko::Gradient::new_linear(at(g[0], g[1]), at(g[2], g[3])),
         };
         let stops: Vec<peniko::ColorStop> = (0..self.colors).map(|i| (locations[i] as f32, AlphaColor::<Srgb>::new(color(i))).into()).collect();
-        Brush::Gradient(gradient.with_stops(&stops[..]))
+        // As SwiftUI does, so that what is between two colours is no darker than they are.
+        Brush::Gradient(gradient.with_interpolation_cs(ColorSpaceTag::Oklab).with_stops(&stops[..]))
     }
     /// Fills a path, laid out in `bounds`.
     pub fn fill(&self, cx: &mut PaintCx, path: BezPath, bounds: Rect, data: &[f64]) {
@@ -356,7 +376,7 @@ impl<S: Shape> View for S {
         Never
     }
     fn build(self, cx: &mut BuildCx) {
-        let fill = Fill::Color(cx.env.foreground.unwrap_or(Color::PRIMARY));
+        let fill = cx.env.foreground.clone().unwrap_or(Fill::Color(Color::PRIMARY));
         ShapeView { shape: self, fill: Some(fill), stroke: None }.build(cx);
     }
 }
@@ -746,10 +766,27 @@ impl<S: Shape> Element for ShapeEl<S> {
     }
 }
 
+impl Color {
+    /// From a little lighter at the top to the colour itself: `.blue.gradient` in
+    /// `ui!`, for `.fill(..)`, `.foregroundStyle(..)` and `.background(..)`.
+    pub fn gradient(self) -> LinearGradient {
+        // Measured with the system's colours: bright parts change less.
+        let lighter = |v: f32| if v >= 0.98 { 1.0 } else { v + (1.0 - v) * (0.196 + 0.14 * v + 0.137 * v * v) };
+        let ends = |c: [f32; 4]| {
+            // White has nowhere to go, and ends darker instead.
+            let white = c[..3].iter().all(|v| *v >= 0.98);
+            let end = if white { [0.9, 0.9, 0.9, c[3]] } else { c };
+            (Color::rgba(lighter(c[0]), lighter(c[1]), lighter(c[2]), c[3]), Color::rgba(end[0], end[1], end[2], end[3]))
+        };
+        let (light, dark) = (ends(self.resolve(ColorScheme::Light)), ends(self.resolve(ColorScheme::Dark)));
+        LinearGradient([Color::light_dark(light.0, dark.0), Color::light_dark(light.1, dark.1)], Alignment::TOP, Alignment::BOTTOM)
+    }
+}
+
 // Colours are views that fill the space they are offered.
 primitive!([] Color, |this, cx| {
     let paint = Paint::new(&Fill::Color(this), cx.env.look());
-    cx.push(FillEl(paint), vec![]);
+    cx.push(FillEl { paint, spills: cx.env.fills_edges }, vec![]);
 });
 
 /// Colours blended along a line.
@@ -813,8 +850,8 @@ impl AngularGradient {
 }
 macro_rules! fill_views {
     ($($ty:ident),*) => {$(primitive!([] $ty, |this, cx| {
-        let paint = Paint::new(&this.into(), cx.env.scheme);
-        cx.push(FillEl(paint), vec![]);
+        let paint = Paint::new(&this.into(), cx.env.look());
+        cx.push(FillEl { paint, spills: cx.env.fills_edges }, vec![]);
     });)*};
 }
 fill_views!(LinearGradient, RadialGradient, AngularGradient, Material);
@@ -870,30 +907,41 @@ pub(crate) fn sidebar_frost(look: Appearance) -> crate::scene::Frost {
     if look.reduce_transparency { Material::Regular.frost(look.scheme, true) } else { crate::scene::Frost { greys, chroma } }
 }
 
-pub(crate) struct FillEl(pub Paint);
+/// Whether a view is nothing but a colour or the like, which backgrounds have
+/// reach to the edges of the screen.
+pub(crate) fn is_fill(view: &dyn std::any::Any) -> bool {
+    view.is::<Color>() || view.is::<LinearGradient>() || view.is::<RadialGradient>() || view.is::<AngularGradient>() || view.is::<Material>()
+}
+struct FillEl {
+    paint: Paint,
+    /// Goes on under what is at the edges of the screen.
+    spills: bool,
+}
 impl Element for FillEl {
     fn measure(&self, _: &Node, p: Proposal, _: &mut LayoutCx) -> Size {
         p.or_default()
     }
-    /// Colours reach under the bars at the edges of the screen by themselves.
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
+        if !self.spills {
+            return;
+        }
         let o = cx.overflow(size, Edge::ALL);
         n.frame = Rect::new(n.frame.x0 - o.x0, n.frame.y0 - o.y0, n.frame.x1 + o.x1, n.frame.y1 + o.y1);
     }
     fn animatable(&self, out: &mut Vec<f64>) {
-        self.0.animatable(out);
+        self.paint.animatable(out);
     }
     fn paint(&self, _: &Node, cx: &mut PaintCx) {
         let (bounds, data) = (cx.bounds(), std::mem::take(&mut cx.data));
-        match self.0.kind {
+        match self.paint.kind {
             PaintKind::Solid => cx.fill_rect(bounds, std::array::from_fn(|i| data[i] as f32)),
-            _ => self.0.fill(cx, bounds.to_path(0.1), bounds, &data),
+            _ => self.paint.fill(cx, bounds.to_path(0.1), bounds, &data),
         }
     }
     fn is_opaque(&self) -> bool {
         true
     }
     fn silhouette(&self, n: &Node, size: Size) -> Option<f64> {
-        (self.0.is_opaque() && n.frame.size() == size).then_some(0.0)
+        (self.paint.is_opaque() && n.frame.size() == size).then_some(0.0)
     }
 }

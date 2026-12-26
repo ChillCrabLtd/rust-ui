@@ -241,15 +241,29 @@ impl View for Modifiers {
                         Text("a").position(x: 1, y: 1).preferredColorScheme(.light)
                         Text("a").quickLookPreview($file)
                         Text("a").refreshable() {}
+                        Text("a").redacted(reason: .placeholder).unredacted().privacySensitive().zIndex(1)
+                        Button("a") {}.keyboardShortcut("s", modifiers: [.command, .shift]).hoverEffect(.lift).onHover() { |_| }
+                        Button("a") {}.keyboardShortcut(.defaultAction).hoverEffect()
+                        Button("a") {}.keyboardShortcut(.upArrow).redacted(reason: if self.on.get() { .placeholder } else { [] })
+                        Text("a").onGeometryChange(for: f64) { |g| g.size.width } action: { |_| }.onGeometryChange(of: |g| g.size) { |_| }
+                        List { Text("a") }.listRowSpacing(4).listSectionSpacing(.compact).scrollContentBackground(.hidden).frame(height: 40)
+                        List { Section("a") { Text("b") }.listSectionSpacing(4) }.frame(height: 40)
+                        ScrollView { Text("a") }.safeAreaPadding(.horizontal, 4).scrollClipDisabled().frame(height: 40)
+                            .onScrollGeometryChange(for: bool) { |g| g.content_offset.y > 1.0 } action: { |_, _| }
+                            .onScrollGeometryChange(of: |g| g.content_size) { |_, _| }
+                            .onScrollPhaseChange() { |_, new| if new.is_scrolling() {} }
+                            .onScrollPhaseChange { |_, _, context| _ = context.velocity }
+                        Text("a").foregroundStyle(.linearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)).background(.blue.gradient)
                         Text("a").rotation3DEffect(.degrees(1), axis: (0.0, 1.0, 0.0), anchor: .center, anchorZ: 0, perspective: 1).rotationEffect(.degrees(1), anchor: .top)
                     }
                     Group {
                         ScrollView { Text("a") }.safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 4) { Text("b") }.frame(height: 50)
+                        ScrollView { Text("a") }.safeAreaInset(edge: .leading, alignment: .top) { Text("b") }.frame(height: 50)
                         Text("a").scaleEffect(1.1, anchor: .top).scaleEffect(x: 1, y: 2).scaledToFill().scaledToFit()
                         ScrollView { ForEach(0..3) { |i| Text("{i}") } }.scrollPosition(id: $one, anchor: .top).frame(height: 50)
                         ScrollView { Text("a") }.scrollPosition($position).frame(height: 50)
                         Text("a").sensoryFeedback(.success, trigger: self.n.get()).shadow(color: .red, radius: 1, x: 1, y: 1)
-                        Text("a").sheet(isPresented: $on, onDismiss: {}) { Text("b").presentationDetents([.medium, .large], selection: $detent).presentationDragIndicator(.visible) }
+                        Text("a").sheet(isPresented: $on, onDismiss: {}) { Text("b").presentationDetents([.medium, .large], selection: $detent).presentationDragIndicator(.visible).presentationBackground(.yellow).presentationCornerRadius(20) }
                         Text("a").sheet(item: $one, onDismiss: {}) { |i| Text("{i}") }
                         List { Text("a").swipeActions(edge: .leading, allowsFullSwipe: false) { Button("b") {} } }.frame(height: 50)
                         TabView { Text("a").tabItem("b", systemImage: "star").tag(1) }.tabViewStyle(.page).frame(height: 50)
@@ -315,7 +329,7 @@ fn every_label_is_tried_here() {
     let known = &known[known.find("const KNOWN").unwrap()..known.find("const CONTAINERS").unwrap()];
     let here = include_str!("labels.rs");
     // Charts are in `content.rs`, maps in a crate of their own, and pictures need files.
-    let elsewhere = [".mapStyle(_:)", ".foregroundStyle(_:by:)", ".position(x:y:by:)", "LineStyle(pattern:color:)"];
+    let elsewhere = [".interpolation(_:)", ".renderingMode(_:)", ".mapStyle(_:)", ".foregroundStyle(_:by:)", ".position(x:y:by:)", "LineStyle(pattern:color:)"];
     let mut missing = Vec::new();
     for entry in known.split('"').skip(1).step_by(2).filter(|e| e.contains('(') && !elsewhere.contains(e)) {
         let (name, labels) = entry.trim_end_matches(')').split_once('(').unwrap();

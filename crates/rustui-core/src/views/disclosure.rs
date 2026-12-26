@@ -83,7 +83,7 @@ component!([L: View] Title<L>, |this, cx| {
         opens(Button(label, switch).button_style(ButtonStyle::Plain), open).build(cx);
     } else {
         let tint = cx.env.tint;
-        let label = label.padding((Edge::VERTICAL, 4.0)).foreground_style(tint);
+        let label = label.padding((Edge::VERTICAL, 4.0)).colored(tint);
         opens(Button(label, switch).button_style(ButtonStyle::Plain), open).build(cx);
     }
 });

@@ -229,7 +229,7 @@ fn is_text(ty: &Type) -> bool {
 }
 
 /// `Face(size: 52)` is as good as `52.0`.
-fn is_number(ty: &Type) -> bool {
+pub fn is_number(ty: &Type) -> bool {
     matches!(ty, Type::Path(p) if p.qself.is_none() && p.path.is_ident("f64"))
 }
 

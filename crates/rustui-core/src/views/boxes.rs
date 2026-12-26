@@ -30,7 +30,7 @@ pub fn LabeledContent(label: impl IntoLabel, content: impl IntoLabel) -> Labeled
     LabeledContent { label: label.into_label(), content: content.into_label() }
 }
 primitive!([L: View, C: View] LabeledContent<L, C>, |this, cx| {
-    let value = this.content.foreground_style(Color::SECONDARY);
+    let value = this.content.colored(Color::SECONDARY);
     LabeledRow::new(this.label, value).build(cx);
 });
 
@@ -78,7 +78,7 @@ primitive!([C: View] ControlGroup<C>, |this, cx| {
             let fill = if c.is_pressed { Color::SYSTEM_FILL } else { Color::CLEAR };
             c.label.frame(Frame::new().max_width(f64::INFINITY).height(32)).background(Capsule().fill(fill))
         }));
-        e.foreground = Some(Color::PRIMARY);
+        (e.foreground, e.foreground_given) = (Some(Color::PRIMARY.into()), false);
         e.limit_type_size();
     };
     let kids = cx.with_env(look, |cx| cx.collect("group", |cx| this.content.build(cx)));
@@ -168,7 +168,7 @@ primitive!([] ContentUnavailableView, |this, cx| {
         VStack((icon, c.title)).spacing(4.0)
     });
     let label = this.label.label_style(style).font(Font::TITLE2.bold()).multiline_text_alignment(TextAlignment::Center);
-    let about = this.description.map(|d| d.font(Font::SUBHEADLINE).foreground_style(Color::SECONDARY).multiline_text_alignment(TextAlignment::Center));
+    let about = this.description.map(|d| d.font(Font::SUBHEADLINE).colored(Color::SECONDARY).multiline_text_alignment(TextAlignment::Center));
     let actions = this.actions.map(|a| VStack(a).padding((Edge::TOP, 16.0)));
     let all = VStack((label, about, actions)).spacing(4.0).padding((Edge::HORIZONTAL, 32.0));
     all.frame(Frame::new().max_width(f64::INFINITY).max_height(f64::INFINITY)).build(cx);

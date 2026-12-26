@@ -674,7 +674,7 @@ impl Canvas {
                 set_brush(cx, brush);
                 cx.stroke_path(path);
             }
-            DrawOp::Glyphs { run, color, transform } => {
+            DrawOp::Glyphs { run, color, gradient, transform } => {
                 let mut t = base * *transform;
                 let c = t.as_coeffs();
                 if c[1] == 0.0 && c[2] == 0.0 {
@@ -683,7 +683,10 @@ impl Canvas {
                     t = t.then_translate((0.0, y.round() - y).into());
                 }
                 cx.set_transform(t);
-                cx.set_paint(AlphaColor::<Srgb>::new(*color));
+                match gradient {
+                    Some(brush) => set_brush(cx, brush),
+                    None => cx.set_paint(AlphaColor::<Srgb>::new(*color)),
+                }
                 let mut b = cx.glyph_run(resources, &run.font).font_size(run.size).hint(false).normalized_coords(&run.coords);
                 // Pictures, unlike outlines, are drawn from an atlas only.
                 b = b.atlas_cache(has_pictures(run.font.data.data(), run.font.index));
@@ -699,14 +702,15 @@ impl Canvas {
                 cx.set_paint(AlphaColor::<Srgb>::new(*color));
                 cx.fill_blurred_rounded_rect(rect, *radius as f32, (*blur * 0.5) as f32);
             }
-            DrawOp::Image { image, rect, transform } => {
+            DrawOp::Image { image, rect, sharp, transform } => {
                 let Some(cached) = images.get(&image.data.id()) else { return };
                 cx.set_transform(base * *transform);
                 cx.set_paint_transform(
                     Affine::translate(rect.origin().to_vec2())
                         * Affine::scale_non_uniform(rect.width() / image.width as f64, rect.height() / image.height as f64),
                 );
-                let sampler = ImageSampler { x_extend: Extend::Pad, y_extend: Extend::Pad, quality: ImageQuality::Medium, alpha: 1.0 };
+                let quality = if *sharp { ImageQuality::Low } else { ImageQuality::Medium };
+                let sampler = ImageSampler { x_extend: Extend::Pad, y_extend: Extend::Pad, quality, alpha: 1.0 };
                 let source = ImageSource::external_texture(TextureId(image.data.id()), TextureRegion::Full, !cached.opaque);
                 cx.set_paint(Image { image: source, sampler });
                 cx.fill_rect(rect);

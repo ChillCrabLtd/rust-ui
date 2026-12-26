@@ -48,6 +48,33 @@ impl ListStyle {
     pub const SIDEBAR: Self = Self::Sidebar;
 }
 
+/// Space between the sections of a list; set it with `.listSectionSpacing(..)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ListSectionSpacing {
+    #[default]
+    Default,
+    /// About a third of that. Plain lists stay as they are.
+    Compact,
+    /// This many points, besides headers and footers.
+    Custom(f64),
+}
+impl ListSectionSpacing {
+    pub const DEFAULT: Self = Self::Default;
+    pub const COMPACT: Self = Self::Compact;
+    /// `.custom(20)` in `ui!`, or only the number.
+    pub fn custom(points: impl Into<f64>) -> Self {
+        Self::Custom(length(points).unwrap_or(0.0))
+    }
+}
+macro_rules! section_spacing {
+    ($($ty:ty),*) => {$(impl From<$ty> for ListSectionSpacing {
+        fn from(points: $ty) -> Self {
+            Self::custom(points)
+        }
+    })*};
+}
+section_spacing!(f64, i32);
+
 /// Whether the rows of lists can be deleted, moved and selected.
 ///
 /// Every page of a `NavigationStack` has a mode of its own, which [`struct@EditButton`]
@@ -225,8 +252,12 @@ primitive!([C: View] List<C>, |this, cx| {
     if let (Some(place), Some(s)) = (place, this.selection.clone().filter(|s| !s.many)) {
         place.selects(Rc::new(move || !(s.is_empty)()), s.clear);
     }
-    let backdrop = Backdrop { color, sheet: cx.env.sheet.clone() };
-    let list = ScrollView(ListContent(this.content, this.selection)).background(backdrop);
+    let list = ScrollView(ListContent(this.content, this.selection));
+    if cx.env.scroll_background_hidden {
+        // The page behind it is what bars let through.
+        return cx.with_env(|e| e.list_style = style, |cx| list.build(cx));
+    }
+    let list = list.background(Backdrop { color, sheet: cx.env.sheet.clone() });
     cx.with_env(|e| (e.backdrop, e.list_style) = (color, style), |cx| list.build(cx));
 });
 
@@ -327,6 +358,8 @@ pub(crate) struct ListLook {
     pub(super) selection: Option<ListSelection>,
     pub(super) sheet: Option<Rc<SheetState>>,
     nav: Option<Rc<NavInfo>>,
+    row_spacing: f64,
+    section_spacing: ListSectionSpacing,
     pub state: Rc<ListState>,
 }
 impl PartialEq for ListLook {
@@ -335,7 +368,7 @@ impl PartialEq for ListLook {
             a.as_ref().map(Rc::as_ptr) == b.as_ref().map(Rc::as_ptr)
         }
         (self.style, self.top, self.card, self.page, self.separator, self.edge) == (o.style, o.top, o.card, o.page, o.separator, o.edge)
-            && self.pane == o.pane
+            && (self.pane, self.row_spacing, self.section_spacing) == (o.pane, o.row_spacing, o.section_spacing)
             && same(&self.place, &o.place)
             && self.selection == o.selection
             && same(&self.sheet, &o.sheet)
@@ -349,11 +382,20 @@ impl ListLook {
         let plain = style == ListStyle::Plain;
         let place = cx.env.split.clone();
         let pane = style == ListStyle::Sidebar && place.as_ref().is_some_and(|p| p.is_pane());
+        // Without a background the rows of a plain list still have one.
+        let bare = plain && cx.env.scroll_background_hidden;
         let gray = |light, dark| Color::light_dark(Color::hex(light), Color::hex(dark)).resolve(scheme);
         ListLook {
             style,
             top,
-            card: if plain || pane { Color::CLEAR } else { Color::SECONDARY_SYSTEM_GROUPED_BACKGROUND }.resolve(scheme),
+            card: if bare {
+                Color::SYSTEM_BACKGROUND
+            } else if plain || pane {
+                Color::CLEAR
+            } else {
+                Color::SECONDARY_SYSTEM_GROUPED_BACKGROUND
+            }
+            .resolve(scheme),
             glass_card: if plain || pane { Color::CLEAR } else { Color::SECONDARY_SYSTEM_FILL }.resolve(scheme),
             separator: Color::SEPARATOR.resolve(scheme),
             edge: super::navigation::edge_line(scheme),
@@ -365,6 +407,8 @@ impl ListLook {
             selection,
             sheet: cx.env.sheet.clone(),
             nav: cx.env.nav.as_ref().map(|n| n.info.clone()),
+            row_spacing: cx.env.list_row_spacing,
+            section_spacing: cx.env.list_section_spacing,
             state,
         }
     }
@@ -395,7 +439,14 @@ impl ListLook {
         if self.pins_headers() { 0.0 } else { 20.0 }
     }
     /// Space above a group that comes after another one, or first.
-    pub fn gap(&self, after_another: bool, after_footer: bool, has_header: bool) -> f64 {
+    pub fn gap(&self, after_another: bool, after_footer: bool, has_header: bool, spacing: ListSectionSpacing) -> f64 {
+        if let ListSectionSpacing::Custom(points) = spacing
+            && after_another
+        {
+            return points;
+        }
+        // Next to a header or a footer there is half of it, and between the two none.
+        let shared = |all, half| [all, half, 0.0][usize::from(after_footer) + usize::from(has_header)];
         match (after_another, has_header) {
             (_, false) if self.pins_headers() => 0.0,
             (_, true) if self.pins_headers() => {
@@ -407,9 +458,26 @@ impl ListLook {
             }
             (false, true) => 0.0,
             (false, false) => self.top,
-            (true, true) if after_footer => 0.0,
-            (true, true) => 17.67,
-            (true, false) => 35.0,
+            (true, _) if spacing == ListSectionSpacing::Compact => shared(12.0, 6.0),
+            (true, _) => shared(35.0, 17.67),
+        }
+    }
+    /// What one of two sections says about the space between them.
+    pub fn section_spacing(&self, before: ListSectionSpacing, after: ListSectionSpacing) -> ListSectionSpacing {
+        if after == self.section_spacing { before } else { after }
+    }
+    /// Space above a row that follows another one of its group.
+    pub fn row_spacing(&self) -> f64 {
+        self.row_spacing
+    }
+    /// Which corners and lines a row has as the first or the last of its group.
+    fn row_ends(&self, ends: (bool, bool)) -> (bool, bool) {
+        match self.style {
+            _ if self.row_spacing == 0.0 => ends,
+            ListStyle::Plain => ends,
+            ListStyle::Grouped => (true, ends.1),
+            // Each is a card of its own.
+            _ => (true, true),
         }
     }
     /// Places one node of a row that starts at `y`, and returns its height.
@@ -427,6 +495,7 @@ impl ListLook {
         let text = Proposal::new((width - 2.0 * left).max(0.0), None);
         match role {
             Role::Row => {
+                let ends = self.row_ends(ends);
                 let hides_line_above = n.el.set_row_ends(ends);
                 n.place(Point::new(margin, y), inner, cx);
                 let height = n.frame.height();
@@ -644,7 +713,7 @@ struct Heading(AnyView, bool);
 primitive!([] Heading, |this, cx| {
     let font = if this.1 { Font::FOOTNOTE } else { Font::HEADLINE };
     let start = cx.out.len();
-    cx.with_env(|e| (e.font, e.foreground) = (font, Some(Color::SECONDARY)), |cx| {
+    cx.with_env(|e| (e.font, e.foreground, e.foreground_given) = (font, Some(Color::SECONDARY.into()), false), |cx| {
         // Buttons in it are not as heavy as the title.
         if this.1 { this.0.build(cx) } else { HeaderButtons(this.0).element(HeadingEl).build(cx) }
     });
@@ -673,7 +742,7 @@ impl Element for HeadingEl {
 struct HeaderButtons(AnyView);
 primitive!([] HeaderButtons, |this, cx| {
     let tint = cx.env.tint;
-    let style = ButtonStyle::custom(move |c| c.label.font(Font::BODY).foreground_style(tint).opacity(if c.is_pressed { 0.3 } else { 1.0 }));
+    let style = ButtonStyle::custom(move |c| c.label.font(Font::BODY).colored(tint).opacity(if c.is_pressed { 0.3 } else { 1.0 }));
     cx.with_env(|e| e.button_style = style, |cx| this.0.build(cx));
 });
 
@@ -703,13 +772,17 @@ impl Element for SectionEl {
             Role::Footer => c.measure(text, cx).height + 15.0,
             Role::Row => c.measure(row, cx).height,
         });
-        Size::new(width, heights.sum())
+        let rows = n.children.len() - self.headers - self.footers;
+        Size::new(width, heights.sum::<f64>() + rows.saturating_sub(1) as f64 * self.look.row_spacing)
     }
     fn place(&self, n: &mut Node, size: Size, _: Proposal, cx: &mut LayoutCx) {
         let roles: Vec<Role> = (0..n.children.len()).map(|i| self.role(n, i)).collect();
         let mut y = 0.0;
         for (i, c) in n.children.iter_mut().enumerate() {
             let is_row = |i: Option<usize>| i.is_some_and(|i| roles.get(i) == Some(&Role::Row));
+            if is_row(Some(i)) && is_row(i.checked_sub(1)) {
+                y += self.look.row_spacing;
+            }
             y += self.look.place(c, roles[i], (!is_row(i.checked_sub(1)), !is_row(Some(i + 1))), None, y, size.width, cx);
         }
     }

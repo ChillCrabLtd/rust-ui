@@ -635,6 +635,7 @@ fn page(cx: &mut BuildCx, controller: &Rc<Controller>, content: impl View, depth
     let items = cx.with_env(
         |e| {
             (e.nav, e.in_bar, e.stack, e.font, e.edit_mode) = (Some(context), true, Some(Axis::Horizontal), Font::BODY, Some(editing));
+            (e.foreground, e.foreground_given) = (None, false);
             e.limit_type_size();
         },
         |cx| cx.collect("toolbar", |cx| items.build(cx)),
@@ -963,6 +964,10 @@ impl Element for PageEl {
             7 => self.typing.get(),
             _ => true,
         }
+    }
+    /// What has scrolled under the bar cannot be touched there.
+    fn child_takes_hits_at(&self, _: &Node, index: usize, at: Point) -> bool {
+        index != 0 || self.hidden || at.y >= self.lead + self.bar
     }
     /// The bar goes before the content, with the title that is showing.
     fn access(&self, n: &Node, cx: &mut AccessCx) {

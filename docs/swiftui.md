@@ -41,7 +41,7 @@ A test checks the names: what is called the same here exists under that name, an
 | `Text(date, style: .time)` | `Text(date, format: .dateTime(date: .omitted, time: .shortened))` | The formats are `.number`, `.percent`, `.currency` and `.dateTime` |
 | the font San Francisco | Inter | So that apps look the same on all systems. `.fontDesign(.serif)` and the like use the system's |
 | `.allowsTightening`, `.textScale`, `.textRenderer` | — | Not done yet |
-| gradients on text | — | Not done yet; shapes and icons take gradients |
+| `.foregroundStyle` with a gradient, `Color.blue.gradient` | the same | On text, icons and shapes. A material on text is not done yet, and shows the usual colour |
 
 ## Controls
 
@@ -54,17 +54,20 @@ A test checks the names: what is called the same here exists under that name, an
 | `Date` | a day and a time without a time zone | It is what a clock on the wall shows, which is what these controls need |
 | `TextField`, `SecureField`, `TextEditor`, `.textFieldStyle`, `.keyboardType`, `.submitLabel`, `.onSubmit`, `.textContentType`, `.textInputAutocapitalization`, `.autocorrectionDisabled`, `.focused` | same | |
 | `.defaultFocus` | — | It does nothing on iPhones and iPads in SwiftUI either |
-| `.keyboardShortcut`, `.onKeyPress`, `.onHover`, `.hoverEffect` | — | Hardware keyboards and pointers come with support for desktops |
+| `.keyboardShortcut`, `.onHover` | same | For iPads with a keyboard or a trackpad, and in windows |
+| `.hoverEffect` | same | Drawn by RustUI: the pointer itself keeps its shape |
+| `.onKeyPress` | — | Not done yet; it needs views that have the focus without being text fields |
 
 ## Layout
 
 | SwiftUI | RustUI | |
 | --- | --- | --- |
 | `HStack`, `VStack`, `ZStack`, `Spacer`, `Divider`, `Grid`, `GridRow`, `LazyVStack`, `LazyHStack`, `LazyVGrid`, `LazyHGrid`, `ViewThatFits`, `GeometryReader`, `AnyLayout`, `Group` | same | |
-| `.frame`, `.padding`, `.offset`, `.position`, `.overlay`, `.background`, `.aspectRatio`, `.scaledToFit`, `.scaledToFill`, `.fixedSize`, `.layoutPriority`, `.alignmentGuide`, `.ignoresSafeArea`, `.safeAreaInset`, `.containerRelativeFrame`, `.onGeometryChange`, `.hidden` | same | |
+| `.frame`, `.padding`, `.offset`, `.position`, `.overlay`, `.background`, `.aspectRatio`, `.scaledToFit`, `.scaledToFill`, `.fixedSize`, `.layoutPriority`, `.alignmentGuide`, `.ignoresSafeArea`, `.safeAreaInset`, `.safeAreaPadding`, `.zIndex`, `.containerRelativeFrame`, `.onGeometryChange`, `.hidden` | same | |
 | `GridItem(.flexible())`, `GridItem(.fixed(80))`, `GridItem(.adaptive(minimum: 80))` | the same | Without a spacing or an alignment of its own |
-| `protocol Layout` | `trait Layout` | Without a cache. Use it with `.content(..)`: `Flow().content((a, b))` |
-| `.zIndex`, `.geometryGroup`, `.safeAreaPadding` | — | Not done yet. Views come in the order they are written; `.overlay` puts one in front |
+| `protocol Layout` | `trait Layout` | Without a cache. With `#[layout]` above the struct it takes views in braces: `Flow(spacing: 8) { .. }` |
+| `.geometryGroup` | — | Not done yet |
+| `.redacted`, `.unredacted`, `.privacySensitive`, `RedactionReasons` | same | Screens are not redacted by themselves when the app goes to the background |
 | touches | A gesture counts in the whole frame of a view | In SwiftUI only where something is drawn, unless there is a `.contentShape` |
 | `.contentShape` | same | |
 
@@ -73,11 +76,11 @@ A test checks the names: what is called the same here exists under that name, an
 | SwiftUI | RustUI | |
 | --- | --- | --- |
 | `List`, `Form`, `Section`, `ForEach`, `OutlineGroup`, `ScrollView`, `ScrollViewReader` | same | |
-| `.listStyle`, `.listRowBackground`, `.listRowSeparator`, `.listRowInsets`, `.badge`, `.swipeActions`, `.refreshable`, `.deleteDisabled`, `.moveDisabled`, `.tag` | same | |
+| `.listStyle`, `.listRowBackground`, `.listRowSeparator`, `.listRowInsets`, `.listRowSpacing`, `.listSectionSpacing`, `.badge`, `.swipeActions`, `.refreshable`, `.deleteDisabled`, `.moveDisabled`, `.tag` | same | |
 | `.onDelete`, `.onMove` | same | `items.remove_at(&at)` and `items.move_to(&from, to)` do the work |
-| `.scrollPosition`, `.scrollTargetBehavior`, `.scrollTargetLayout`, `.contentMargins`, `.scrollTransition`, `.scrollDismissesKeyboard`, `.scrollEdgeEffectStyle`, `.defaultScrollAnchor`, `.scrollDisabled`, `.scrollIndicators` | same | |
+| `.scrollPosition`, `.scrollTargetBehavior`, `.scrollTargetLayout`, `.contentMargins`, `.scrollTransition`, `.scrollDismissesKeyboard`, `.scrollEdgeEffectStyle`, `.defaultScrollAnchor`, `.scrollDisabled`, `.scrollIndicators`, `.scrollContentBackground`, `.scrollClipDisabled`, `.onScrollGeometryChange` | same | |
+| `.onScrollPhaseChange` | same | Without the phase `tracking`, and only told when the phase is another one |
 | — | `ZoomView(in: 1.0..=5.0) { .. }` | Pictures that can be pinched. SwiftUI needs UIKit for that |
-| `.listRowSpacing`, `.listSectionSpacing`, `.scrollContentBackground`, `.onScrollGeometryChange`, `.onScrollPhaseChange`, `.scrollClipDisabled` | — | Not done yet |
 
 ## Navigation and presentation
 
@@ -85,10 +88,10 @@ A test checks the names: what is called the same here exists under that name, an
 | --- | --- | --- |
 | `NavigationStack`, `NavigationLink`, `NavigationPath`, `NavigationSplitView`, `TabView`, `Tab`, `TabSection`, `ToolbarItem`, `ToolbarSpacer`, `ContentUnavailableView` | same | |
 | `.navigationTitle`, `.navigationBarTitleDisplayMode`, `.navigationDestination`, `.navigationBarBackButtonHidden`, `.navigationTransition`, `.matchedTransitionSource`, `.toolbar`, `.searchable`, `.searchScopes`, `.searchSuggestions`, `.searchCompletion`, `.tabItem`, `.tabViewStyle`, `.tabBarMinimizeBehavior`, `.tabViewBottomAccessory` | same | |
-| `.sheet`, `.fullScreenCover`, `.popover`, `.alert`, `.confirmationDialog`, `.contextMenu`, `.presentationDetents`, `.presentationDragIndicator`, `.interactiveDismissDisabled` | same | |
+| `.sheet`, `.fullScreenCover`, `.popover`, `.alert`, `.confirmationDialog`, `.contextMenu`, `.presentationDetents`, `.presentationDragIndicator`, `.presentationBackground`, `.presentationCornerRadius`, `.interactiveDismissDisabled` | same | |
 | `dismiss()` | `self.dismiss.call()` | A value cannot be called like a function in Rust |
 | `NavigationPath` that can be saved | a `Vec` of your own enum | A list of any types cannot be read again |
-| `.inspector`, `.presentationBackground`, `.toolbarBackground`, `.toolbarTitleMenu`, `.navigationSubtitle` | — | Not done yet |
+| `.inspector`, `.toolbarBackground`, `.toolbarTitleMenu`, `.navigationSubtitle` | — | Not done yet |
 
 ## Drawing, animation and gestures
 
@@ -102,8 +105,9 @@ A test checks the names: what is called the same here exists under that name, an
 | `.gesture`, `.simultaneousGesture`, `.highPriorityGesture`, `.onTapGesture`, `.onLongPressGesture`, `TapGesture`, `SpatialTapGesture`, `LongPressGesture`, `DragGesture`, `MagnifyGesture`, `RotateGesture` | same | |
 | `Color(red: 1, green: 0.5, blue: 0)` | same | Also `Color::hex(0xFF8000)`, and colours for light and dark in `resources/colors.toml` |
 | `Image("photo")` | `Image(.photo)` | The compiler knows the names |
+| `.resizable`, `.renderingMode`, `.interpolation` | same | |
 | SF Symbols | over 100 icons with the same names | Apple's symbols may only be used on its platforms. Add your own as SVG files |
-| `MeshGradient`, `.symbolEffect`, `.renderingMode`, `.interpolation`, `.drawingGroup`, `.redacted`, `.glassEffectUnion` | — | Not done yet |
+| `MeshGradient`, `.symbolEffect`, `.drawingGroup`, `.glassEffectUnion` | — | Not done yet |
 | `.sensoryFeedback`, `.draggable`, `.dropDestination` | same | Dragging works inside the app only |
 | colours in Display P3 | sRGB | Wide colours cost memory in every frame, which has to be measured on devices first |
 

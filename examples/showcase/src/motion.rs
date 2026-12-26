@@ -805,27 +805,36 @@ impl View for Lines {
     fn body(self) -> impl View {
         let rainbow = [Color::RED, Color::YELLOW, Color::GREEN, Color::BLUE, Color::PURPLE, Color::RED];
         ui! {
-            VStack(spacing: 30) {
-                HStack(spacing: 18) {
-                    Circle().fill(RadialGradient(colors: [.white, .teal, .indigo], center: .topLeading, startRadius: 0, endRadius: 130)).frame(width: 100, height: 100)
-                    Circle().fill(AngularGradient(colors: rainbow, center: .center)).frame(width: 100, height: 100)
-                    Circle().trim(from: 0.0, to: 0.75)
-                        .stroke(AngularGradient(colors: rainbow, center: .center), style: StrokeStyle(lineWidth: 16, lineCap: .round))
-                        .frame(width: 84, height: 84)
+            ScrollView {
+                VStack(spacing: 30) {
+                    HStack(spacing: 18) {
+                        Circle().fill(RadialGradient(colors: [.white, .teal, .indigo], center: .topLeading, startRadius: 0, endRadius: 130)).frame(width: 100, height: 100)
+                        Circle().fill(AngularGradient(colors: rainbow, center: .center)).frame(width: 100, height: 100)
+                        Circle().trim(from: 0.0, to: 0.75)
+                            .stroke(AngularGradient(colors: rainbow, center: .center), style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                            .frame(width: 84, height: 84)
+                    }
+                    RoundedRectangle(cornerRadius: 26)
+                        .strokeBorder(.blue, style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [10, 10], dashPhase: if self.marching.get() { 20.0 } else { 0.0 }))
+                        .frame(height: 100)
+                        .animation(.linear(duration: 0.8).repeatForever(autoreverses: false), value: self.marching.get())
+                        .onAppear { self.marching = true }
+                    HStack(spacing: 18) {
+                        UnevenRoundedRectangle(topLeadingRadius: 34, bottomTrailingRadius: 34).fill(.pink).frame(height: 80)
+                        Star(5, 0.45).fill(.yellow).frame(width: 90, height: 90).shadow(color: .black.opacity(0.5), radius: 6, y: 5)
+                        Star(5, 0.45).stroke(.orange, style: StrokeStyle(lineWidth: 6, lineJoin: .round)).frame(width: 80, height: 80)
+                    }
+                    Text("Gradients on text").font(.largeTitle.bold())
+                        .foregroundStyle(.linearGradient(colors: [.pink, .orange, .yellow], startPoint: .leading, endPoint: .trailing))
+                    HStack(spacing: 18) {
+                        ForEach([Color::BLUE, Color::GREEN, Color::ORANGE, Color::GRAY], id: |c| format!("{c:?}")) { |c|
+                            RoundedRectangle(cornerRadius: 14).fill(c.gradient()).frame(height: 60)
+                        }
+                    }
+                    Text("Shadows have the shape of the view").font(.title3.bold()).foregroundStyle(.purple).shadow(color: .purple.opacity(0.6), radius: 3, y: 3)
                 }
-                RoundedRectangle(cornerRadius: 26)
-                    .strokeBorder(.blue, style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [10, 10], dashPhase: if self.marching.get() { 20.0 } else { 0.0 }))
-                    .frame(height: 100)
-                    .animation(.linear(duration: 0.8).repeatForever(autoreverses: false), value: self.marching.get())
-                    .onAppear { self.marching = true }
-                HStack(spacing: 18) {
-                    UnevenRoundedRectangle(topLeadingRadius: 34, bottomTrailingRadius: 34).fill(.pink).frame(height: 80)
-                    Star(5, 0.45).fill(.yellow).frame(width: 90, height: 90).shadow(color: .black.opacity(0.5), radius: 6, y: 5)
-                    Star(5, 0.45).stroke(.orange, style: StrokeStyle(lineWidth: 6, lineJoin: .round)).frame(width: 80, height: 80)
-                }
-                Text("Shadows have the shape of the view").font(.title3.bold()).foregroundStyle(.purple).shadow(color: .purple.opacity(0.6), radius: 3, y: 3)
+                .padding()
             }
-            .padding()
             .navigationTitle("Gradients and lines")
             .navigationBarTitleDisplayMode(.inline)
         }
