@@ -224,6 +224,12 @@ pub struct NotificationResponse {
 /// first screen, or has to call `current` when it starts, so that taps arrive.
 /// The same goes for notifications from a server, whose `"url"` beside `"aps"` is
 /// opened, and whose other text is in `user_info`.
+///
+/// Android shows no more either while the app is in front. The app hears of a
+/// button without [`foreground`](NotificationAction::foreground) when the user next
+/// comes back to it. If the app is not running, notifications can come late, by up
+/// to an hour the next day, unless it has `android.permission.SCHEDULE_EXACT_ALARM`
+/// among its `permissions` and the user allows that.
 #[derive(Clone, Copy, Debug)]
 pub struct UserNotificationCenter(());
 impl UserNotificationCenter {
@@ -252,7 +258,7 @@ impl UserNotificationCenter {
     pub fn remove_all_delivered(&self) {
         system::remove_all_delivered();
     }
-    /// Sets the number on the app's icon.
+    /// Sets the number on the app's icon. Android counts by itself, and ignores this.
     pub fn set_badge_count(&self, count: u32) {
         system::set_badge(count);
     }
@@ -344,9 +350,11 @@ impl<V: View> View for Listening<V> {
     }
 }
 
+#[cfg(target_os = "android")]
+use android as system;
 #[cfg(target_os = "ios")]
 use ios as system;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod system {
     use super::super::missing;
     use super::*;
@@ -374,6 +382,210 @@ mod system {
     pub async fn request() -> PermissionStatus {
         missing(WHAT);
         PermissionStatus::Unavailable
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use super::*;
+    use crate::android_kit::{
+        api_level, class, closure, on_main_thread, on_ui_thread, read_strings, request_permissions, strings, try_with_activity, with_activity,
+    };
+    use crate::system::android_permission_status;
+    use jni::Env;
+    use jni::errors::Result as JavaResult;
+    use jni::objects::{JClass, JObject, JObjectArray, JString, JValue};
+    use jni::{jni_sig, jni_str};
+    use std::cell::Cell;
+
+    /// The class with the Java side of this.
+    const NOTICES: &str = "dev.rustui.system.Notices";
+    const POST: &str = "android.permission.POST_NOTIFICATIONS";
+    /// The version of Android that asks before an app may notify.
+    const ASKS: i32 = 33;
+
+    /// Has the system tell this app what users do with its notifications.
+    pub fn connect() {
+        thread_local! {
+            static CONNECTED: Cell<bool> = const { Cell::new(false) };
+        }
+        if CONNECTED.replace(true) {
+            return;
+        }
+        on_ui_thread(|env, activity| {
+            let hear = closure(env, |env, method, arguments| {
+                let answer = if method == "onIntent" { in_intent(env, &arguments[0])? } else { Some(read_strings(env, &arguments[0])?) };
+                if let Some(answer) = answer {
+                    on_main_thread(move || deliver_notification_response(response(answer)));
+                }
+                Ok(JObject::null())
+            })?;
+            env.call_method(activity, jni_str!("followIntents"), jni_sig!("(Ldev/rustui/Closure;)V"), &[JValue::Object(&hear)])?;
+            let class = class(env, NOTICES)?;
+            let signature = jni_sig!("(Landroid/content/Context;Ldev/rustui/Closure;)V");
+            env.call_static_method(&class, jni_str!("follow"), signature, &[JValue::Object(activity), JValue::Object(&hear)])?;
+            Ok(())
+        });
+    }
+    /// What the user did, if they did it by tapping a notification.
+    fn in_intent(env: &mut Env, intent: &JObject) -> JavaResult<Option<Vec<String>>> {
+        let found = with_activity(|env, activity| {
+            let class = class(env, NOTICES)?;
+            let signature = jni_sig!("(Landroid/content/Context;Landroid/content/Intent;)[Ljava/lang/String;");
+            let found = env.call_static_method(&class, jni_str!("read"), signature, &[JValue::Object(activity), JValue::Object(intent)])?.l()?;
+            if found.is_null() { Ok(None) } else { read_strings(env, &found).map(Some) }
+        });
+        let _ = env;
+        Ok(found.flatten())
+    }
+    /// From names and values that take turns, as `Notices.read` returns them.
+    fn response(answer: Vec<String>) -> NotificationResponse {
+        let mut made = NotificationResponse { identifier: String::new(), action_identifier: None, user_text: None, url: None, user_info: Vec::new() };
+        let mut answer = answer.into_iter();
+        while let (Some(name), Some(value)) = (answer.next(), answer.next()) {
+            match &*name {
+                "id" => made.identifier = value,
+                "url" => made.url = Some(value),
+                "button" => made.action_identifier = Some(value),
+                "typed" => made.user_text = Some(value),
+                _ => made.user_info.push((name.trim_start_matches('+').into(), value)),
+            }
+        }
+        made
+    }
+
+    pub async fn add(request: &NotificationRequest) -> Result<(), String> {
+        connect();
+        let NotificationRequest { identifier, content: c, trigger } = request;
+        let (kind, millis, parts, repeats) = match trigger {
+            NotificationTrigger::Now => (0, 0, DateComponents::default(), false),
+            NotificationTrigger::TimeInterval { seconds, repeats } => {
+                (1, (seconds.max(if *repeats { 60.0 } else { 0.0 }) * 1000.0) as i64, DateComponents::default(), *repeats)
+            }
+            NotificationTrigger::DateMatching { components, repeats } => (2, 0, *components, *repeats),
+        };
+        let part = |p: Option<u32>| p.map_or(-1, |p| p as i32);
+        let parts =
+            [parts.year.unwrap_or(-1), part(parts.month), part(parts.day), part(parts.weekday), part(parts.hour), part(parts.minute), part(parts.second)];
+        try_with_activity(|env, activity| {
+            let class = class(env, NOTICES)?;
+            let words = strings(env, &[identifier, &c.title, &c.subtitle, &c.body, &c.thread_identifier, &c.category_identifier])?;
+            let url = match &c.url {
+                Some(url) => env.new_string(url)?,
+                None => JString::null(),
+            };
+            let info: Vec<&String> = c.user_info.iter().flat_map(|(k, v)| [k, v]).collect();
+            let info = strings(env, &info)?;
+            let numbers = env.new_int_array(parts.len())?;
+            numbers.set_region(env, 0, &parts)?;
+            let signature = jni_sig!("(Landroid/content/Context;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;IZIJ[IZ)V");
+            let arguments = [
+                JValue::Object(activity),
+                JValue::Object(&words),
+                JValue::Object(&url),
+                JValue::Object(&info),
+                JValue::Int(c.badge.map_or(-1, |b| b as i32)),
+                JValue::Bool(c.plays_sound),
+                JValue::Int(kind),
+                JValue::Long(millis),
+                JValue::Object(&numbers),
+                JValue::Bool(repeats),
+            ];
+            env.call_static_method(&class, jni_str!("add"), signature, &arguments)?;
+            Ok(())
+        })
+    }
+    pub async fn pending() -> Vec<String> {
+        let all = with_activity(|env, activity| {
+            let class = class(env, NOTICES)?;
+            let signature = jni_sig!("(Landroid/content/Context;)[Ljava/lang/String;");
+            let all = env.call_static_method(&class, jni_str!("pending"), signature, &[JValue::Object(activity)])?.l()?;
+            read_strings(env, &all)
+        });
+        all.unwrap_or_default()
+    }
+    pub async fn register() -> Result<Vec<u8>, String> {
+        Err("Notifications from a server need Firebase on Android, which RustUI does not connect to yet".into())
+    }
+    pub fn remove_pending(identifiers: &[&str]) {
+        with_activity(|env, activity| {
+            let class = class(env, NOTICES)?;
+            for identifier in identifiers {
+                let identifier = env.new_string(identifier)?;
+                let signature = jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V");
+                env.call_static_method(&class, jni_str!("remove"), signature, &[JValue::Object(activity), JValue::Object(&identifier)])?;
+            }
+            Ok(())
+        });
+    }
+    /// Takes back all notifications that have not come yet.
+    pub fn remove_all_pending() {
+        with_activity(|env, activity| {
+            let class = class(env, NOTICES)?;
+            env.call_static_method(&class, jni_str!("removeAll"), jni_sig!("(Landroid/content/Context;)V"), &[JValue::Object(activity)])?;
+            Ok(())
+        });
+    }
+    pub fn remove_all_delivered() {
+        with_activity(|env, activity| {
+            let class = class(env, NOTICES)?;
+            env.call_static_method(&class, jni_str!("removeShown"), jni_sig!("(Landroid/content/Context;)V"), &[JValue::Object(activity)])?;
+            Ok(())
+        });
+    }
+    /// Android counts the notifications that are shown by itself.
+    pub fn set_badge(_: u32) {}
+    pub fn set_shows_in_foreground(shows: bool) {
+        with_activity(|env, _| {
+            let class = class(env, NOTICES)?;
+            env.call_static_method(&class, jni_str!("showInFront"), jni_sig!("(Z)V"), &[JValue::Bool(shows)])?;
+            Ok(())
+        });
+    }
+    pub fn set_categories(all: &[NotificationCategory]) {
+        with_activity(|env, activity| {
+            let class = class(env, NOTICES)?;
+            let kind: JClass = env.find_class(jni_str!("[Ljava/lang/String;"))?;
+            let actions: Vec<_> = all.iter().flat_map(|c| c.actions.iter().map(|a| (&c.identifier, a))).collect();
+            let array: JObjectArray = env.new_object_array(actions.len() as i32, &kind, JObject::null())?;
+            for (i, (category, action)) in actions.into_iter().enumerate() {
+                let flags = format!("{}{}", if action.opens_app { "opens " } else { "" }, if action.is_destructive { "destructive" } else { "" });
+                let words = strings(env, &[category, &action.identifier, &action.title, "", &flags])?;
+                match &action.placeholder {
+                    Some(placeholder) => {
+                        let placeholder = env.new_string(placeholder)?;
+                        words.set_element(env, 3, &placeholder)?;
+                    }
+                    None => words.set_element(env, 3, JString::null())?,
+                }
+                array.set_element(env, i, &words)?;
+            }
+            let signature = jni_sig!("(Landroid/content/Context;[[Ljava/lang/String;)V");
+            env.call_static_method(&class, jni_str!("setCategories"), signature, &[JValue::Object(activity), JValue::Object(&array)])?;
+            Ok(())
+        });
+    }
+
+    pub async fn status() -> PermissionStatus {
+        let allowed = with_activity(|env, activity| {
+            let class = class(env, NOTICES)?;
+            env.call_static_method(&class, jni_str!("areAllowed"), jni_sig!("(Landroid/content/Context;)Z"), &[JValue::Object(activity)])?.z()
+        });
+        match allowed {
+            Some(true) => PermissionStatus::Authorized,
+            _ if api_level() < ASKS => PermissionStatus::Denied,
+            _ => match android_permission_status(POST) {
+                PermissionStatus::Authorized => PermissionStatus::Denied,
+                other => other,
+            },
+        }
+    }
+    pub async fn request() -> PermissionStatus {
+        connect();
+        if api_level() >= ASKS && status().await != PermissionStatus::Authorized {
+            request_permissions(&[POST]).await;
+        }
+        status().await
     }
 }
 

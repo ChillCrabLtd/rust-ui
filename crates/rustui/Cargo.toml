@@ -26,5 +26,23 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "UIResponder", "UIViewController"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.5"
+
+# What `cargo rustui` puts into every app for Android.
+[package.metadata.rustui]
+java = "java"
+permissions = ["android.permission.RECEIVE_BOOT_COMPLETED"]
+android_manifest = """
+<receiver android:name="dev.rustui.system.NoticeReceiver" android:exported="false">
+  <intent-filter>
+    <action android:name="android.intent.action.BOOT_COMPLETED"/>
+    <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+    <action android:name="android.intent.action.TIME_SET"/>
+    <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+  </intent-filter>
+</receiver>
+"""
+
 [lints]
 workspace = true

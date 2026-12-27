@@ -12,12 +12,16 @@ categories = ["gui"]
 [dependencies]
 rustui.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.5"
+
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSObject", "NSString"] }
 
 # What an app that uses this asks of the system. Gathered by `cargo rustui`.
 [package.metadata.rustui]
+java = "java"
 usage_descriptions = ["NSLocationWhenInUseUsageDescription"]
 permissions = ["android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"]
 

@@ -38,6 +38,9 @@ enum Source {
     File(PathBuf),
     #[cfg(target_os = "ios")]
     Provider(objc2::rc::Retained<objc2::runtime::AnyObject>),
+    /// Under which another app has it.
+    #[cfg(target_os = "android")]
+    Address(String),
 }
 impl PartialEq for PhotosPickerItem {
     fn eq(&self, other: &Self) -> bool {
@@ -46,6 +49,8 @@ impl PartialEq for PhotosPickerItem {
             (Source::File(a), Source::File(b)) => a == b,
             #[cfg(target_os = "ios")]
             (Source::Provider(a), Source::Provider(b)) => objc2::rc::Retained::as_ptr(a) == objc2::rc::Retained::as_ptr(b),
+            #[cfg(target_os = "android")]
+            (Source::Address(a), Source::Address(b)) => a == b,
             #[allow(unreachable_patterns)]
             _ => false,
         }
@@ -67,6 +72,11 @@ impl PhotosPickerItem {
             }
             #[cfg(target_os = "ios")]
             Source::Provider(provider) => ios::load_data(provider).await,
+            #[cfg(target_os = "android")]
+            Source::Address(address) => {
+                let address = address.clone();
+                detached(move || super::files::android::read(&address)).await
+            }
         }
     }
     /// Loads a photo to show it: `self.photo = item.load_image().await.ok()`.
@@ -84,6 +94,11 @@ impl PhotosPickerItem {
             }
             #[cfg(target_os = "ios")]
             Source::Provider(provider) => ios::load_file(provider).await,
+            #[cfg(target_os = "android")]
+            Source::Address(address) => {
+                let address = address.clone();
+                detached(move || super::files::android::copy(&address)).await
+            }
         }
     }
 }
@@ -149,7 +164,7 @@ impl<L: View, S: PhotosSelection> View for PhotosPicker<L, S> {
 }
 
 /// Whoever cannot show photos picks nothing.
-#[cfg(not(any(target_os = "ios", target_os = "macos")))]
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
 pub(super) fn show(picker: SystemPicker) -> Close {
     super::missing("Picking photos is");
     if let SystemPicker::Photos { done, .. } = picker {
@@ -174,6 +189,40 @@ pub(super) fn show(picker: SystemPicker) -> Close {
         done(files.unwrap_or_default().into_iter().map(|f| PhotosPickerItem { source: Source::File(f) }).collect());
     });
     super::files::show(SystemPicker::Import { types, multiple: limit != 1, done })
+}
+/// The photo picker of Android, or where there is none, all apps that have photos.
+#[cfg(target_os = "android")]
+pub(super) fn show(picker: SystemPicker) -> Close {
+    use crate::android_kit::strings;
+    use jni::objects::JValue;
+    use jni::{jni_sig, jni_str};
+    /// Live Photos and screenshots are only pictures here.
+    fn types(filter: &PhotosPickerFilter) -> Vec<&'static str> {
+        match filter {
+            PhotosPickerFilter::Videos => vec!["video/*"],
+            PhotosPickerFilter::Any(all) => {
+                let mut types: Vec<_> = all.iter().flat_map(types).collect();
+                types.sort_unstable();
+                types.dedup();
+                types
+            }
+            _ => vec!["image/*"],
+        }
+    }
+    let SystemPicker::Photos { limit, filter, done } = picker else { return Box::new(|| {}) };
+    let types = filter.as_ref().map_or(vec!["image/*", "video/*"], types);
+    let most = if limit == 0 { usize::MAX } else { limit };
+    let items = move |addresses: Vec<String>| addresses.into_iter().take(most).collect();
+    let done = move |addresses: Vec<String>| done(addresses.into_iter().map(|a| PhotosPickerItem { source: Source::Address(a) }).collect());
+    super::files::android::pick(
+        move |env, class| {
+            let types = strings(env, &types)?;
+            let arguments = [JValue::Object(&types), JValue::Int(limit as i32)];
+            env.call_static_method(class, jni_str!("photos"), jni_sig!("([Ljava/lang/String;I)Landroid/content/Intent;"), &arguments)?.l()
+        },
+        items,
+        Box::new(done),
+    )
 }
 #[cfg(target_os = "ios")]
 pub(super) use ios::show;

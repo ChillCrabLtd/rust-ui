@@ -3,6 +3,7 @@ package dev.rustui;
 import android.app.NativeActivity;
 import android.app.UiModeManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.os.Build;
@@ -30,6 +31,7 @@ import android.window.OnBackInvokedDispatcher;
  */
 public class RustUIActivity extends NativeActivity {
     private static final String STATE = "dev.rustui.state";
+    private static final String ASKED = "dev.rustui.asked";
     private static final int ACTIVE = 0, INACTIVE = 1, BACKGROUND = 2;
 
     Screen screen;
@@ -42,10 +44,20 @@ public class RustUIActivity extends NativeActivity {
     private final SparseArray<Closure> waiting = new SparseArray<>();
     private int lastRequest = 100;
     private Closure started;
+    /** What last brought the app forward, unless that was the user coming back to it. */
+    private Intent arrived;
+    private static boolean inFront;
+
+    /** Whether the user has the app before them. */
+    public static boolean isInFront() {
+        return inFront;
+    }
 
     @Override
     protected void onCreate(Bundle state) {
         restored = state == null ? null : state.getByteArray(STATE);
+        boolean isOld = state != null || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        arrived = isOld ? null : getIntent();
         super.onCreate(state);
         Window window = getWindow();
         window.takeSurface(null);
@@ -84,9 +96,7 @@ public class RustUIActivity extends NativeActivity {
             tellInsets(insets);
         }
         Native.phase(phase);
-        if (restored == null) {
-            tellIntent(getIntent());
-        }
+        tellUrl(arrived);
     }
 
     /** What the app looked like when the system ended it. */
@@ -139,20 +149,17 @@ public class RustUIActivity extends NativeActivity {
         }
     }
 
-    private void tellIntent(Intent intent) {
+    private void tellUrl(Intent intent) {
         if (Native.ready && intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
             Native.url(intent.getData().toString());
         }
-        if (started != null && intent != null) {
-            started.call("onIntent", intent);
-        }
     }
 
-    /** Hands every intent that brings the app forward to a closure, beginning with the one that started it. */
+    /** Hands every intent that brings the app forward to a closure, beginning with the last one that did. */
     void followIntents(Closure closure) {
         started = closure;
-        if (restored == null) {
-            closure.call("onIntent", getIntent());
+        if (arrived != null) {
+            closure.call("onIntent", arrived);
         }
     }
 
@@ -160,7 +167,11 @@ public class RustUIActivity extends NativeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        tellIntent(intent);
+        arrived = intent;
+        tellUrl(intent);
+        if (started != null) {
+            started.call("onIntent", intent);
+        }
     }
 
     @Override
@@ -172,12 +183,14 @@ public class RustUIActivity extends NativeActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        inFront = true;
         tellSettings();
         tellPhase(ACTIVE);
     }
 
     @Override
     protected void onPause() {
+        inFront = false;
         tellPhase(INACTIVE);
         super.onPause();
     }
@@ -196,10 +209,11 @@ public class RustUIActivity extends NativeActivity {
         }
     }
 
-    /** Shows another activity, and hands its result code and intent to a closure. */
-    void start(Intent intent, Closure done) {
-        waiting.put(++lastRequest, done);
-        startActivityForResult(intent, lastRequest);
+    /** Shows another activity, and hands its result code and intent to a closure. Returns the number of the request. */
+    int start(Intent intent, Closure done) {
+        startActivityForResult(intent, ++lastRequest);
+        waiting.put(lastRequest, done);
+        return lastRequest;
     }
 
     @Override
@@ -212,8 +226,18 @@ public class RustUIActivity extends NativeActivity {
         }
     }
 
+    /** Whether the user has been asked for a permission. Android only knows whether they agreed. */
+    boolean hasAskedFor(String permission) {
+        return getSharedPreferences(ASKED, MODE_PRIVATE).getBoolean(permission, false);
+    }
+
     /** Asks for permissions, and hands what the user said to a closure. */
     void ask(String[] permissions, Closure done) {
+        SharedPreferences.Editor asked = getSharedPreferences(ASKED, MODE_PRIVATE).edit();
+        for (String permission : permissions) {
+            asked.putBoolean(permission, true);
+        }
+        asked.apply();
         waiting.put(++lastRequest, done);
         requestPermissions(permissions, lastRequest);
     }

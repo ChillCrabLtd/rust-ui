@@ -24,7 +24,7 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug)]
 pub struct Camera;
 impl Camera {
-    /// Simulators have none.
+    /// Simulators of iPhones have none.
     pub fn is_available() -> bool {
         system::is_available()
     }
@@ -71,7 +71,7 @@ impl<V: View> CameraExt for V {}
 
 type Done = Box<dyn FnOnce(Option<Result<Vec<u8>, String>>)>;
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod system {
     use super::*;
     pub fn is_available() -> bool {
@@ -85,6 +85,74 @@ mod system {
     }
     pub fn show(done: Done) {
         done(Some(Err("The camera is not available on this platform yet".into())));
+    }
+}
+
+#[cfg(target_os = "android")]
+mod system {
+    use super::*;
+    use jni::objects::{JObject, JValue};
+    use jni::{Env, jni_sig, jni_str};
+    use rustui::android_kit::{OnMain, class, start_activity, text, with_activity};
+    use rustui::system::{android_permission_status, request_android_permissions};
+    use std::cell::Cell;
+    use std::path::PathBuf;
+    use std::sync::{Arc, OnceLock};
+
+    const PERMISSION: &str = "android.permission.CAMERA";
+    /// The class with the Java side of this.
+    const PHOTOGRAPHER: &str = "dev.rustui.camera.Photographer";
+
+    pub fn is_available() -> bool {
+        let has = with_activity(|env, activity| {
+            let class = class(env, PHOTOGRAPHER)?;
+            env.call_static_method(&class, jni_str!("hasCamera"), jni_sig!("(Landroid/content/Context;)Z"), &[JValue::Object(activity)])?.z()
+        });
+        has.unwrap_or(false)
+    }
+    pub fn status() -> PermissionStatus {
+        if is_available() { android_permission_status(PERMISSION) } else { PermissionStatus::Unavailable }
+    }
+    pub async fn request() -> PermissionStatus {
+        if is_available() { request_android_permissions(&[PERMISSION]).await } else { PermissionStatus::Unavailable }
+    }
+
+    /// Android does not show the camera to an app that declares the permission and
+    /// does not have it.
+    pub fn show(done: Done) {
+        if !is_available() {
+            return done(Some(Err("This device has no camera".into())));
+        }
+        Task::new(async move { if request().await.is_allowed() { take(done) } else { done(Some(Err("The app may not use the camera".into()))) } });
+    }
+    fn take(done: Done) {
+        const OK: i32 = -1;
+        let done = OnMain::new(Cell::new(Some(done)));
+        let film = Arc::new(OnceLock::<PathBuf>::new());
+        let exposed = film.clone();
+        start_activity(
+            move |env, activity| {
+                let class = class(env, PHOTOGRAPHER)?;
+                let file =
+                    env.call_static_method(&class, jni_str!("film"), jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"), &[JValue::Object(activity)])?;
+                let file = file.l()?;
+                let path = env.new_local_ref(&file)?;
+                let _ = film.set(text(env, path)?.into());
+                let signature = jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Landroid/content/Intent;");
+                env.call_static_method(&class, jni_str!("take"), signature, &[JValue::Object(activity), JValue::Object(&file)])?.l()
+            },
+            move |_: &mut Env, code, _: &JObject| {
+                let (done, film) = (done.clone(), exposed.get().cloned());
+                std::thread::spawn(move || {
+                    let photo = film.as_ref().filter(|_| code == OK).map(|film| std::fs::read(film).map_err(|e| e.to_string()));
+                    if let Some(folder) = film.as_ref().and_then(|film| film.parent()) {
+                        let _ = std::fs::remove_dir_all(folder);
+                    }
+                    done.take(move |done| done(photo));
+                });
+                Ok(())
+            },
+        );
     }
 }
 

@@ -12,12 +12,19 @@ categories = ["gui"]
 [dependencies]
 rustui.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.5"
+
 [target.'cfg(target_os = "ios")'.dependencies]
 block2 = "0.6.2"
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "objc2"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary", "NSError", "NSKeyValueObserving", "NSObject", "NSObjCRuntime", "NSString", "NSURL", "NSURLRequest", "NSValue"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "UIResponder", "UIView"] }
+
+# What `cargo rustui` puts into apps for Android that use this.
+[package.metadata.rustui]
+java = "java"
 
 [lints]
 workspace = true

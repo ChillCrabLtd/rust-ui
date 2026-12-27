@@ -60,7 +60,7 @@ fn image_file(number: usize, data: &[u8]) -> Option<PathBuf> {
         [b'R', b'I', b'F', b'F', ..] => "webp",
         _ => "jpg",
     };
-    let folder = super::data_directory()?.join("cache");
+    let folder = super::cache_directory()?;
     let path = folder.join(format!("Image {}.{ending}", number + 1));
     std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, data)).ok()?;
     Some(path)

@@ -38,8 +38,21 @@ use proc_macro::TokenStream;
 /// bound fields in order: `Counter("Apples", is_on.binding())`.
 ///
 /// On an `impl UIViewRepresentable for ..` or `impl UIViewControllerRepresentable
-/// for ..` it makes the struct a view that shows something of UIKit. On other
-/// systems the implementation is left out, and the view says that it is missing.
+/// for ..` it makes the struct a view that shows something of UIKit, and on an
+/// `impl AndroidViewRepresentable for ..` one that shows a view of Android. On
+/// other systems the implementation is left out, and the view says that it is
+/// missing. A struct with both needs a `cfg` before each, as only one of them can
+/// make it a view:
+///
+/// ```ignore
+/// #[cfg(target_os = "ios")]
+/// #[view]
+/// impl UIViewRepresentable for Stars { .. }
+///
+/// #[cfg(not(target_os = "ios"))]
+/// #[view]
+/// impl AndroidViewRepresentable for Stars { .. }
+/// ```
 #[proc_macro_attribute]
 pub fn view(attribute: TokenStream, item: TokenStream) -> TokenStream {
     or_as_it_was(view::expand(attribute.into(), item.clone().into()), item)

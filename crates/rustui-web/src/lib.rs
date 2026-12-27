@@ -9,16 +9,21 @@
 //! ```
 //!
 //! iOS only loads addresses with `https`, unless the app's `Cargo.toml` says
-//! otherwise under `[package.metadata.rustui.info_plist]`.
+//! otherwise under `[package.metadata.rustui.info_plist]`. Android never loads
+//! others.
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_os = "ios")]
 mod ios;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod other;
 
+#[cfg(target_os = "android")]
+use android as system;
 #[cfg(target_os = "ios")]
 use ios as system;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use other as system;
 
 use rustui::prelude::*;

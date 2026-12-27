@@ -5,7 +5,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 
 /** Runs a closure of Rust, as a Runnable or as any other interface. */
-final class Closure implements Runnable, InvocationHandler {
+public final class Closure implements Runnable, InvocationHandler {
     private final long pointer;
 
     Closure(long pointer) {
@@ -27,7 +27,8 @@ final class Closure implements Runnable, InvocationHandler {
         call("run");
     }
 
-    Object call(String name, Object... arguments) {
+    /** Calls it by hand, with the name that the closure gets and its arguments. */
+    public Object call(String name, Object... arguments) {
         return Native.call(pointer, name, arguments);
     }
 

@@ -22,7 +22,7 @@ pub fn caches_directory() -> PathBuf {
     made(match () {
         () if cfg!(target_os = "ios") => home().join("Library/Caches"),
         () if cfg!(target_os = "macos") => home().join("Library/Caches").join(program()),
-        () if cfg!(target_os = "android") => data().join("cache"),
+        () if cfg!(target_os = "android") => cache(),
         () => folder("XDG_CACHE_HOME", ".cache"),
     })
 }
@@ -47,6 +47,13 @@ fn program() -> String {
 fn data() -> PathBuf {
     #[cfg(target_os = "android")]
     return crate::shell::data_directory().unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(target_os = "android"))]
+    home()
+}
+/// The one that Android empties by itself.
+fn cache() -> PathBuf {
+    #[cfg(target_os = "android")]
+    return crate::shell::cache_directory().unwrap_or_else(std::env::temp_dir);
     #[cfg(not(target_os = "android"))]
     home()
 }

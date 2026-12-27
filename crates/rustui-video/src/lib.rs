@@ -7,13 +7,20 @@
 //! VideoPlayer(player: self.player.clone()).aspectRatio(16.0 / 9.0, contentMode: .fit)
 //! Button(if self.player.is_playing.get() { "Pause" } else { "Play" }) { self.player.toggle() }
 //! ```
+//!
+//! Films come as files, such as MP4, or as streams (HLS). Android's own player only
+//! knows streams whose parts are MPEG-2 transport streams (`.ts`).
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_os = "ios")]
 mod ios;
+#[cfg(target_os = "android")]
+use android as system;
 #[cfg(target_os = "ios")]
 use ios as system;
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use rustui::prelude::*;
 use rustui::state::StateObject;
 use rustui::view::Place;
@@ -86,7 +93,7 @@ impl IntoPlayer for StateObject<AVPlayer> {
 /// Shows a player with the system's controls.
 #[derive(Clone)]
 pub struct VideoPlayer {
-    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
     player: AVPlayer,
 }
 /// In `ui!`: `VideoPlayer(player: self.player.clone())`, or with the address of a film.
@@ -102,11 +109,11 @@ impl rustui::view::Labelled for VideoPlayer {
     type Labels = VideoPlayerLabels;
 }
 impl rustui::view::Dynamic for VideoPlayer {}
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[view]
 impl UIViewControllerRepresentable for VideoPlayer {}
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod system {
     //! Where there is no player yet.
     use rustui::state::Observed;

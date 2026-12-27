@@ -2700,6 +2700,7 @@ name = "rustui"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
+ "jni",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-ui-kit 0.3.2",
@@ -2714,6 +2715,7 @@ name = "rustui-authentication"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
+ "jni",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "rustui",
@@ -2724,6 +2726,7 @@ name = "rustui-camera"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
+ "jni",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-ui-kit 0.3.2",
@@ -2760,6 +2763,7 @@ dependencies = [
 name = "rustui-location"
 version = "0.1.0"
 dependencies = [
+ "jni",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "rustui",
@@ -2821,6 +2825,7 @@ dependencies = [
 name = "rustui-video"
 version = "0.1.0"
 dependencies = [
+ "jni",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-ui-kit 0.3.2",
@@ -2832,6 +2837,7 @@ name = "rustui-web"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
+ "jni",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
@@ -2957,6 +2963,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "showcase"
 version = "0.1.0"
 dependencies = [
+ "jni",
  "objc2 0.6.5",
  "objc2-ui-kit 0.3.2",
  "rustui",

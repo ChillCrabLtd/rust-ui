@@ -105,6 +105,7 @@ pub trait SystemExt: View {
     }
     /// Lets the user choose where to save something. In `ui!`:
     /// `.fileExporter(isPresented: $open, item: text, contentType: .plainText, defaultFilename: "Notes") { |file| .. }`.
+    /// On Android the action gets a copy, under the name that the user chose.
     fn file_exporter(
         self,
         is_presented: impl Into<Binding<bool>>,

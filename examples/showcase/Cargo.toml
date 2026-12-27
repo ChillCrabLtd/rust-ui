@@ -18,7 +18,10 @@ rustui-map.workspace = true
 rustui-video.workspace = true
 rustui-web.workspace = true
 
-# For a view of UIKit of its own, in src/system.rs.
+# For views of the system of its own, in src/system.rs.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.5"
+
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIColor", "UIControl", "UIPageControl", "UIResponder", "UIView"] }

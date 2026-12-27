@@ -7,7 +7,8 @@ use std::sync::Mutex;
 static MEMORY: Mutex<BTreeMap<(String, String), Vec<u8>>> = Mutex::new(BTreeMap::new());
 
 /// Keeps short secrets where other apps cannot read them, encrypted by the system.
-/// They stay when the app is deleted and installed again.
+/// On iOS they stay when the app is deleted and installed again. On Android they go
+/// with it, and are not part of backups.
 ///
 /// ```ignore
 /// Keychain::shared().set("token", &token)?;
@@ -81,7 +82,7 @@ impl Keychain {
     }
 }
 
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(not(any(target_vendor = "apple", target_os = "android")))]
 impl Keychain {
     fn keep(&self, _: &str, _: &[u8]) -> Result<(), String> {
         Err(super::missing("Keeping secrets is"))
@@ -91,6 +92,57 @@ impl Keychain {
     }
     fn forget(&self, _: &str) -> Result<(), String> {
         Err(super::missing("Keeping secrets is"))
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use super::{Keychain, KeychainAccessibility};
+    use crate::android_kit::{class, try_with_activity};
+    use jni::objects::{JByteArray, JObject, JValue};
+    use jni::{jni_sig, jni_str};
+
+    /// The class with the Java side of this.
+    const SECRETS: &str = "dev.rustui.system.Secrets";
+
+    impl Keychain {
+        pub(super) fn keep(&self, name: &str, secret: &[u8]) -> Result<(), String> {
+            let when = match self.accessible {
+                KeychainAccessibility::WhenUnlocked | KeychainAccessibility::WhenUnlockedThisDeviceOnly => 0,
+                KeychainAccessibility::AfterFirstUnlock => 1,
+                KeychainAccessibility::WhenPasscodeSetThisDeviceOnly => 2,
+            };
+            try_with_activity(|env, activity| {
+                let (class, service, name) = (class(env, SECRETS)?, env.new_string(&self.service)?, env.new_string(name)?);
+                let secret = JObject::from(env.byte_array_from_slice(secret)?);
+                let signature = jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;[BI)V");
+                let arguments = [JValue::Object(activity), JValue::Object(&service), JValue::Object(&name), JValue::Object(&secret), JValue::Int(when)];
+                env.call_static_method(&class, jni_str!("keep"), signature, &arguments)?;
+                Ok(())
+            })
+        }
+        pub(super) fn find(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+            try_with_activity(|env, activity| {
+                let (class, service, name) = (class(env, SECRETS)?, env.new_string(&self.service)?, env.new_string(name)?);
+                let signature = jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)[B");
+                let arguments = [JValue::Object(activity), JValue::Object(&service), JValue::Object(&name)];
+                let found = env.call_static_method(&class, jni_str!("find"), signature, &arguments)?.l()?;
+                if found.is_null() {
+                    return Ok(None);
+                }
+                let found = env.cast_local::<JByteArray>(found)?;
+                Ok(Some(env.convert_byte_array(&found)?))
+            })
+        }
+        pub(super) fn forget(&self, name: &str) -> Result<(), String> {
+            try_with_activity(|env, activity| {
+                let (class, service, name) = (class(env, SECRETS)?, env.new_string(&self.service)?, env.new_string(name)?);
+                let signature = jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V");
+                let arguments = [JValue::Object(activity), JValue::Object(&service), JValue::Object(&name)];
+                env.call_static_method(&class, jni_str!("forget"), signature, &arguments)?;
+                Ok(())
+            })
+        }
     }
 }
 

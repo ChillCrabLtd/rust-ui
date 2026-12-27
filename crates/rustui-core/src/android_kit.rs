@@ -14,7 +14,11 @@ use jni::objects::{JClass, JClassLoader, JIntArray, JObject, JObjectArray, JStri
 use jni::refs::Global;
 use jni::strings::JNIString;
 use jni::{Env, JavaVM, NativeMethod, jni_sig, jni_str, native_method};
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub use jni;
@@ -60,31 +64,36 @@ pub unsafe fn connect(vm: *mut std::ffi::c_void, activity: *mut std::ffi::c_void
 /// Calls Java from any thread, with the activity of the app. If that throws, the
 /// error is printed, and there is no result.
 pub fn with_activity<R>(f: impl FnOnce(&mut Env, &JObject) -> Result<R>) -> Option<R> {
-    let app = APP.get()?;
-    let result = app.vm.attach_current_thread(|env| -> Result<Option<R>> {
+    APP.get()?;
+    try_with_activity(f).inspect_err(|why| eprintln!("rustui: Java failed: {why}")).ok()
+}
+/// The same for those who tell the user what went wrong, in the words of the
+/// exception.
+pub fn try_with_activity<R>(f: impl FnOnce(&mut Env, &JObject) -> Result<R>) -> std::result::Result<R, String> {
+    let app = APP.get().ok_or("The app has no window")?;
+    let result = app.vm.attach_current_thread(|env| -> Result<std::result::Result<R, String>> {
         let result = f(env, app.activity.as_ref());
-        Ok(report(env, result))
+        Ok(result.map_err(|e| reason(env, &e)))
     });
-    result.ok().flatten()
+    result.unwrap_or_else(|e| Err(e.to_string()))
 }
 /// Prints what went wrong, and lets Java go on.
 fn report<R>(env: &mut Env, result: Result<R>) -> Option<R> {
-    let error = match result {
-        Ok(r) => return Some(r),
-        Err(e) => e,
-    };
-    match env.exception_occurred() {
-        Some(thrown) => {
-            env.exception_clear();
-            let words = describe(env, &thrown).unwrap_or_else(|_| error.to_string());
-            env.exception_clear();
-            eprintln!("rustui: Java failed: {words}");
-        }
-        None => eprintln!("rustui: Java failed: {error}"),
-    }
-    None
+    result.map_err(|e| eprintln!("rustui: Java failed: {}", reason(env, &e))).ok()
+}
+/// What was thrown, which Java forgets with this.
+fn reason(env: &mut Env, error: &jni::errors::Error) -> String {
+    let Some(thrown) = env.exception_occurred() else { return error.to_string() };
+    env.exception_clear();
+    let words = describe(env, &thrown).unwrap_or_else(|_| error.to_string());
+    env.exception_clear();
+    words
 }
 fn describe(env: &mut Env, thrown: &JThrowable) -> Result<String> {
+    let words = env.call_method(thrown, jni_str!("getLocalizedMessage"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+    if !words.is_null() {
+        return text(env, words);
+    }
     let words = env.call_method(thrown, jni_str!("toString"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
     text(env, words)
 }
@@ -108,6 +117,66 @@ pub fn on_ui_thread(f: impl FnOnce(&mut Env, &JObject) -> Result<()> + Send + 's
 /// Runs something on the main thread of the app, where its state lives, soon.
 pub fn on_main_thread(f: impl FnOnce() + Send + 'static) {
     crate::task::run_on_main(f);
+}
+/// Something that belongs to the main thread, such as state, for closures that run
+/// on another one: they can carry it, and have the main thread do something with it.
+///
+/// ```ignore
+/// let place = OnMain::new(self.place.clone());
+/// let listener = implement(env, "..", move |env, _, arguments| {
+///     let new = read(env, &arguments[0])?;
+///     place.with(move |place| place.set(new));
+///     Ok(JObject::null())
+/// })?;
+/// ```
+pub struct OnMain<T: 'static>(Arc<Kept>, std::marker::PhantomData<fn(T)>);
+/// The number of a value, which is dropped on the main thread after the last copy.
+struct Kept(u64);
+thread_local! {
+    static KEPT: RefCell<HashMap<u64, Rc<dyn Any>>> = RefCell::default();
+}
+impl<T> OnMain<T> {
+    /// Call it from the main thread.
+    pub fn new(value: T) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        KEPT.with_borrow_mut(|k| k.insert(id, Rc::new(value)));
+        OnMain(Arc::new(Kept(id)), std::marker::PhantomData)
+    }
+    /// Has the main thread do something with the value, soon.
+    pub fn with(&self, f: impl FnOnce(&T) + Send + 'static) {
+        let kept = self.0.clone();
+        on_main_thread(move || {
+            let value = KEPT.with_borrow(|k| k.get(&kept.0).cloned());
+            if let Some(value) = value.as_deref().and_then(<dyn Any>::downcast_ref) {
+                f(value);
+            }
+        });
+    }
+}
+impl<T> OnMain<Cell<Option<T>>> {
+    /// Hands the value to `f` the first time, for closures that run once.
+    pub fn take(&self, f: impl FnOnce(T) + Send + 'static) {
+        self.with(|value| {
+            if let Some(value) = value.take() {
+                f(value);
+            }
+        });
+    }
+}
+impl<T> Clone for OnMain<T> {
+    fn clone(&self) -> Self {
+        OnMain(self.0.clone(), std::marker::PhantomData)
+    }
+}
+impl Drop for Kept {
+    fn drop(&mut self) {
+        let id = self.0;
+        on_main_thread(move || {
+            let gone = KEPT.with_borrow_mut(|k| k.remove(&id));
+            drop(gone);
+        });
+    }
 }
 /// A class of the app or of Android, such as `"dev.rustui.Screen"`.
 pub fn class<'l>(env: &mut Env<'l>, name: &str) -> Result<JClass<'l>> {
@@ -134,6 +203,17 @@ pub fn strings<'l>(env: &mut Env<'l>, all: &[impl AsRef<str>]) -> Result<JObject
         env.delete_local_ref(one);
     }
     Ok(array)
+}
+/// The texts in a `String[]`. Those that are null are empty.
+pub fn read_strings(env: &mut Env, array: &JObject) -> Result<Vec<String>> {
+    let array = env.new_local_ref(array)?;
+    let array = env.cast_local::<JObjectArray<JString>>(array)?;
+    let mut all = Vec::new();
+    for i in 0..array.len(env)? {
+        let one = array.get_element(env, i)?;
+        all.push(text(env, one.into())?);
+    }
+    Ok(all)
 }
 /// Android's version, such as 36.
 pub fn api_level() -> i32 {
@@ -229,12 +309,14 @@ pub fn truth(env: &mut Env, object: &JObject) -> Result<bool> {
 /// Shows another activity. `make` returns the intent for it, on the UI thread;
 /// `done` gets the result code, which is -1 if all went well, and the intent with
 /// the result, which may be null. If the intent cannot be made or nothing on the
-/// device can handle it, `done` gets 0.
+/// device can handle it, `done` gets 0. What this returns can close the activity.
 pub fn start_activity(
     make: impl for<'l> FnOnce(&mut Env<'l>, &JObject) -> Result<JObject<'l>> + Send + 'static,
     done: impl Fn(&mut Env, i32, &JObject) -> Result<()> + Send + Sync + 'static,
-) {
+) -> StartedActivity {
     let done = Arc::new(done);
+    let started = StartedActivity(Arc::new(AtomicI32::new(0)));
+    let request = started.0.clone();
     on_ui_thread(move |env, activity| {
         let after = done.clone();
         let result = make(env, activity).and_then(|intent| {
@@ -243,8 +325,9 @@ pub fn start_activity(
                 after(env, code, &arguments[1])?;
                 Ok(JObject::null())
             })?;
-            let signature = jni_sig!("(Landroid/content/Intent;Ldev/rustui/Closure;)V");
-            env.call_method(activity, jni_str!("start"), signature, &[JValue::Object(&intent), JValue::Object(&done)])?;
+            let signature = jni_sig!("(Landroid/content/Intent;Ldev/rustui/Closure;)I");
+            let number = env.call_method(activity, jni_str!("start"), signature, &[JValue::Object(&intent), JValue::Object(&done)])?.i()?;
+            request.store(number, Ordering::Relaxed);
             Ok(())
         });
         if report(env, result).is_none() {
@@ -252,6 +335,20 @@ pub fn start_activity(
         }
         Ok(())
     });
+    started
+}
+/// An activity that [`start_activity`] shows.
+#[derive(Clone, Debug)]
+pub struct StartedActivity(Arc<AtomicI32>);
+impl StartedActivity {
+    /// Closes it, soon, if the user has not. Whoever waits for its result gets 0.
+    pub fn close(&self) {
+        let request = self.0.clone();
+        on_ui_thread(move |env, activity| {
+            env.call_method(activity, jni_str!("finishActivity"), jni_sig!("(I)V"), &[JValue::Int(request.load(Ordering::Relaxed))])?;
+            Ok(())
+        });
+    }
 }
 
 /// Whether the app has a permission, such as `"android.permission.CAMERA"`.
@@ -261,6 +358,14 @@ pub fn has_permission(permission: &str) -> bool {
         env.call_method(activity, jni_str!("checkSelfPermission"), jni_sig!("(Ljava/lang/String;)I"), &[JValue::Object(&name)])?.i()
     });
     granted == Some(0)
+}
+/// Whether the user has been asked for a permission before.
+pub fn has_asked_for(permission: &str) -> bool {
+    let asked = with_activity(|env, activity| {
+        let name = env.new_string(permission)?;
+        env.call_method(activity, jni_str!("hasAskedFor"), jni_sig!("(Ljava/lang/String;)Z"), &[JValue::Object(&name)])?.z()
+    });
+    asked == Some(true)
 }
 /// Asks the user for permissions, and returns for each whether the app has it now.
 /// The app has to declare them: see `permissions` in its `Cargo.toml`.
@@ -304,6 +409,27 @@ pub fn name(name: &str) -> JNIString {
 #[derive(Clone, Default)]
 pub struct AndroidView(Arc<Mutex<Option<Global<JObject<'static>>>>>);
 impl AndroidView {
+    /// Has the UI thread make a view that lives on its own, soon. A struct that
+    /// shows it returns [`shared`](Self::shared) from `make_android_view`.
+    pub fn new(make: MakeView) -> Self {
+        let view = AndroidView::default();
+        let made = view.clone();
+        on_ui_thread(move |env, activity| {
+            let new = make(env, activity)?;
+            let new = env.new_global_ref(&new)?;
+            *made.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(new);
+            Ok(())
+        });
+        view
+    }
+    /// What makes nothing new, and shows this view.
+    pub fn shared(&self) -> MakeView {
+        let this = self.clone();
+        Box::new(move |env, _| {
+            let view = this.0.lock().unwrap_or_else(|e| e.into_inner());
+            env.new_local_ref(view.as_ref().ok_or(jni::errors::Error::NullPtr("the view"))?)
+        })
+    }
     /// Changes the view, soon.
     pub fn update(&self, f: impl FnOnce(&mut Env, &JObject) -> Result<()> + Send + 'static) {
         let this = self.clone();
@@ -347,7 +473,10 @@ impl<C> Context<C> {
 pub type MakeView = Box<dyn for<'l> FnOnce(&mut Env<'l>, &JObject) -> Result<JObject<'l>> + Send>;
 
 /// An `android.view.View` as a view of RustUI, like `UIViewRepresentable` on iOS.
-/// Put `#[view]` on the implementation too:
+/// Put `#[view]` on the implementation too, which has other platforms say that the
+/// view is missing there. If the struct has a view of UIKit as well, put
+/// `#[cfg(target_os = "ios")]` before that one and `#[cfg(not(target_os = "ios"))]`
+/// before this:
 ///
 /// ```ignore
 /// #[view]
@@ -410,14 +539,7 @@ impl<V: AndroidViewRepresentable> NativeView for OfView<V> {
     type Handle = Handle<V::Coordinator>;
     fn make(&self, env: &NativeEnv) -> Self::Handle {
         let context = Context { coordinator: Rc::new(self.0.make_coordinator()), env: env.clone() };
-        let (make, view) = (self.0.make_android_view(&context), AndroidView::default());
-        let made = view.clone();
-        on_ui_thread(move |env, activity| {
-            let new = make(env, activity)?;
-            let new = env.new_global_ref(&new)?;
-            *made.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(new);
-            Ok(())
-        });
+        let view = AndroidView::new(self.0.make_android_view(&context));
         Handle { view, coordinator: context.coordinator }
     }
     fn update(&self, handle: &Self::Handle, env: &NativeEnv) {

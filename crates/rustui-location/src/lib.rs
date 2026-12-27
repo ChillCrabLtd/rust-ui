@@ -15,7 +15,8 @@
 
 use rustui::prelude::*;
 
-/// Leave to know where the device is while the app is in use.
+/// Leave to know where the device is while the app is in use. On Android the user
+/// can allow only a rough place, which is `PermissionStatus::Limited`.
 #[derive(Clone, Copy, Debug)]
 pub struct Location;
 impl Permission for Location {
@@ -75,7 +76,7 @@ impl Default for LocationUpdates {
     }
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod system {
     use super::*;
     use rustui::state::Observed;
@@ -99,6 +100,126 @@ mod system {
     }
     pub async fn current_location() -> Result<LocationReading, String> {
         Err(MISSING.into())
+    }
+}
+
+#[cfg(target_os = "android")]
+mod system {
+    use super::*;
+    use jni::Env;
+    use jni::objects::{JDoubleArray, JObject, JValue};
+    use jni::refs::Global;
+    use jni::strings::JNIStr;
+    use jni::{jni_sig, jni_str};
+    use rustui::android_kit::{OnMain, class, closure, has_permission, text, with_activity};
+    use rustui::state::Observed;
+    use rustui::system::{android_permission_status, request_android_permissions};
+    use std::cell::OnceCell;
+
+    const EXACT: &str = "android.permission.ACCESS_FINE_LOCATION";
+    const ROUGH: &str = "android.permission.ACCESS_COARSE_LOCATION";
+
+    pub fn status() -> PermissionStatus {
+        match android_permission_status(EXACT) {
+            PermissionStatus::Denied | PermissionStatus::NotDetermined if has_permission(ROUGH) => PermissionStatus::Limited,
+            other => other,
+        }
+    }
+    pub async fn request() -> PermissionStatus {
+        if !status().is_allowed() {
+            request_android_permissions(&[EXACT, ROUGH]).await;
+        }
+        status()
+    }
+
+    /// Looks for the device until it is dropped.
+    struct Search(Global<JObject<'static>>);
+    impl Search {
+        /// `start` is the method of `Places` that begins.
+        fn new(start: &'static JNIStr, hear: impl Fn(Result<LocationReading, String>) + Send + Sync + 'static) -> Option<Self> {
+            with_activity(|env, activity| {
+                let hear = closure(env, move |env, method, arguments| {
+                    hear(if method == "found" { Ok(read(env, &arguments[0])?) } else { Err(words(env, &arguments[0])?) });
+                    Ok(JObject::null())
+                })?;
+                let class = class(env, "dev.rustui.location.Places")?;
+                let signature = jni_sig!("(Landroid/content/Context;Ldev/rustui/Closure;)Ljava/lang/Runnable;");
+                let stop = env.call_static_method(&class, start, signature, &[JValue::Object(activity), JValue::Object(&hear)])?.l()?;
+                Ok(Search(env.new_global_ref(&stop)?))
+            })
+        }
+    }
+    impl Drop for Search {
+        fn drop(&mut self) {
+            with_activity(|env, _| {
+                env.call_method(&self.0, jni_str!("run"), jni_sig!("()V"), &[])?;
+                Ok(())
+            });
+        }
+    }
+    fn words(env: &mut Env, object: &JObject) -> jni::errors::Result<String> {
+        let object = env.new_local_ref(object)?;
+        text(env, object)
+    }
+    /// The six numbers that `Places` tells, of which those that are not known are
+    /// not numbers.
+    fn read(env: &mut Env, numbers: &JObject) -> jni::errors::Result<LocationReading> {
+        let numbers = env.new_local_ref(numbers)?;
+        let numbers = env.cast_local::<JDoubleArray>(numbers)?;
+        let mut six = [0.0; 6];
+        numbers.get_region(env, 0, &mut six)?;
+        let [latitude, longitude, horizontal_accuracy, altitude, speed, course] = six;
+        let known = |v: f64| Some(v).filter(|v| !v.is_nan());
+        Ok(LocationReading {
+            coordinate: Coordinate(latitude, longitude),
+            horizontal_accuracy,
+            altitude: known(altitude),
+            speed: known(speed),
+            course: known(course),
+        })
+    }
+
+    const REFUSED: &str = "The app may not know where this device is";
+    pub async fn current_location() -> Result<LocationReading, String> {
+        if !status().is_allowed() {
+            return Err(REFUSED.into());
+        }
+        let mut search = None;
+        let result = with_checked_continuation(|done| {
+            let failed = done.clone();
+            search = Search::new(jni_str!("once"), move |news| done.resume(news));
+            if search.is_none() {
+                failed.resume(Err("The place could not be found".into()));
+            }
+        });
+        let result = result.await;
+        drop(search);
+        result
+    }
+
+    pub struct Updates(OnceCell<Search>);
+    impl Updates {
+        pub fn new() -> Self {
+            Updates(OnceCell::new())
+        }
+        pub fn start(&self, location: &Observed<Option<LocationReading>>, error: &Observed<Option<String>>) {
+            if !status().is_allowed() {
+                return error.set(Some(REFUSED.into()));
+            }
+            let fields = OnMain::new((location.clone(), error.clone()));
+            let search = Search::new(jni_str!("follow"), move |news| {
+                fields.with(move |(location, error)| match news {
+                    Ok(place) => {
+                        location.set(Some(place));
+                        error.set(None);
+                    }
+                    Err(why) => error.set(Some(why)),
+                });
+            });
+            if let Some(search) = search {
+                let _ = self.0.set(search);
+            }
+        }
     }
 }
 

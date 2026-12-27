@@ -2,10 +2,10 @@
 
 use crate::app_resources::*;
 use rustui::prelude::*;
-use rustui::system::{caches_directory, documents_directory};
+use rustui::system::{caches_directory, documents_directory, open_settings};
 use rustui_authentication::{LocalAuthentication, authenticate, biometry_type};
 use rustui_camera::CameraExt;
-use rustui_location::{Location, current_location};
+use rustui_location::{Location, LocationReading, LocationUpdates, current_location};
 use rustui_map::{Map, MapCameraPosition, MapRegion, MapStyle, Marker};
 use rustui_video::{AVPlayer, VideoPlayer};
 use rustui_web::{WebPage, WebView};
@@ -101,6 +101,8 @@ struct Places {
     from_above: bool,
     #[state(None)]
     here: Option<Coordinate>,
+    #[state(false)]
+    following: bool,
     #[state(None)]
     message: Option<LocalizedStringResource>,
 }
@@ -124,6 +126,8 @@ impl View for Places {
                         VStack(spacing: 12) { self.clone().buttons() }
                     }
                     Toggle("Seen from above", isOn: $from_above).frame(maxWidth: 260)
+                    Toggle("Follow me", isOn: $following).frame(maxWidth: 260)
+                    if self.following.get() { Following() }
                 }
                 .padding(16)
                 .glassEffect(in: .rect(cornerRadius: 28))
@@ -149,6 +153,8 @@ impl Places {
                         }
                         match current_location().await {
                             Ok(place) => {
+                                let Coordinate { latitude, longitude } = place.coordinate;
+                                message.set(Some(format!("You are at {latitude:.4}, {longitude:.4}").into()));
                                 here.set(Some(place.coordinate));
                                 position.set(MapCameraPosition::Region(MapRegion::around(place.coordinate, 2000.0)));
                             }
@@ -163,8 +169,26 @@ impl Places {
     }
 }
 
+/// Where the device is, for as long as this is on the screen.
+#[view]
+struct Following {
+    #[state_object]
+    updates: LocationUpdates,
+}
+
+impl View for Following {
+    fn body(self) -> impl View {
+        let words = match (self.updates.location.get(), self.updates.error.get()) {
+            (_, Some(why)) => why.into(),
+            (Some(LocationReading { coordinate: Coordinate { latitude, longitude }, .. }), _) => format!("{latitude:.5}, {longitude:.5}").into(),
+            _ => LocalizedStringResource("Looking for you"),
+        };
+        ui! { Text(words).font(.footnote).monospacedDigit() }
+    }
+}
+
 /// A film that Apple has online for tests.
-const FILM: &str = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8";
+const FILM: &str = "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8";
 
 #[view]
 struct Film {
@@ -284,7 +308,10 @@ impl View for Photos {
                 start(async move {
                     if let Some(item) = chosen {
                         match item.load_image().await {
-                            Ok(image) => photo.set(Some(image)),
+                            Ok(image) => {
+                                photo.set(Some(image));
+                                message.set(None);
+                            }
                             Err(why) => message.set(Some(why.into())),
                         }
                     }
@@ -355,6 +382,8 @@ struct Notices {
     link: String,
     #[state(false)]
     in_front: bool,
+    #[state(Vec::new())]
+    to_come: Vec<String>,
     #[environment]
     locale: Locale,
 }
@@ -386,6 +415,19 @@ impl View for Notices {
                             }
                         });
                     }
+                    Button("Every morning at nine") {
+                        let (status, to_come, locale) = (self.status, self.to_come, self.locale);
+                        start(async move {
+                            let center = UserNotificationCenter::current();
+                            let morning = NotificationContent(LocalizedStringResource("Good morning").resolve(&locale));
+                            let nine = DateComponents { hour: Some(9), ..DateComponents::default() };
+                            if let Err(why) = center.add(NotificationRequest("morning", morning, NotificationTrigger::date_matching(nine, true))).await {
+                                status.set(why);
+                            }
+                            to_come.set(center.pending_requests().await);
+                        });
+                    }
+                    if !self.to_come.with(Vec::is_empty) { LabeledContent("Still to come", value: self.to_come.get().join(", ")) }
                     Button("Let a server notify you") {
                         let status = self.status;
                         start(async move {
@@ -397,7 +439,9 @@ impl View for Notices {
                         UserNotificationCenter::current().remove_all_pending_requests();
                         UserNotificationCenter::current().remove_all_delivered();
                         UserNotificationCenter::current().set_badge_count(0);
+                        self.to_come = Vec::new();
                     }
+                    Button("Open the settings of this app") { open_settings() }
                 }
                 Section("What you did with it") {
                     if self.answer.with(String::is_empty) { Text("Nothing yet") } else { Text(self.answer.get()) }
@@ -415,6 +459,9 @@ impl View for Notices {
     }
 }
 
+const KEPT: &str =
+    if cfg!(target_os = "android") { "Its key never leaves the hardware of this device." } else { "It is still there when the app is installed again." };
+
 #[view]
 struct Secrets {
     #[state(String::new())]
@@ -429,7 +476,7 @@ impl View for Secrets {
     fn body(self) -> impl View {
         ui! {
             Form {
-                Section("In the keychain", footer: "It is still there when the app is installed again.") {
+                Section("In the keychain", footer: KEPT) {
                     SecureField("A secret", text: $secret)
                     Button("Keep it") { self.message = Some(Keychain::shared().set("secret", &self.secret.get()).map_or_else(Into::into, |()| "Kept".into())) }
                     Button("Read it") {
@@ -499,7 +546,8 @@ impl View for Network {
     }
 }
 
-/// UIKit's dots for pages, which tell their coordinator when they are tapped.
+/// The dots of UIKit, which tell their coordinator when they are tapped, or the
+/// stars of Android, which call a closure.
 #[view]
 struct PageControl {
     count: usize,
@@ -507,10 +555,49 @@ struct PageControl {
     current: usize,
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl View for PageControl {
     fn body(self) -> impl View {
         ui! { Stepper("Page", value: self.current, in: 0..=self.count - 1) }
+    }
+}
+#[cfg(target_os = "android")]
+mod stars {
+    use super::PageControl;
+    use jni::objects::{JObject, JValue};
+    use jni::{jni_sig, jni_str};
+    use rustui::android_kit::{AndroidView, AndroidViewRepresentable, Context, MakeView, OnMain, class, implement, number, truth};
+    use rustui::prelude::*;
+
+    #[view]
+    impl AndroidViewRepresentable for PageControl {
+        fn make_android_view(&self, _: &Context<()>) -> MakeView {
+            let (count, current) = (self.count as i32, OnMain::new(self.current.clone()));
+            Box::new(move |env, activity| {
+                let class = class(env, "android.widget.RatingBar")?;
+                let stars = env.new_object(&class, jni_sig!("(Landroid/content/Context;)V"), &[JValue::Object(activity)])?;
+                env.call_method(&stars, jni_str!("setNumStars"), jni_sig!("(I)V"), &[JValue::Int(count)])?;
+                env.call_method(&stars, jni_str!("setStepSize"), jni_sig!("(F)V"), &[JValue::Float(1.0)])?;
+                let changed = implement(env, "android.widget.RatingBar$OnRatingBarChangeListener", move |env, _, arguments| {
+                    let (rating, by_user) = (number(env, &arguments[1])?, truth(env, &arguments[2])?);
+                    if by_user {
+                        current.with(move |current| current.set((rating as usize).saturating_sub(1)));
+                    }
+                    Ok(JObject::null())
+                })?;
+                let signature = jni_sig!("(Landroid/widget/RatingBar$OnRatingBarChangeListener;)V");
+                env.call_method(&stars, jni_str!("setOnRatingBarChangeListener"), signature, &[JValue::Object(&changed)])?;
+                Ok(stars)
+            })
+        }
+        fn update_android_view(&self, stars: &AndroidView, _: &Context<()>) {
+            let rating = self.current.get() as f32 + 1.0;
+            stars.update(move |env, stars| env.call_method(stars, jni_str!("setRating"), jni_sig!("(F)V"), &[JValue::Float(rating)]).map(drop));
+        }
+        fn size_that_fits(&self, _: Proposal, _: &Context<()>) -> Option<Size> {
+            const STAR: f64 = 48.0;
+            Some(Size::new(STAR * self.count as f64, 57.0))
+        }
     }
 }
 #[cfg(target_os = "ios")]

@@ -12,6 +12,9 @@ categories = ["gui"]
 [dependencies]
 rustui.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.5"
+
 [target.'cfg(target_os = "ios")'.dependencies]
 block2 = "0.6.2"
 objc2 = "0.6"
@@ -20,6 +23,7 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std",
 
 # What an app that uses this asks of the system. Gathered by `cargo rustui`.
 [package.metadata.rustui]
+java = "java"
 usage_descriptions = ["NSCameraUsageDescription"]
 permissions = ["android.permission.CAMERA"]
 

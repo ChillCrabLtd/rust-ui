@@ -40,13 +40,49 @@ impl NetworkMonitor {
                 if crate::platform::is_live() {
                     #[cfg(target_vendor = "apple")]
                     apple::follow(&monitor);
-                    #[cfg(not(target_vendor = "apple"))]
+                    #[cfg(target_os = "android")]
+                    android::follow(&monitor);
+                    #[cfg(not(any(target_vendor = "apple", target_os = "android")))]
                     super::missing("The state of the network is");
                 }
                 monitor
             })
             .clone()
         })
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use super::{NetworkInterface, NetworkMonitor};
+    use crate::android_kit::{OnMain, class, closure, number, truth, with_activity};
+    use jni::objects::{JObject, JValue};
+    use jni::{jni_sig, jni_str};
+
+    pub fn follow(monitor: &NetworkMonitor) {
+        let monitor = OnMain::new(monitor.clone());
+        with_activity(|env, activity| {
+            let changed = closure(env, move |env, _, arguments| {
+                let (online, kind) = (truth(env, &arguments[0])?, number(env, &arguments[1])? as i32);
+                let (expensive, constrained) = (truth(env, &arguments[2])?, truth(env, &arguments[3])?);
+                monitor.with(move |monitor| {
+                    monitor.is_connected.set(online);
+                    monitor.interface.set(match kind {
+                        1 => NetworkInterface::Wifi,
+                        2 => NetworkInterface::Cellular,
+                        3 => NetworkInterface::Wired,
+                        _ => NetworkInterface::Other,
+                    });
+                    monitor.is_expensive.set(expensive);
+                    monitor.is_constrained.set(constrained);
+                });
+                Ok(JObject::null())
+            })?;
+            let class = class(env, "dev.rustui.system.Network")?;
+            let signature = jni_sig!("(Landroid/content/Context;Ldev/rustui/Closure;)V");
+            env.call_static_method(&class, jni_str!("follow"), signature, &[JValue::Object(activity), JValue::Object(&changed)])?;
+            Ok(())
+        });
     }
 }
 

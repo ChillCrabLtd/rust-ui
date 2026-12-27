@@ -22,7 +22,7 @@ public final class SharedFiles extends ContentProvider {
     }
 
     /** Copies a file to where other apps can be given it. */
-    static Uri address(Context context, File file) {
+    public static Uri address(Context context, File file) {
         File own = new File(folder(context), Long.toString(System.nanoTime(), 36));
         try {
             Files.createDirectories(own.toPath());
@@ -35,7 +35,7 @@ public final class SharedFiles extends ContentProvider {
     }
 
     /** An empty file that another app, such as the camera, can write to. */
-    static File empty(Context context, String name) throws IOException {
+    public static File empty(Context context, String name) throws IOException {
         File own = new File(folder(context), Long.toString(System.nanoTime(), 36));
         Files.createDirectories(own.toPath());
         File file = new File(own, name);
@@ -43,12 +43,14 @@ public final class SharedFiles extends ContentProvider {
         return file;
     }
 
-    static Uri addressOf(Context context, File file) {
+    /** The address of a file that {@link #empty} made. */
+    public static Uri addressOf(Context context, File file) {
         return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".shared").appendPath(file.getParentFile().getName())
                 .appendPath(file.getName()).build();
     }
 
-    static String type(String name) {
+    /** The kind of a file by its name, such as {@code image/png}. */
+    public static String type(String name) {
         int dot = name.lastIndexOf('.');
         String type = dot < 0 ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase());
         return type == null ? "application/octet-stream" : type;

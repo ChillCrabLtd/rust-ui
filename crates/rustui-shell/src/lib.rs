@@ -52,7 +52,7 @@ use winit::window::{Theme, Window, WindowId};
 pub use winit::platform::android::activity::AndroidApp;
 
 #[cfg(target_os = "android")]
-pub use android::data_directory;
+pub use android::{cache_directory, data_directory};
 #[cfg(target_os = "ios")]
 pub use ios::take_launch_notification;
 

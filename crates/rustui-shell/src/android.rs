@@ -4,6 +4,7 @@
 pub mod accessibility;
 pub mod input;
 pub mod native;
+pub mod opengl;
 mod services;
 
 use jni::errors::Result;
@@ -12,14 +13,14 @@ use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{Env, NativeMethod, jni_sig, jni_str, native_method};
 use rustui_core::ScenePhase;
 use rustui_core::accessibility::AccessibilitySettings;
-use rustui_core::android_kit::{class, on_ui_thread, with_activity};
+use rustui_core::android_kit::{class, on_ui_thread, text, with_activity};
 use rustui_core::editing::EditCommand;
 use rustui_core::resource::Locale;
 use rustui_core::style::{ColorScheme, DynamicTypeSize};
 use rustui_core::task;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use winit::platform::android::activity::AndroidApp;
 
 /// Something that happened, with places in pixels.
@@ -133,6 +134,17 @@ pub fn prepare(app: &AndroidApp) {
     crate::files::connect_android(folder.clone(), &scene, |text| *lock(&SCENE) = text);
     FOLDER.set(folder);
     services::connect();
+}
+/// Where Android wants what can be made again. It empties this when space is short.
+pub fn cache_directory() -> Option<std::path::PathBuf> {
+    static FOLDER: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let find = || {
+        with_activity(|env, activity| {
+            let folder = env.call_method(activity, jni_str!("getCacheDir"), jni_sig!("()Ljava/io/File;"), &[])?.l()?;
+            Ok(text(env, folder)?.into())
+        })
+    };
+    FOLDER.get_or_init(find).clone()
 }
 /// The app's own folder on the device.
 pub fn data_directory() -> Option<std::path::PathBuf> {

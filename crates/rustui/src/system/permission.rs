@@ -41,7 +41,7 @@ impl PermissionStatus {
 /// ```
 ///
 /// Ask when the user does something that needs it. iOS asks them once; after that
-/// `request` returns what they said.
+/// `request` returns what they said. Android asks a second time if they said no.
 #[allow(async_fn_in_trait)]
 pub trait Permission {
     /// What the user has said so far. This never asks them.
@@ -50,9 +50,31 @@ pub trait Permission {
     async fn request(&self) -> PermissionStatus;
 }
 
+/// What the user has said about a permission of Android, such as
+/// `"android.permission.CAMERA"`, for crates with a [`Permission`] of their own.
+#[cfg(target_os = "android")]
+pub fn android_permission_status(permission: &str) -> PermissionStatus {
+    match () {
+        () if crate::android_kit::has_permission(permission) => PermissionStatus::Authorized,
+        () if crate::android_kit::has_asked_for(permission) => PermissionStatus::Denied,
+        () => PermissionStatus::NotDetermined,
+    }
+}
+/// Asks for permissions of Android, unless the app has the first of them, which is
+/// the one that the result is about. The app has to declare them: see
+/// `permissions` in its `Cargo.toml`.
+#[cfg(target_os = "android")]
+pub async fn request_android_permissions(permissions: &[&str]) -> PermissionStatus {
+    let Some(first) = permissions.first() else { return PermissionStatus::Unavailable };
+    if !crate::android_kit::has_permission(first) {
+        crate::android_kit::request_permissions(permissions).await;
+    }
+    android_permission_status(first)
+}
+
 /// Opens the page of the system's settings that is about this app.
 pub fn open_settings() {
-    if cfg!(target_os = "ios") {
+    if cfg!(any(target_os = "ios", target_os = "android")) {
         crate::views::OpenUrlAction::default().call("app-settings:");
     } else {
         super::missing("Opening the settings of an app is");
