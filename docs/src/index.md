@@ -46,7 +46,7 @@ Begin with [Start](guide/start.md). The others stand on their own.
 | [Resources and languages](guide/resources.md) | Pictures, colours, icons, fonts, translations |
 | [Animation and gestures](guide/animation.md) | Springs, transitions, dragging, pinching |
 | [Network and storage](guide/network.md) | Requests, tasks, pictures, files, settings, secrets |
-| [Calling iOS from Rust](native.md) | Views and functions of the system |
+| [Calling iOS and Android](native.md) | Views and functions of the systems |
 | [Testing](guide/testing.md) | Using an app in a test, comparing pictures |
 | [Shipping](guide/shipping.md) | Name, icon, permissions, builds |
 

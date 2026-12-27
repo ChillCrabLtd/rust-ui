@@ -308,8 +308,10 @@ impl App {
         let time = self.time();
         let shared = self.host.clone();
         let mut host = shared.borrow_mut();
-        let (scene, next) = host.frame(time);
-        self.next = next;
+        self.next = host.frame(time).1;
+        #[cfg(target_os = "android")]
+        android::accessibility::outline(&mut host);
+        let scene = host.scene();
         let built = Instant::now();
         #[cfg(target_os = "ios")]
         if let Some(window) = &self.window {
@@ -594,8 +596,13 @@ impl ApplicationHandler for App {
 
     fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
         #[cfg(target_os = "android")]
-        for event in android::take_events() {
-            guard(|| self.android(event));
+        {
+            for event in android::take_events() {
+                guard(|| self.android(event));
+            }
+            if let Some(window) = self.window.as_ref().filter(|_| android::frames::has_started()) {
+                window.request_redraw();
+            }
         }
     }
 
@@ -691,7 +698,12 @@ impl App {
                 let (at, time) = (points(at), time - age);
                 match phase {
                     Touch::Down => host.touch_down(finger, at, time),
-                    Touch::Move => host.touch_move(finger, at, time),
+                    Touch::Move => {
+                        host.touch_move(finger, at, time);
+                        if host.is_dragging(finger) {
+                            android::native::steal();
+                        }
+                    }
                     Touch::Up => host.touch_up(finger, at, time),
                     Touch::Cancel => host.touch_cancel(finger),
                 }
@@ -719,13 +731,18 @@ impl App {
                 }
             }
             Event::Url(url) => rustui_core::platform::deliver_url(url),
+            Event::PreviewBack(progress) => host.preview_back(progress, time),
             Event::Back => _ = host.go_back(time),
             Event::Changed => {
                 drop(host);
                 self.update_languages();
                 self.next = NextFrame::Now;
             }
-            Event::Perform { node, action, argument } => android::accessibility::perform(&mut host, node, action, argument, time),
+            Event::Perform { node, action, argument } => {
+                android::accessibility::perform(&mut host, node, action, argument, time);
+                drop(host);
+                self.next = NextFrame::Now;
+            }
             Event::Write(node, text) => android::accessibility::write(&mut host, node, &text),
             Event::Choose { touch, at } => android::native::decide(touch, host.native_at(points(at)).is_some()),
         }
@@ -737,7 +754,8 @@ impl App {
             return event_loop.set_control_flow(ControlFlow::Wait);
         };
         let now = Instant::now();
-        let earliest = self.last_frame.map_or(now, |t| t + self.frame_interval());
+        let interval = if cfg!(target_os = "android") { Duration::ZERO } else { self.frame_interval() };
+        let earliest = self.last_frame.map_or(now, |t| t + interval);
         let due = match self.next {
             _ if self.host.borrow_mut().needs_frame() => earliest,
             NextFrame::Now => earliest,
@@ -745,12 +763,20 @@ impl App {
             NextFrame::Idle => return event_loop.set_control_flow(ControlFlow::Wait),
         };
         if due <= now {
-            window.request_redraw();
+            request_frame(&window);
             event_loop.set_control_flow(ControlFlow::Wait);
         } else {
             event_loop.set_control_flow(ControlFlow::WaitUntil(due));
         }
     }
+}
+
+/// Has the next frame drawn, which on Android begins when the display says so.
+fn request_frame(window: &Window) {
+    #[cfg(target_os = "android")]
+    let _ = (window, android::frames::ask());
+    #[cfg(not(target_os = "android"))]
+    window.request_redraw();
 }
 
 fn scheme_from(theme: Theme) -> ColorScheme {

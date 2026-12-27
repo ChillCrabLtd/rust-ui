@@ -2,7 +2,7 @@
 //!
 //! Each of these costs an app nothing until it is used. What needs a reason in
 //! the app's `Cargo.toml`, such as the camera, is in a crate of its own. See
-//! [Calling iOS from Rust](https://chillcrabltd.github.io/rust-ui/native.html)
+//! [Calling iOS and Android](https://chillcrabltd.github.io/rust-ui/native.html)
 //! for how such crates are made.
 //!
 //! What a platform does not have yet fails with a message that says so. In tests

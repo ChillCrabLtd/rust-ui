@@ -12,7 +12,7 @@ cargo rustui run --hot
 
 `doctor` says what is missing for iOS and Android, and how to get it. `--hot` puts what you save into the running app in about a second, without losing its state; it needs a Mac. Elsewhere use `--watch`, which starts the app again.
 
-For a simulator or an emulator:
+For a simulator or an emulator. iOS needs Xcode, and Android needs [Android Studio](https://developer.android.com/studio), which brings Java, with the NDK from its SDK Manager:
 
 ```sh
 rustup target add aarch64-apple-ios-sim

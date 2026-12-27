@@ -276,8 +276,8 @@ public class RustUIActivity extends NativeActivity {
         screen.setInput(field, serial, now, start, end, markedStart, markedEnd);
     }
 
-    void showNodes(int[] numbers, String[] texts, boolean newScreen, int target) {
-        screen.access.show(numbers, texts, newScreen, target);
+    void showNodes(int[] numbers, String[] texts, boolean newScreen, int[] scrolled, int target) {
+        screen.access.show(numbers, texts, newScreen, scrolled, target);
     }
 
     void say(String words) {
@@ -290,6 +290,10 @@ public class RustUIActivity extends NativeActivity {
 
     void decide(int touch, boolean android) {
         views.decide(touch, android);
+    }
+
+    void steal(int touch) {
+        views.steal(touch);
     }
 
     void removeView(View view) {
@@ -310,7 +314,7 @@ public class RustUIActivity extends NativeActivity {
             return;
         }
         if (back == null) {
-            back = Build.VERSION.SDK_INT >= 34 ? new Back() : () -> Native.back(Back.INVOKED, 1, true);
+            back = Build.VERSION.SDK_INT >= 34 ? new Back() : () -> Native.back(Back.INVOKED, 1);
         }
         if (on) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
@@ -323,7 +327,7 @@ public class RustUIActivity extends NativeActivity {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (goesBack) {
-            Native.back(Back.INVOKED, 1, true);
+            Native.back(Back.INVOKED, 1);
         } else {
             moveTaskToBack(true);
         }
@@ -336,22 +340,22 @@ public class RustUIActivity extends NativeActivity {
 
         @Override
         public void onBackStarted(BackEvent event) {
-            Native.back(STARTED, event.getProgress(), event.getSwipeEdge() == BackEvent.EDGE_LEFT);
+            Native.back(STARTED, event.getProgress());
         }
 
         @Override
         public void onBackProgressed(BackEvent event) {
-            Native.back(PROGRESSED, event.getProgress(), event.getSwipeEdge() == BackEvent.EDGE_LEFT);
+            Native.back(PROGRESSED, event.getProgress());
         }
 
         @Override
         public void onBackCancelled() {
-            Native.back(CANCELLED, 0, true);
+            Native.back(CANCELLED, 0);
         }
 
         @Override
         public void onBackInvoked() {
-            Native.back(INVOKED, 1, true);
+            Native.back(INVOKED, 1);
         }
     }
 

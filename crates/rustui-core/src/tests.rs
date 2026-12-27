@@ -838,11 +838,17 @@ fn navigation_pushes_pops_and_keeps_the_root_alive() {
     tap(&mut h, link.center().x, link.center().y, 1.0);
     run(&mut h, 1.1);
     assert!(!leaves(&h).contains(&link), "the root is covered");
-    assert!(h.go_back(4.0));
-    run(&mut h, 4.0);
-    assert!(leaves(&h).contains(&link));
+    h.preview_back(Some(0.8), 3.2);
+    h.frame(3.21);
+    h.preview_back(None, 3.3);
+    run(&mut h, 3.3);
+    assert!(!leaves(&h).contains(&link) && h.can_go_back(), "the user stayed");
+    h.preview_back(Some(1.0), 5.9);
+    assert!(h.go_back(6.0));
+    run(&mut h, 6.0);
+    assert!(leaves(&h).contains(&link) && !h.can_go_back());
     assert_eq!(log.borrow().last(), Some(&1), "the root kept its state");
-    assert!(!h.go_back(7.0));
+    assert!(!h.go_back(9.0));
 }
 
 #[test]

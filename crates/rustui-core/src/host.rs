@@ -10,7 +10,7 @@ use crate::env::{Env, ScenePhase, SizeClasses, UserInterfaceSizeClass};
 use crate::geometry::*;
 use crate::platform;
 use crate::resource::Locale;
-use crate::scene::Scene;
+use crate::scene::{DrawOp, Scene};
 use crate::state::{self, Mark, Observed};
 use crate::style::{Axis, Color, ColorScheme};
 use crate::task;
@@ -326,6 +326,14 @@ impl Host {
         }
         let next = if animating || self.needs_frame() { NextFrame::Now } else { wake.map_or(NextFrame::Idle, NextFrame::At) };
         (&self.scene, next)
+    }
+
+    /// The last frame.
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+    pub(crate) fn draw_over(&mut self, op: DrawOp) {
+        self.scene.ops.push(op);
     }
 
     /// Updates until nothing changes any more. Lifecycle callbacks may write
@@ -653,6 +661,16 @@ impl Host {
         action.is_some()
     }
 
+    /// Follows the system's swipe that goes back, from 0 to 1, before it is certain:
+    /// [`go_back`](Self::go_back) comes after it, or `None` if the user thinks better
+    /// of it.
+    pub fn preview_back(&mut self, progress: Option<f64>, time: f64) {
+        set_now(time);
+        if let Some(node) = self.tree.as_ref().and_then(Node::goes_back) {
+            node.el.preview_back(node, progress);
+            state::request_repaint();
+        }
+    }
     /// Whether [`go_back`](Self::go_back) would do anything.
     pub fn can_go_back(&self) -> bool {
         self.tree.as_ref().and_then(Node::back).is_some()

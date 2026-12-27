@@ -22,7 +22,7 @@ final class Native {
     static native void settings(int flags, float fontScale, String languages);
     static native void phase(int phase);
     static native void url(String url);
-    static native void back(int phase, float progress, boolean fromLeft);
+    static native void back(int phase, float progress);
     static native byte[] state();
 
     static native void listening(boolean on);

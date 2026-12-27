@@ -686,6 +686,19 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_with_a_name_can_be_shared() {
+        let file = |side: u32| -> &'static [u8] { crate::views::Image::from_rgba(vec![255; (side * side * 4) as usize], side, side).data().unwrap().leak() };
+        let (small, large, dark) = (file(1), file(2), file(3));
+        let variants = vec![
+            ImageVariant { dark: false, scale: 1, data: small },
+            ImageVariant { dark: false, scale: 2, data: large },
+            ImageVariant { dark: true, scale: 3, data: dark },
+        ];
+        let resource = ImageResource::generated("logo", variants.leak());
+        assert_eq!(crate::views::Image(resource).data().as_deref(), Some(large));
+    }
+
+    #[test]
     fn text_without_a_translation_is_shown_as_written() {
         let en = Locale("en");
         assert_eq!(LocalizedStringResource("100% {}").resolve(&en), "100% {}");

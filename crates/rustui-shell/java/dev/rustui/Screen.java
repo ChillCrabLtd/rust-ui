@@ -118,6 +118,11 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback2 {
         }
     }
 
+    /** Has Rust forget about a finger. */
+    void cancel(int finger) {
+        Native.touch(CANCEL, finger, 0, 0, 0);
+    }
+
     @Override
     public boolean onHoverEvent(MotionEvent event) {
         if (Native.ready) {

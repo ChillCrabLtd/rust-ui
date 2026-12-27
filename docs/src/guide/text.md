@@ -67,7 +67,7 @@ impl View for SignUp {
 - `axis: .vertical` lets a field grow with its text. `TextEditor` is for long text, and `SecureField` for passwords.
 - `ToolbarItem(placement: .keyboard) { .. }` puts buttons above the keyboard.
 
-What is typed goes through the system's keyboard on iOS, with its suggestions and with input methods that compose characters. On Android that is still missing.
+What is typed goes through the system's keyboard on iOS and Android, with its suggestions and with input methods that compose characters.
 
 ## Choosing
 

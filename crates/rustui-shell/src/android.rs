@@ -2,6 +2,7 @@
 //! here on its UI thread, and they leave events for the main thread of the app.
 
 pub mod accessibility;
+pub mod frames;
 pub mod input;
 pub mod native;
 pub mod opengl;
@@ -45,6 +46,8 @@ pub enum Event {
     Command(EditCommand),
     Phase(ScenePhase),
     Url(String),
+    /// The system's swipe that goes back has come this far, or was given up.
+    PreviewBack(Option<f64>),
     Back,
     /// The insets, the settings or the languages are different.
     Changed,
@@ -168,7 +171,7 @@ pub fn listen() {
         native_method! { static fn settings(flags: jint, font_scale: jfloat, languages: JString), fn = heard::settings },
         native_method! { static fn phase(phase: jint), fn = heard::phase },
         native_method! { static fn url(url: JString), fn = heard::url },
-        native_method! { static fn back(phase: jint, progress: jfloat, from_left: jboolean), fn = heard::back },
+        native_method! { static fn back(phase: jint, progress: jfloat), fn = heard::back },
         native_method! { static fn state() -> jbyte[], fn = heard::state },
         native_method! { static fn listening(on: jboolean), fn = heard::listening },
         native_method! { static fn perform(node: jint, action: jint, argument: jint), fn = heard::perform },
@@ -328,11 +331,12 @@ mod heard {
         send(Event::Url(url.try_to_string(env)?));
         Ok(())
     }
-    pub fn back<'l>(_: &mut Env<'l>, _: Class<'l>, phase: jint, _progress: jfloat, _from_left: jboolean) -> Result<()> {
-        const INVOKED: jint = 3;
-        if phase == INVOKED {
-            send(Event::Back);
-        }
+    pub fn back<'l>(_: &mut Env<'l>, _: Class<'l>, phase: jint, progress: jfloat) -> Result<()> {
+        send(match phase {
+            0 | 1 => Event::PreviewBack(Some(progress.into())),
+            2 => Event::PreviewBack(None),
+            _ => Event::Back,
+        });
         Ok(())
     }
     pub fn state<'l>(env: &mut Env<'l>, _: Class<'l>) -> Result<JByteArray<'l>> {

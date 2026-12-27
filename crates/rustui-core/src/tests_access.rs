@@ -4,6 +4,7 @@ use crate::accessibility::*;
 use crate::geometry::*;
 use crate::host::Host;
 use crate::resource::LocalizedStringResource;
+use crate::scene::DrawOp;
 use crate::state::{Binding, State};
 use crate::style::*;
 use crate::view::*;
@@ -929,4 +930,32 @@ fn links_open_the_way_the_app_wants() {
     let mut h = host(move || Link("Website", "https://example.com").environment(OpenUrlAction::new(move |url| opened.set(url))));
     act(&mut h, "Website", AccessibilityAction::Activate).unwrap();
     assert_eq!(opened.get(), "https://example.com");
+}
+
+#[test]
+fn a_scroll_view_says_how_far_it_is() {
+    let mut h = host(|| ScrollView(VStack(ForEach(0..40, |i| Text(format!("Row {i}")).frame(Frame::new().height(50)))).spacing(0.0)));
+    let progress = |h: &mut Host| {
+        let (tree, mut found) = (h.accessibility(), None);
+        tree.nodes.iter().for_each(|n| n.walk(&mut |n| found = found.or(n.scroll_progress())));
+        found.unwrap()
+    };
+    assert_eq!(progress(&mut h), (0.0, 1200.0));
+    act(&mut h, "Row 1", AccessibilityAction::ScrollPage(None, true)).unwrap();
+    (0..200).for_each(|i| _ = h.frame(1.0 + f64::from(i) / 60.0));
+    assert!(progress(&mut h).0 > 400.0);
+}
+
+#[test]
+fn an_element_can_be_outlined() {
+    let mut h = host(|| Text("One"));
+    let one = h.accessibility().element("One").unwrap().clone();
+    let drawn = h.scene().ops.len();
+    h.outline(one.id, [0.0, 1.0, 0.0, 1.0], 4.0);
+    let ops = &h.scene().ops;
+    assert_eq!(ops.len(), drawn + 1);
+    let DrawOp::Stroke { path, style, .. } = &ops[drawn] else { panic!("no line") };
+    assert_eq!(kurbo::Shape::bounding_box(path).inset(style.width / 2.0), one.frame);
+    h.frame(1.0);
+    assert_eq!(h.scene().ops.len(), drawn);
 }

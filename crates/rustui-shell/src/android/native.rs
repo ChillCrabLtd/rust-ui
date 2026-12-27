@@ -6,9 +6,11 @@ use jni::{jni_sig, jni_str};
 use rustui_core::android_kit::{AndroidView, on_ui_thread};
 use rustui_core::scene::{DrawOp, Scene};
 use rustui_core::views::native_handle;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
+    /// The number of the last touch on a view of Android that the page may still want.
+    static FOLLOWED: Cell<Option<i32>> = const { Cell::new(None) };
     /// The views of the last frame by number, and their places.
     static PLACED: RefCell<(Vec<u64>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
@@ -47,8 +49,17 @@ pub fn place(scene: &Scene, scale: f64) {
 
 /// Says whether a touch is for a view of Android.
 pub fn decide(touch: i32, android: bool) {
+    FOLLOWED.set(android.then_some(touch));
     on_ui_thread(move |env, activity| {
         env.call_method(activity, jni_str!("decide"), jni_sig!("(IZ)V"), &[JValue::Int(touch), JValue::Bool(android)])?;
+        Ok(())
+    });
+}
+/// Takes such a touch away from the view, as something around it moves with the finger.
+pub fn steal() {
+    let Some(touch) = FOLLOWED.take() else { return };
+    on_ui_thread(move |env, activity| {
+        env.call_method(activity, jni_str!("steal"), jni_sig!("(I)V"), &[JValue::Int(touch)])?;
         Ok(())
     });
 }

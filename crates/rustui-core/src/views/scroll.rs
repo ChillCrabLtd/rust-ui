@@ -523,6 +523,10 @@ impl Scroller {
         let (before, after) = (from - start, end - from - self.state.viewport.get());
         Some(if before > 0.0 { -(before / length).min(1.0) } else { (after / length).clamp(0.0, 1.0) })
     }
+    /// How far it is scrolled, and how far it can be.
+    pub fn progress(&self) -> (f64, f64) {
+        (self.state.offset.get(), self.state.max.get())
+    }
     /// Whether there is more than fits.
     pub fn is_longer(&self) -> bool {
         self.state.max.get() > 0.0

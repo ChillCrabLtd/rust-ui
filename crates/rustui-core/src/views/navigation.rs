@@ -816,6 +816,10 @@ pub(super) fn scroll_edge(cx: &mut PaintCx, rect: Rect, color: [f32; 4], line: O
 }
 /// How far a soft edge reaches past the bar.
 const SOFT_EDGE: f64 = 24.0;
+/// How much of the way a page goes aside while the system asks whether to go back,
+/// and how many points one that was zoomed into is pulled down.
+const PUSH_PREVIEW: f64 = 0.5;
+const ZOOM_PREVIEW: f64 = 90.0;
 /// The same with either style, and with the bar at the bottom of the screen if
 /// `bottom`.
 fn screen_edge(cx: &mut PaintCx, rect: Rect, (style, bottom): (ScrollEdgeEffectStyle, bool), color: [f32; 4], line: Option<[f32; 4]>) {
@@ -1361,6 +1365,23 @@ impl Element for StackEl {
     fn back(&self) -> Option<Rc<dyn Fn()>> {
         let c = self.controller.clone();
         (!c.is_empty()).then(|| Rc::new(move || c.pop()) as Rc<dyn Fn()>)
+    }
+    fn preview_back(&self, n: &Node, progress: Option<f64>) {
+        let c = &self.controller;
+        match (progress, self.zoom()) {
+            (Some(p), Some(_)) => {
+                c.grabbed.set((n.frame.size().to_vec2() * 0.5).to_point());
+                c.pull.set((Tween::at(0.0), Tween::at(p * ZOOM_PREVIEW)));
+            }
+            (None, Some(_)) => {
+                let (mut x, mut y) = c.pull.get();
+                x.throw(0.0, 0.0, ZOOM_IN);
+                y.throw(0.0, 0.0, ZOOM_IN);
+                c.pull.set((x, y));
+            }
+            (Some(p), None) => c.progress.set(Tween::at(1.0 - p.clamp(0.0, 1.0) * PUSH_PREVIEW)),
+            (None, None) => c.animate_to(1.0),
+        }
     }
     fn allows_transition(&self) -> bool {
         false

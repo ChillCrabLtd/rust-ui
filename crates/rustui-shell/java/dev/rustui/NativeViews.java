@@ -1,7 +1,10 @@
 package dev.rustui;
 
+import android.graphics.Rect;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import java.util.ArrayList;
@@ -16,6 +19,15 @@ final class NativeViews extends FrameLayout {
     private int owner = RUST;
     private int touch;
     private final ArrayList<MotionEvent> undecided = new ArrayList<>();
+    /**
+     * Whether Rust also hears of a touch on a view, so that what the view is in can scroll, and whether it has been told of
+     * movement.
+     */
+    private boolean followed, moving;
+    private int finger;
+    private float startX, startY;
+    /** How much further than Android usually waits a finger has to move, as the view under it goes first. */
+    private static final float PATIENCE = 1.5f;
 
     NativeViews(RustUIActivity activity) {
         super(activity);
@@ -81,7 +93,7 @@ final class NativeViews extends FrameLayout {
             undecided.clear();
             owner = RUST;
             for (View view : shown) {
-                android.graphics.Rect area = new android.graphics.Rect();
+                Rect area = new Rect();
                 view.getHitRect(area);
                 if (area.contains((int) event.getX(), (int) event.getY())) {
                     owner = UNDECIDED;
@@ -96,9 +108,97 @@ final class NativeViews extends FrameLayout {
             return true;
         }
         if (owner == ANDROID) {
-            dispatchTouchEvent(event);
+            forward(event);
+            return true;
         }
-        return owner == ANDROID;
+        return false;
+    }
+
+    /** Gives a touch to the view under it, and to Rust as long as the view has no use for the movement itself. */
+    private void forward(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            followed = true;
+            moving = false;
+            finger = event.getPointerId(0);
+            startX = event.getX();
+            startY = event.getY();
+        }
+        dispatchTouchEvent(event);
+        if (!followed) {
+            return;
+        }
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            unfollow();
+        } else if (action != MotionEvent.ACTION_MOVE) {
+            activity.screen.pass(event);
+        } else if (moving || moves(event)) {
+            moving = true;
+            activity.screen.pass(event);
+        }
+    }
+
+    /** Whether a finger has moved so far that it is not a tap, and in a way that the view under it does not scroll. */
+    private boolean moves(MotionEvent event) {
+        float x = event.getX() - startX, y = event.getY() - startY;
+        if (Math.hypot(x, y) < PATIENCE * ViewConfiguration.get(activity).getScaledTouchSlop()) {
+            return false;
+        }
+        boolean sideways = Math.abs(x) > Math.abs(y);
+        if (scrolls(this, startX, startY, sideways, (sideways ? x : y) < 0 ? 1 : -1)) {
+            unfollow();
+        }
+        return followed;
+    }
+
+    private static boolean scrolls(ViewGroup group, float x, float y, boolean sideways, int direction) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View view = group.getChildAt(i);
+            Rect area = new Rect();
+            view.getHitRect(area);
+            if (view.getVisibility() != VISIBLE || !area.contains((int) x, (int) y)) {
+                continue;
+            }
+            if (sideways ? view.canScrollHorizontally(direction) : view.canScrollVertically(direction)) {
+                return true;
+            }
+            float insideX = x - area.left + view.getScrollX(), insideY = y - area.top + view.getScrollY();
+            if (view instanceof ViewGroup && scrolls((ViewGroup) view, insideX, insideY, sideways, direction)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void unfollow() {
+        followed = false;
+        activity.screen.cancel(finger);
+    }
+
+    /** Views say this once they follow a finger. */
+    @Override
+    public void requestDisallowInterceptTouchEvent(boolean disallow) {
+        super.requestDisallowInterceptTouchEvent(disallow);
+        if (disallow && followed) {
+            unfollow();
+        }
+    }
+
+    /** Has views wait until it is clear that a finger does not scroll. */
+    @Override
+    public boolean shouldDelayChildPressedState() {
+        return true;
+    }
+
+    /** Called by Rust when something that the view is in scrolls with the finger. */
+    void steal(int touch) {
+        if (touch == this.touch && owner == ANDROID && followed) {
+            owner = RUST;
+            long now = SystemClock.uptimeMillis();
+            MotionEvent end = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, startX, startY, 0);
+            dispatchTouchEvent(end);
+            end.recycle();
+        }
     }
 
     /** Called by Rust on this thread, with the number of the touch. */
@@ -108,8 +208,8 @@ final class NativeViews extends FrameLayout {
         }
         owner = android ? ANDROID : RUST;
         for (MotionEvent event : undecided) {
-            if (android) {
-                dispatchTouchEvent(event);
+            if (owner == ANDROID) {
+                forward(event);
             } else {
                 activity.screen.pass(event);
             }

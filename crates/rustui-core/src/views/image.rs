@@ -141,10 +141,18 @@ impl Image {
         let decoded = crate::task::detached(move || picture::in_turn(|| picture::decode(&data, GUESS))).await?;
         Ok(Self::picture(Picture::decoded(bytes, decoded, GUESS), 1.0))
     }
-    /// The picture as a file: the one that it was read from, or a PNG. Icons have
+    /// The picture as a file: the one that it was read from, or a PNG. One from
+    /// `resources/images` is the sharpest for light appearance. Icons and SVGs have
     /// none.
     pub fn data(&self) -> Option<Vec<u8>> {
-        if let Source::Picture(p, _) = &self.source { p.file() } else { None }
+        match &self.source {
+            Source::Picture(p, _) => p.file(),
+            Source::Symbol(Symbol::Own(own)) => match own.load(false, f64::INFINITY) {
+                Loaded::Picture(p, _) => p.file(),
+                _ => None,
+            },
+            Source::Symbol(_) => None,
+        }
     }
     /// Uses 8-bit RGBA pixels with straight alpha.
     ///

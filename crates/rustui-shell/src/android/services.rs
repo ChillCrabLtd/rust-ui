@@ -39,8 +39,12 @@ fn share(items: &[ShareItem]) {
         match item {
             ShareItem::Text(text) => words.push(text.clone()),
             ShareItem::File(path) => files.push(path.clone()),
+            ShareItem::Image(data) if data.is_empty() => {}
             ShareItem::Image(data) => files.extend(image_file(i, data)),
         }
+    }
+    if words.is_empty() && files.is_empty() {
+        return;
     }
     on_ui_thread(move |env, activity| {
         let class = class(env, SERVICES)?;

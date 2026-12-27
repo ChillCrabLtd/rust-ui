@@ -10,6 +10,7 @@ use crate::element::*;
 use crate::geometry::*;
 use crate::host::Host;
 use crate::resource::LocalizedStringResource;
+use crate::scene::DrawOp;
 use crate::state;
 use crate::style::{Axis, DynamicTypeSize};
 use crate::views::Scroller;
@@ -173,6 +174,10 @@ impl AccessibilityNode {
     /// The part that is not scrolled out of sight.
     pub fn visible_frame(&self) -> Rect {
         self.scrollers.iter().fold(self.frame, |r, s| r.intersect(s.window()))
+    }
+    /// How far a scroll view is scrolled in points, and how far it can be.
+    pub fn scroll_progress(&self) -> Option<(f64, f64)> {
+        self.scrollers.last().filter(|_| self.container == Some(ContainerKind::Scroll)).map(Scroller::progress)
     }
     /// The names of its custom actions.
     pub fn actions(&self) -> impl Iterator<Item = &str> {
@@ -499,6 +504,19 @@ impl Host {
         let tree = Rc::new(AccessibilityTree { nodes: sorted(cx.out), screen: cx.screen });
         self.accessibility = Some(tree.clone());
         tree
+    }
+
+    /// Draws a line around an element, over the last frame, for systems whose
+    /// screen reader has the app show where it is. Call it after each frame.
+    pub fn outline(&mut self, id: Id, color: [f32; 4], width: f64) {
+        const RADIUS: f64 = 2.0;
+        let Some(area) = self.accessibility().node(id).map(AccessibilityNode::visible_frame).filter(|r| !r.is_zero_area()) else { return };
+        self.draw_over(DrawOp::Stroke {
+            path: area.inset(-width / 2.0).to_rounded_rect(RADIUS).to_path(0.1),
+            style: kurbo::Stroke::new(width),
+            brush: peniko::Color::new(color).into(),
+            transform: Affine::IDENTITY,
+        });
     }
 
     /// Does what a screen reader asks for. Returns `None` if there is nothing

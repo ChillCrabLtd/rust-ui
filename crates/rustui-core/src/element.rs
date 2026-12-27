@@ -833,8 +833,12 @@ impl Node {
 
     /// The back action of the frontmost, innermost view that has one.
     pub(crate) fn back(&self) -> Option<Rc<dyn Fn()>> {
+        self.goes_back()?.el.back()
+    }
+    /// The view that going back is about.
+    pub(crate) fn goes_back(&self) -> Option<&Node> {
         let visible = (0..self.children.len()).rev().filter(|i| self.el.child_visible(self, *i));
-        visible.map(|i| &self.children[i]).find_map(Node::back).or_else(|| self.el.back())
+        visible.map(|i| &self.children[i]).find_map(Node::goes_back).or_else(|| self.el.back().map(|_| self))
     }
 
     /// What a tap beside its content does, if that counts as one on it.
@@ -1196,6 +1200,10 @@ pub(crate) trait Element: 'static {
     fn back(&self) -> Option<Rc<dyn Fn()>> {
         None
     }
+    /// Shows how it would look to go back, `Some(1.0)` for as far as a preview
+    /// goes, or takes that back again with `None`.
+    #[allow(unused_variables)]
+    fn preview_back(&self, node: &Node, progress: Option<f64>) {}
     /// Whether the view is a piece of glass of its own, which bars leave alone.
     fn wears_glass(&self) -> bool {
         false

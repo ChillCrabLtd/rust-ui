@@ -11,7 +11,7 @@ use rustui_core::accessibility::{
     AccessibilityAction, AccessibilityAdjustmentDirection, AccessibilityNode, AccessibilityNotification, AccessibilityTraits, AccessibilityTree, ContainerKind,
     Id,
 };
-use rustui_core::android_kit::{on_ui_thread, strings};
+use rustui_core::android_kit::{api_level, on_ui_thread, strings, system_service, with_activity};
 use rustui_core::geometry::{Point, Rect};
 use rustui_core::host::Host;
 use std::cell::RefCell;
@@ -52,16 +52,26 @@ struct Sent {
     numbers: Vec<i32>,
     texts: Vec<String>,
 }
+/// How far a scroll view is scrolled, in pixels.
+#[derive(Clone, Copy, PartialEq)]
+struct Scrolled {
+    now: i32,
+    /// What Android was told last.
+    told: i32,
+}
 #[derive(Default)]
 struct Known {
     /// Android's numbers for nodes, which stay the same as long as a node is there.
     numbers: HashMap<Id, i32>,
     last: i32,
     sent: Sent,
+    scrolled: HashMap<i32, Scrolled>,
     screen: Option<Id>,
     at: Option<Instant>,
     /// The node that TalkBack is on.
     focused: Option<Id>,
+    /// What the line around it looks like.
+    look: Option<([f32; 4], f64)>,
     /// Where the app last wanted it to go.
     wanted: Option<Id>,
 }
@@ -72,12 +82,60 @@ impl Known {
             self.last
         })
     }
+    /// The scroll views that have come to rest somewhere else, for which TalkBack
+    /// waits after it has scrolled one.
+    fn take_scrolled(&mut self, tree: &AccessibilityTree, scale: f64, resting: bool) -> Vec<i32> {
+        let (mut all, mut moved) = (HashMap::new(), Vec::new());
+        let mut look = |n: &AccessibilityNode| {
+            let Some((offset, _)) = n.scroll_progress() else { return };
+            let (id, now) = (self.number(n.id), (offset * scale).round() as i32);
+            let before = self.scrolled.get(&id).copied().unwrap_or(Scrolled { now, told: now });
+            let arrived = now != before.told && (resting || now == before.now);
+            if arrived {
+                moved.push(id);
+            }
+            all.insert(id, Scrolled { now, told: if arrived { now } else { before.told } });
+        };
+        tree.nodes.iter().for_each(|n| n.walk(&mut look));
+        self.scrolled = all;
+        moved
+    }
     fn id(&self, number: i32) -> Option<Id> {
         self.numbers.iter().find(|(_, n)| **n == number).map(|(id, _)| *id)
     }
 }
 thread_local! {
     static KNOWN: RefCell<Known> = RefCell::default();
+}
+
+/// Shows which element TalkBack is on, as what Android draws for that is behind the
+/// picture. Call it after each frame.
+pub fn outline(host: &mut Host) {
+    if !LISTENING.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some((id, (color, width))) = KNOWN.with_borrow(|k| k.focused.zip(k.look)) {
+        host.outline(id, color, width);
+    }
+}
+/// The colour of that line and its width in points, which the screen reader chooses.
+fn look() -> ([f32; 4], f64) {
+    /// What Android used before it could be asked.
+    const USUAL: ([f32; 4], f64) = ([0.224, 0.71, 0.0, 0.75], 4.0);
+    if api_level() < 31 {
+        return USUAL;
+    }
+    let found = with_activity(|env, activity| {
+        let manager = system_service(env, activity, "accessibility")?;
+        let color = env.call_method(&manager, jni_str!("getAccessibilityFocusColor"), jni_sig!("()I"), &[])?.i()?;
+        let width = env.call_method(&manager, jni_str!("getAccessibilityFocusStrokeWidth"), jni_sig!("()I"), &[])?.i()?;
+        let resources = env.call_method(activity, jni_str!("getResources"), jni_sig!("()Landroid/content/res/Resources;"), &[])?.l()?;
+        let metrics = env.call_method(&resources, jni_str!("getDisplayMetrics"), jni_sig!("()Landroid/util/DisplayMetrics;"), &[])?.l()?;
+        let density = env.get_field(&metrics, jni_str!("density"), jni_sig!("F"))?.f()?;
+        let [a, r, g, b] = color.to_be_bytes().map(|v| f32::from(v) / 255.0);
+        Ok(([r, g, b, a], f64::from(width) / f64::from(density)))
+    });
+    found.unwrap_or(USUAL)
 }
 
 /// Tells Android what has changed. Call it after each frame, with whether
@@ -103,7 +161,8 @@ pub fn sync(host: &mut Host, scale: f64, resting: bool) {
         let target = wanted.filter(|w| known.wanted != Some(*w)).map_or(-1, |w| known.number(w));
         known.wanted = wanted;
         let new_screen = known.screen.replace(tree.screen).is_some_and(|s| s != tree.screen);
-        if new == known.sent && target < 0 && !new_screen {
+        let scrolled = known.take_scrolled(&tree, scale, resting);
+        if new == known.sent && target < 0 && !new_screen && scrolled.is_empty() {
             return;
         }
         known.numbers.retain(|id, _| tree.node(*id).is_some());
@@ -112,8 +171,10 @@ pub fn sync(host: &mut Host, scale: f64, resting: bool) {
             let numbers = env.new_int_array(new.numbers.len())?;
             numbers.set_region(env, 0, &new.numbers)?;
             let texts = strings(env, &new.texts)?;
-            let arguments = [JValue::Object(&numbers), JValue::Object(&texts), JValue::Bool(new_screen), JValue::Int(target)];
-            env.call_method(activity, jni_str!("showNodes"), jni_sig!("([I[Ljava/lang/String;ZI)V"), &arguments)?;
+            let moved = env.new_int_array(scrolled.len())?;
+            moved.set_region(env, 0, &scrolled)?;
+            let arguments = [JValue::Object(&numbers), JValue::Object(&texts), JValue::Bool(new_screen), JValue::Object(&moved), JValue::Int(target)];
+            env.call_method(activity, jni_str!("showNodes"), jni_sig!("([I[Ljava/lang/String;Z[II)V"), &arguments)?;
             Ok(())
         });
     });
@@ -141,7 +202,8 @@ fn add(n: &AccessibilityNode, parent: i32, scale: f64, known: &mut Known, to: &m
     let bits = own.iter().filter(|f| f.0).fold(n.traits.bits() as i32, |all, f| all | f.1);
     let r = n.visible_frame();
     let pixels = |v: f64| (v * scale).round() as i32;
-    let (start, end) = field.map_or((0, 0), |f| {
+    let scrolled = n.scroll_progress().map_or((0, 0), |(offset, most)| (pixels(offset), pixels(most)));
+    let (start, end) = field.map_or(scrolled, |f| {
         let (text, selection) = (f.text(), f.selection());
         (to_units(&text, selection.start), to_units(&text, selection.end))
     });
@@ -186,7 +248,8 @@ pub fn perform(host: &mut Host, node: i32, action: i32, argument: i32, time: f64
     };
     match action {
         AccessibilityAction::Focus(true) => {
-            KNOWN.with_borrow_mut(|k| k.focused = Some(id));
+            let look = look();
+            KNOWN.with_borrow_mut(|k| (k.focused, k.look) = (Some(id), Some(look)));
             let is_cut = |tree: &AccessibilityTree| tree.node(id).is_some_and(|n| n.visible_frame().size() != n.frame.size());
             if is_cut(&host.accessibility()) {
                 host.perform(id, AccessibilityAction::ScrollToVisible, time);

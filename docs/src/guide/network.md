@@ -49,7 +49,7 @@ impl View for QuoteView {
 - No crate for JSON comes with RustUI; `serde_json` works well. Crates that need Tokio work after one call of `rustui::task::set_context`.
 - `NetworkMonitor::shared().is_connected` says whether the device is online. Views that read it run again when that changes.
 
-On iOS and on a Mac requests go through the system, with its cache, its proxies and its certificates. On Android, Linux and Windows an app has to bring a way to load for now: `rustui::platform::set_fetch(..)`.
+On iOS, Android and a Mac requests go through the system, with its cache, its proxies and its certificates. On Linux and Windows an app has to bring a way to load for now: `rustui::platform::set_fetch(..)`.
 
 ## Pictures
 
@@ -87,4 +87,4 @@ fn remember(token: &str) -> Result<(), String> {
 
 Files are plain `std::fs`. [The notes app](https://github.com/ChillCrabLtd/rust-ui/tree/main/examples/notes) keeps each note in a file, and saves when typing pauses and when the app goes to the background.
 
-`#[app_storage]` also takes a type of your own that implements `AppStorageValue`. On Android these values are forgotten when the app ends, for now.
+`#[app_storage]` also takes a type of your own that implements `AppStorageValue`.

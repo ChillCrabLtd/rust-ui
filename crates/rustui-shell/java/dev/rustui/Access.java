@@ -14,7 +14,10 @@ import java.util.LinkedHashMap;
 
 /** Shows TalkBack, Switch Access and UI tests what is in the picture. Rust sends all of it when it has changed. */
 final class Access extends AccessibilityNodeProvider {
-    /** What Rust sends for each node: these numbers, and the texts below. */
+    /**
+     * What Rust sends for each node: these numbers, and the texts below. The start and the end are those of the selected
+     * text, or how far something is scrolled and how far it can be.
+     */
     private static final int ID = 0, PARENT = 1, FLAGS = 2, LEFT = 3, TOP = 4, RIGHT = 5, BOTTOM = 6, START = 7, END = 8, ACTIONS = 9, NUMBERS = 10;
     private static final int LABEL = 0, VALUE = 1, HINT = 2, IDENTIFIER = 3, TEXTS = 4;
 
@@ -52,8 +55,8 @@ final class Access extends AccessibilityNodeProvider {
         listening = on;
     }
 
-    /** Takes what is on the screen now. {@code target} is where the app wants the focus to go, or -1. */
-    void show(int[] numbers, String[] texts, boolean newScreen, int target) {
+    /** Takes what is on the screen now. {@code scrolled} are the nodes that have come to rest elsewhere, and {@code target} is where the app wants the focus to go, or -1. */
+    void show(int[] numbers, String[] texts, boolean newScreen, int[] scrolled, int target) {
         HashMap<Integer, Node> all = new LinkedHashMap<>();
         ArrayList<Integer> outermost = new ArrayList<>();
         int number = 0, text = 0;
@@ -82,6 +85,9 @@ final class Access extends AccessibilityNodeProvider {
         event.setPackageName(screen.getContext().getPackageName());
         event.setSource(screen);
         screen.getParent().requestSendAccessibilityEvent(screen, event);
+        for (int id : scrolled) {
+            tellScrolled(id);
+        }
         if (target >= 0) {
             performAction(target, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
         }
@@ -185,9 +191,11 @@ final class Access extends AccessibilityNodeProvider {
             info.setClickable(true);
             info.addAction(AccessibilityAction.ACTION_CLICK);
         }
-        if (adjustable || node.is(SCROLLS)) {
-            info.setScrollable(node.is(SCROLLS));
+        info.setScrollable(node.is(SCROLLS) && node.numbers[END] > 0);
+        if (adjustable || node.is(SCROLLS) && node.numbers[START] < node.numbers[END]) {
             info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD);
+        }
+        if (adjustable || node.is(SCROLLS) && node.numbers[START] > 0) {
             info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD);
         }
         if (node.is(EXPANDED)) {
@@ -312,6 +320,20 @@ final class Access extends AccessibilityNodeProvider {
         event.setEnabled(!node.is(DISABLED));
         event.setChecked(node.is(CHECKED));
         event.getText().add(node.texts[LABEL]);
+        event.setSource(screen, id);
+        screen.getParent().requestSendAccessibilityEvent(screen, event);
+    }
+
+    private void tellScrolled(int id) {
+        Node node = nodes.get(id);
+        if (node == null) {
+            return;
+        }
+        AccessibilityEvent event = new AccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SCROLLED);
+        event.setPackageName(screen.getContext().getPackageName());
+        event.setScrollable(true);
+        event.setScrollY(node.numbers[START]);
+        event.setMaxScrollY(node.numbers[END]);
         event.setSource(screen, id);
         screen.getParent().requestSendAccessibilityEvent(screen, event);
     }

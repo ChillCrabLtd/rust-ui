@@ -19,6 +19,8 @@ permissions = ["android.permission.CAMERA"]
 NSCameraUsageDescription = "To take a picture of your plant"
 ```
 
+On Android, notifications for a certain time can be some minutes late or more. An app that has to be exact, such as an alarm clock, adds `"android.permission.SCHEDULE_EXACT_ALARM"`, and the user has to allow it.
+
 The icon is `resources/icon.png`, and `resources/icon.dark.png` for dark mode, both 1024 × 1024 pixels.
 
 If a crate needs a reason for a permission and there is none, `cargo rustui ios` stops and says what to write. Reasons are translated like other text.

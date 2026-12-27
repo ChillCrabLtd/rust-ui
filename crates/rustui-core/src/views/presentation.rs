@@ -632,13 +632,26 @@ impl Element for SheetEl {
         })
     }
     fn back(&self) -> Option<Rc<dyn Fn()>> {
-        let b = self.state.binding.borrow().clone();
-        let locked = self.state.locked.get();
+        let state = self.state.clone();
         Some(Rc::new(move || {
-            if !locked {
-                b.set(false);
+            if state.locked.get() {
+                state.release(0.0);
+            } else if state.grabbed.get().is_some() {
+                state.release(f64::INFINITY);
+            } else {
+                let binding = state.binding.borrow().clone();
+                binding.set(false);
             }
         }))
+    }
+    /// How many points a sheet goes down while the system asks whether to go back.
+    fn preview_back(&self, _: &Node, progress: Option<f64>) {
+        const PREVIEW: f64 = 70.0;
+        match progress {
+            _ if self.state.cover => {}
+            Some(p) => self.state.drag(p.clamp(0.0, 1.0) * PREVIEW),
+            None => self.state.release(0.0),
+        }
     }
     fn allows_transition(&self) -> bool {
         false

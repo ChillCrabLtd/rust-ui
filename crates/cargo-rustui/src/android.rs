@@ -55,7 +55,7 @@ pub fn run(app: &App, o: &Options) -> Result<()> {
     }
     capture(&mut on_device(&["logcat", "-c"]))?;
     capture(&mut on_device(&start))?;
-    let mut log = on_device(&["logcat", "-v", "raw", "-s", "rustui:V", "AndroidRuntime:E", "DEBUG:F"]);
+    let mut log = on_device(&["logcat", "-v", "raw", "-s", "RustStdoutStderr:V", "System.err:W", "AndroidRuntime:E", "DEBUG:F"]);
     log.status().map(drop).map_err(|e| format!("cannot read the log: {e}"))
 }
 
@@ -72,6 +72,9 @@ fn compile(app: &App, o: &Options, sdk: &Sdk, triple: &str) -> Result<()> {
 
 fn package(app: &App, o: &Options, sdk: &Sdk, triple: &str, abi: &str) -> Result<PathBuf> {
     let dir = app.output_dir("android")?;
+    for old in ["res", "lib"].map(|f| dir.join(f)).iter().filter(|f| f.exists()) {
+        std::fs::remove_dir_all(old).map_err(|e| format!("cannot replace {}: {e}", old.display()))?;
+    }
     for (folder, light) in [("values", true), ("values-night", false)] {
         let folder = dir.join("res").join(folder);
         create_dir(&folder)?;
@@ -80,15 +83,17 @@ fn package(app: &App, o: &Options, sdk: &Sdk, triple: &str, abi: &str) -> Result
     let xml_folder = dir.join("res/xml");
     create_dir(&xml_folder)?;
     write(&xml_folder.join("languages.xml"), &locale_config(app))?;
-    for (folder, icon) in [("mipmap-xxxhdpi", &app.icon), ("mipmap-night-xxxhdpi", &app.dark_icon)] {
+    for (folder, icon) in [("drawable-nodpi", &app.icon), ("drawable-night-nodpi", &app.dark_icon)] {
         let folder = dir.join("res").join(folder);
-        if folder.exists() {
-            std::fs::remove_dir_all(&folder).map_err(|e| format!("cannot replace {}: {e}", folder.display()))?;
-        }
         if let Some(icon) = icon {
             create_dir(&folder)?;
-            copy(icon, &folder.join("icon.png"))?;
+            copy(icon, &folder.join("icon_picture.png"))?;
         }
+    }
+    if app.icon.is_some() {
+        let folder = dir.join("res/mipmap-anydpi");
+        create_dir(&folder)?;
+        write(&folder.join("icon.xml"), ICON)?;
     }
     let libs = dir.join("lib").join(abi);
     create_dir(&libs)?;
@@ -157,6 +162,15 @@ fn find_files(folder: &Path, ending: &str, found: &mut Vec<PathBuf>) -> Result<(
     }
     Ok(())
 }
+
+/// The picture of the app in the shape that the launcher gives all icons. That shows
+/// the middle two thirds; what is around them can be seen while icons move.
+const ICON: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+  <background android:drawable="@drawable/icon_picture"/>
+  <foreground><inset android:drawable="@drawable/icon_picture" android:inset="16.7%"/></foreground>
+</adaptive-icon>
+"#;
 
 fn styles(light: bool) -> String {
     let parent = if light { "Theme.DeviceDefault.Light.NoActionBar" } else { "Theme.DeviceDefault.NoActionBar" };

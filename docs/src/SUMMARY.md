@@ -12,7 +12,7 @@
 - [Resources and languages](guide/resources.md)
 - [Animation and gestures](guide/animation.md)
 - [Network and storage](guide/network.md)
-- [Calling iOS from Rust](native.md)
+- [Calling iOS and Android](native.md)
 - [Testing](guide/testing.md)
 - [Shipping](guide/shipping.md)
 

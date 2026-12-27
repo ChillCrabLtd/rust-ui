@@ -132,7 +132,7 @@ A test checks the names: what is called the same here exists under that name, an
 | `URLSession.shared.data(for:)` | `UrlSession::shared().data(request).await` | |
 | `AsyncImage` | same | |
 | `.fileImporter`, `.fileExporter`, `.photosPicker`, `.quickLookPreview` | same | On iOS and, for files, on a Mac |
-| `UIViewRepresentable`, `UIViewControllerRepresentable` | same | [Calling iOS from Rust](native.md) |
+| `UIViewRepresentable`, `UIViewControllerRepresentable` | same | [Calling iOS and Android](native.md) |
 | SwiftData, Core Data | — | Use any crate, such as `serde` with files or `rusqlite` |
 | `WidgetKit`, Live Activities, App Intents | — | iOS runs these outside of the app, and only with SwiftUI |
 
@@ -140,9 +140,9 @@ A test checks the names: what is called the same here exists under that name, an
 
 | SwiftUI | RustUI | |
 | --- | --- | --- |
-| `.accessibilityLabel`, `.accessibilityValue`, `.accessibilityHint`, `.accessibilityHidden`, `.accessibilityIdentifier`, `.accessibilityAddTraits`, `.accessibilityRemoveTraits`, `.accessibilityElement`, `.accessibilityAction`, `.accessibilityAdjustableAction`, `.accessibilitySortPriority`, `.accessibilityFocused`, `.dynamicTypeSize` | same | On iOS. TalkBack on Android is not done yet |
+| `.accessibilityLabel`, `.accessibilityValue`, `.accessibilityHint`, `.accessibilityHidden`, `.accessibilityIdentifier`, `.accessibilityAddTraits`, `.accessibilityRemoveTraits`, `.accessibilityElement`, `.accessibilityAction`, `.accessibilityAdjustableAction`, `.accessibilitySortPriority`, `.accessibilityFocused`, `.dynamicTypeSize` | same | VoiceOver on iOS, TalkBack on Android |
 | `.accessibilityRotor`, `.accessibilityRepresentation`, `.accessibilityChartDescriptor` | — | Not done yet |
 
 ## Android
 
-SwiftUI has no Android, so there is nothing to compare. RustUI draws the same interface there. What needs the system, such as keyboards that compose text, storage, the network and TalkBack, is not finished; the [roadmap](https://github.com/ChillCrabLtd/rust-ui/blob/main/TODO.md) has the list.
+SwiftUI has no Android, so there is nothing to compare. RustUI draws the same interface there. The keyboard, TalkBack and the functions of the system are connected, apart from maps and notifications from a server. It has been tried in the emulator, not on phones; the [roadmap](https://github.com/ChillCrabLtd/rust-ui/blob/main/TODO.md) lists what is still missing.

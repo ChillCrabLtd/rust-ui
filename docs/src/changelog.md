@@ -6,6 +6,10 @@ What changes for people who write apps with RustUI. [Contributing](contributing.
 
 ### New
 
+- **Android has what iOS has,** in an activity of RustUI's own: the keyboard with suggestions and input methods, TalkBack, text sizes, links that open the app, state that is kept, sharing, the clipboard, haptics and the network. Photos, files, secrets, notifications, the camera, location, fingerprints, web pages and videos work there too. Maps and notifications from a server do not yet. It has been tried in the emulator with Android 17, not on phones.
+- The back gesture of Android moves pages and sheets with the finger.
+- `rustui::android_kit` calls Java from Rust, `AndroidViewRepresentable` shows views of Android, and crates can bring Java of their own. See [Calling iOS and Android](native.md).
+- `cargo rustui android` finds Java by itself, takes `--logs` and `--stats`, and makes an icon that has the shape of the launcher.
 - What is in front and where content goes: `.zIndex`, `.safeAreaPadding`, `.safeAreaInset(edge: .leading)` and `.trailing`, `.scrollClipDisabled`.
 - Placeholders: `.redacted(reason: .placeholder)`, `.unredacted`, `.privacySensitive`, and `#[environment] reasons: RedactionReasons`.
 - Lists: `.listRowSpacing`, `.listSectionSpacing`, `.scrollContentBackground(.hidden)`.
@@ -59,6 +63,7 @@ What changes for people who write apps with RustUI. [Contributing](contributing.
 
 ### Fixed
 
+- `ShareLink` with a picture from `resources/images` shares the picture. It shared an empty file.
 - Turning the wheel of the months past December no longer turns it all the way back.
 - A popover and a menu are no longer darker because of their own shadow.
 - No line is left above a row that is swiped.

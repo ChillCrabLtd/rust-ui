@@ -71,14 +71,14 @@ With `--hot`, what you save shows up in the running app in about a second, and t
 | --- | --- |
 | All | Rust 1.96 or later |
 | iOS simulator | Xcode, `rustup target add aarch64-apple-ios-sim` |
-| Android | SDK, NDK and build tools, a JDK, `rustup target add aarch64-linux-android` |
+| Android | Android Studio, the NDK from its SDK Manager, `rustup target add aarch64-linux-android` |
 
 The [first guide](https://chillcrabltd.github.io/rust-ui/guide/start.html) goes on from here. Some of what the others are about:
 
 - [Resources](https://chillcrabltd.github.io/rust-ui/guide/resources.html): put pictures, colours, icons, fonts and translations into a folder, and use them as `Image(.logo)`, `.foregroundStyle(.brand)` and `Text(.greeting)`. The compiler checks the names, and light mode, dark mode and languages need no code.
 - [Testing](https://chillcrabltd.github.io/rust-ui/guide/testing.html): `app.tap("New note")`, `app.type_text("Milk")`, `assert!(app.shows("1 note"))`, without a window. `cargo rustui preview` and `snapshot` draw screens into files, for you or for CI.
 - [Network and storage](https://chillcrabltd.github.io/rust-ui/guide/network.html): requests, pictures, files, settings and secrets.
-- [Calling iOS from Rust](https://chillcrabltd.github.io/rust-ui/native.html): functions of the system, and views of UIKit between your own.
+- [Calling iOS and Android](https://chillcrabltd.github.io/rust-ui/native.html): functions of the system, and their views between your own.
 
 ### Crates
 
@@ -91,9 +91,9 @@ Pickers, sharing, notifications, the keychain, folders, requests and the state o
 | [rustui-video](crates/rustui-video) | `VideoPlayer`, `AVPlayer` |
 | [rustui-camera](crates/rustui-camera) | `.cameraCapture(isPresented:)` |
 | [rustui-location](crates/rustui-location) | where the device is, once or as it moves |
-| [rustui-authentication](crates/rustui-authentication) | Face ID, Touch ID and passcode |
+| [rustui-authentication](crates/rustui-authentication) | Face ID, Touch ID, fingerprints on Android, passcode |
 
-All of this is for iOS so far; on Android it compiles, and says that it is not available yet.
+They work on iOS and Android, except that Android has no maps and no notifications from a server yet.
 
 ### Examples
 
@@ -110,23 +110,23 @@ Each works on phones and iPads, in light and dark mode, and has tests. In a copy
 
 - **State:** `#[state]`, bindings and shared `#[observable]` models; a change runs only the views that read it
 - **Layout:** stacks, grids, scroll views that snap, scroll both ways and go where code sends them, safe areas, layouts of your own, and lazy stacks, grids and lists with rows of any height
-- **Storage:** `#[app_storage("name", "")]` and `#[scene_storage("draft", "")]` keep values between launches on iOS and on computers, and so the pages that were open
+- **Storage:** `#[app_storage("name", "")]` and `#[scene_storage("draft", "")]` keep values between launches, and so the pages that were open
 - **Text:** Markdown, links, `AttributedString`, pictures between words, fonts of your own, line and letter spacing, text that shrinks or can be selected
 - **Async:** `.task { }` that ends with its view, and works with Tokio
 - **Controls:** buttons, toggles, sliders, steppers, pickers, date and colour pickers, gauges, progress views, with styles of your own
 - **Lists:** several styles, swipe actions, pull to refresh, deleting, moving and selecting rows, headers that stay in sight, also in lazy stacks
-- **Text input:** fields and editors with selection, fields for numbers, prices and dates, an edit menu, undo, `#[focus_state]`, and the system's keyboards on iOS, including those that compose text
+- **Text input:** fields and editors with selection, fields for numbers, prices and dates, an edit menu, undo, `#[focus_state]`, and the system's keyboards, including those that compose text
 - **Screens:** navigation by links or values, tabs with badges, toolbars, search with suggestions and scopes, sheets with several heights, full-screen covers, alerts, nested menus, popovers, groups that open
 - **iPad and iPhone Duo:** columns with `NavigationSplitView`, tabs at the top or in a sidebar, bars beside the page, size classes; state stays when the window changes or the phone folds
-- **Links:** `.onOpenURL` for links that open the app, on iOS
-- **The system, on iOS:** photos, files, camera, sharing, notifications with buttons and from a server, keychain, Face ID, location, web pages, maps, films, and views of UIKit
+- **Links:** `.onOpenURL` for links that open the app
+- **The system:** photos, files, camera, sharing, notifications with buttons, secrets, Face ID and fingerprints, location, web pages, films, views of UIKit and of Android, and on iOS maps and notifications from a server
 - **Charts:** bars, lines, areas, points, rules and pies in the style of Swift Charts, which animate and say what is under the finger
 - **Resources:** colours, images, SVG icons, fonts and translations with plurals, in plain files
-- **Pictures:** `AsyncImage` with placeholders and a cache; PNG, JPEG, WebP, animated GIF and SVG, and on Apple systems HEIC; decoded in the background at about the size they are shown
+- **Pictures:** `AsyncImage` with placeholders and a cache; PNG, JPEG, WebP, animated GIF and SVG, and HEIC except on Linux and Windows; decoded in the background at about the size they are shown
 - **Look:** Liquid Glass, blurred materials, light and dark mode, shapes, gradients, shadows, masks, blend modes, colour effects, drawing with `Canvas`, over 100 icons
-- **Gestures:** tap, long press, drag, pinch and turn, alone or combined, `#[gesture_state]`, pictures that zoom, drag and drop, haptic feedback on iOS
+- **Gestures:** tap, long press, drag, pinch and turn, alone or combined, `#[gesture_state]`, pictures that zoom, drag and drop, haptic feedback
 - **Motion:** springs that keep their speed, transitions, phases and keyframes, rolling digits, `#[animatable]` shapes and views, matched geometry, pages that grow out of a card
-- **Accessibility:** VoiceOver on iOS, text sizes, bold text, contrast, less motion and transparency, right-to-left languages, numbers and dates as each language writes them
+- **Accessibility:** VoiceOver and TalkBack, text sizes, bold text, contrast, less motion and transparency, right-to-left languages, numbers and dates as each language writes them
 - **Tools:** new code in the running app, previews, screenshots and scripts from the command line, mistakes in `ui!` explained at the word that is wrong, completion in editors with rust-analyzer
 - **Testing:** use an app, compare pictures and check labels, contrast and touch areas in ordinary tests, without a window
 
@@ -134,12 +134,11 @@ Each works on phones and iPads, in light and dark mode, and has tests. In a copy
 
 RustUI is at version 0.1 and not ready for production. It runs on the iOS simulator, the Android emulator and macOS, but has not been tested on physical phones or iPads, so its speed there is unknown. The main gaps:
 
-- **Text input on Android:** keyboards that compose characters do not work properly, and copied text stays inside the app. On iOS some Chinese characters are missing, because the system's font for them cannot be drawn yet.
-- **Storage and the network on Android:** values are forgotten when the app ends, and requests and pictures from the network need a loader of the app's own (`rustui::platform::set_fetch`); the same goes for the network on Linux and Windows.
-- **What the phone has:** the camera has not been tried, as simulators have none, and nothing of it is there on Android yet.
-- **Accessibility on Android:** TalkBack and the system's text size are not supported yet. On iOS, VoiceOver has only been tried in the simulator.
+- **Real devices:** the camera of iPhones, haptics and VoiceOver have only been tried as far as a simulator can, and drawing with Vulkan on Android phones not at all.
+- **Android:** there are no maps and no notifications from a server, and only version 17 has been tried. Apps can be installed from version 8 on.
+- **Text:** some Chinese characters are missing on iOS, because the system's font for them cannot be drawn yet.
+- **Linux and Windows:** requests and pictures from the network need a loader of the app's own (`rustui::platform::set_fetch`).
 - **Release builds:** signing for iPhones, the App Store and Google Play is not included.
-- **Android versions:** safe areas and keyboard height need Android 11 or later.
 
 The [roadmap](TODO.md) lists what comes next.
 
