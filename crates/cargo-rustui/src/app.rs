@@ -23,6 +23,10 @@ pub struct App {
     pub landscape: bool,
     /// Android's names of what the app asks for.
     pub permissions: Vec<String>,
+    /// Folders with the Java that crates bring along for Android.
+    pub java: Vec<PathBuf>,
+    /// What crates add to the `<application>` of Android's manifest.
+    pub android_manifest: Vec<String>,
     /// Links that start with one of these and a colon open the app.
     pub url_schemes: Vec<String>,
     /// Added to the Info.plist.
@@ -77,6 +81,8 @@ impl App {
             portrait: orientations.iter().any(|o| o == "portrait"),
             landscape: orientations.iter().any(|o| o == "landscape"),
             permissions: list("permissions").unwrap_or_default(),
+            java: Vec::new(),
+            android_manifest: Vec::new(),
             url_schemes,
             info_plist: settings["info_plist"].as_object().cloned().unwrap_or_default(),
             entitlements: settings["entitlements"].as_object().cloned().unwrap_or_default(),
@@ -107,6 +113,8 @@ impl App {
                     self.permissions.push(permission);
                 }
             }
+            self.java.extend(wants["java"].as_str().map(|java| folder(p).join(java)));
+            self.android_manifest.extend(wants["android_manifest"].as_str().map(|m| m.replace("${applicationId}", &self.identifier)));
             for (key, value) in wants["info_plist"].as_object().into_iter().flatten() {
                 match (self.info_plist.get_mut(key), value) {
                     (Some(Value::Array(have)), Value::Array(more)) => {
@@ -259,7 +267,7 @@ mod tests {
         let dep = |id: &str, kind: Value| json!({ "pkg": id, "dep_kinds": [{ "kind": kind }] });
         let mut camera = package(
             "camera",
-            json!({ "usage_descriptions": ["Why"], "permissions": ["CAMERA"], "info_plist": { "Modes": ["a", "b"], "Own": 2, "New": true } }),
+            json!({ "usage_descriptions": ["Why"], "permissions": ["CAMERA"], "java": "java", "android_manifest": "<a b=\"${applicationId}.c\"/>", "info_plist": { "Modes": ["a", "b"], "Own": 2, "New": true } }),
         );
         let mut tests = package("tests", json!({ "usage_descriptions": ["Other"] }));
         let mut own = package("app", Value::Null);
@@ -275,6 +283,8 @@ mod tests {
         app.info_plist.insert("Why".into(), json!("To scan codes"));
         app.add_crates(&metadata, true).unwrap();
         assert_eq!(app.permissions, ["CAMERA"]);
+        assert_eq!(app.java.last(), Some(&PathBuf::from("/apps/camera/java")));
+        assert_eq!(app.android_manifest.last().unwrap(), "<a b=\"com.example.app.c\"/>");
         assert_eq!(Value::Object(app.info_plist), json!({ "Modes": ["a", "b"], "Own": 1, "New": true, "Why": "To scan codes" }));
     }
 

@@ -653,6 +653,11 @@ impl Host {
         action.is_some()
     }
 
+    /// Whether [`go_back`](Self::go_back) would do anything.
+    pub fn can_go_back(&self) -> bool {
+        self.tree.as_ref().and_then(Node::back).is_some()
+    }
+
     /// Removes focus, as when the system hides the keyboard.
     pub fn resign_focus(&mut self) {
         match self.focused_field() {

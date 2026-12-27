@@ -32,6 +32,8 @@ pub trait NativeHandle: 'static {
     fn view(&self) -> objc2::rc::Retained<objc2_ui_kit::UIView>;
     #[cfg(target_os = "ios")]
     fn controller(&self) -> Option<&objc2_ui_kit::UIViewController>;
+    #[cfg(target_os = "android")]
+    fn view(&self) -> crate::android_kit::AndroidView;
 }
 
 /// What is around a view of the system.

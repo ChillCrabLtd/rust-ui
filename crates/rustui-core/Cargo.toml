@@ -34,5 +34,9 @@ objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "objc2"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSLayoutConstraint", "UIResponder", "UIView", "UIViewController", "UIWindow"] }
 
+# Calling Java. The shell uses the same crate.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.5"
+
 [lints]
 workspace = true

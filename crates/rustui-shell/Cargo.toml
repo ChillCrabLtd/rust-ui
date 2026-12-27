@@ -29,14 +29,25 @@ block2 = "0.6.2"
 objc2 = "0.6"
 
 # Keeps settings in a file that people can read.
-[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 toml = { version = "1", default-features = false, features = ["display", "parse", "serde", "std"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 sys-locale = "0.3.2"
 
+# Its macros look for the crate by name.
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.22"
+jni = "0.22.5"
+
+# What `cargo rustui` puts into every app for Android.
+[package.metadata.rustui]
+java = "java"
+permissions = [
+    "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.VIBRATE", "android.permission.POST_NOTIFICATIONS",
+]
+android_manifest = """
+<provider android:name="dev.rustui.SharedFiles" android:authorities="${applicationId}.shared" android:exported="false" android:grantUriPermissions="true"/>
+"""
 
 [lints]
 workspace = true

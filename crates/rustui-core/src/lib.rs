@@ -11,6 +11,8 @@
 //! - [`host`]: runs a view tree headlessly, turning input into display lists
 
 pub mod accessibility;
+#[cfg(target_os = "android")]
+pub mod android_kit;
 pub mod animation;
 pub mod attributed;
 pub mod audit;

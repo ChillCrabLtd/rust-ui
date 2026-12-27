@@ -51,6 +51,11 @@ impl AccessibilityTraits {
     pub fn insert(&mut self, other: Self) {
         self.0 |= other.0;
     }
+    /// One bit for each, in the order of the constants.
+    #[doc(hidden)]
+    pub fn bits(self) -> u32 {
+        self.0
+    }
     /// Takes traits away.
     pub fn remove(&mut self, other: Self) {
         self.0 &= !other.0;

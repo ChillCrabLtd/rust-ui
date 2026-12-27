@@ -10,6 +10,8 @@ use toml::{Table, Value};
 struct File {
     path: Option<PathBuf>,
     content: RefCell<Table>,
+    /// Gets the text after each change, where the system keeps it.
+    saved: fn(String),
 }
 impl File {
     fn read(&self) {
@@ -19,6 +21,7 @@ impl File {
         }
     }
     fn write(&self) {
+        (self.saved)(self.content.borrow().to_string());
         let Some(path) = &self.path else { return };
         let new = path.with_extension("new");
         let text = self.content.borrow().to_string();
@@ -72,7 +75,19 @@ impl KeyValueStore for Part {
     }
 }
 
+/// Settings in the folder of the app, and what the window looked like in the state
+/// that Android saves with it.
+#[cfg(target_os = "android")]
+pub fn connect_android(folder: Option<PathBuf>, scene: &str, saved: fn(String)) {
+    let settings = File { path: folder.map(|f| f.join("settings.toml")), content: RefCell::default(), saved: |_| {} };
+    settings.read();
+    storage::set_app_store(Part { file: Rc::new(settings), name: "app" });
+    let scene = File { path: None, content: RefCell::new(scene.parse().unwrap_or_default()), saved };
+    storage::set_scene_store(Part { file: Rc::new(scene), name: "scene" });
+}
+
 /// The folder for the settings of this app, by the name of its program.
+#[cfg(not(target_os = "android"))]
 fn folder() -> Option<PathBuf> {
     let home = || std::env::var_os("HOME").map(PathBuf::from);
     let base = match () {
@@ -82,11 +97,13 @@ fn folder() -> Option<PathBuf> {
     };
     Some(base.join(std::env::current_exe().ok()?.file_stem()?))
 }
+#[cfg(not(target_os = "android"))]
 pub fn connect() {
     use_file(folder().map(|f| f.join("settings.toml")));
 }
+#[cfg(not(target_os = "android"))]
 fn use_file(path: Option<PathBuf>) {
-    let file = Rc::new(File { path, content: RefCell::default() });
+    let file = Rc::new(File { path, content: RefCell::default(), saved: |_| {} });
     file.read();
     storage::set_app_store(Part { file: file.clone(), name: "app" });
     storage::set_scene_store(Part { file, name: "scene" });

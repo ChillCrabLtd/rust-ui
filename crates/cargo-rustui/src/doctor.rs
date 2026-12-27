@@ -17,7 +17,8 @@ pub fn run() -> Result<()> {
     let sdk = android::find_sdk();
     let fix = sdk.as_ref().err().map_or(String::new(), |e| format!("{e}; Android Studio's SDK Manager installs it"));
     report("SDK and NDK", sdk.map(|s| s.root.display().to_string()), &fix);
-    report("Java", capture(command("java").arg("-version")).map(|_| "found".into()), "install a JDK, version 17 or later; it signs apps");
+    let java = android::find_java_home();
+    report("Java", java.map(|j| j.display().to_string()), "install Android Studio, which has one, or a JDK of version 17 or later");
     target("aarch64-linux-android");
     Ok(())
 }

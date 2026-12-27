@@ -587,6 +587,27 @@ fn composed_text_replaces_itself_until_it_is_accepted() {
 }
 
 #[test]
+fn the_text_of_an_input_method_that_has_its_own_copy_is_taken_over() {
+    let text = State::new(String::new());
+    let (_, e) = typing(text, plain);
+    for (now, marked) in [("t", 1), ("tie", 3), ("tiê", 4), ("tiếng", 7)] {
+        e.adopt(now, now.len()..now.len(), Some(0..marked));
+        assert_eq!((text.get(), e.marked(), e.selection()), (now.into(), Some(0..now.len()), now.len()..now.len()));
+    }
+    e.adopt("tiếng ", 8..8, None);
+    assert_eq!((text.get(), e.marked()), ("tiếng ".into(), None));
+    e.adopt("tiếng V", 9..9, None);
+    e.adopt("tiếng V", 0..7, None);
+    assert_eq!(e.selection(), 0..7);
+    e.perform(EditCommand::Undo);
+    assert_eq!(text.get(), "tiếng ");
+    e.perform(EditCommand::Undo);
+    assert_eq!(text.get(), "");
+    e.adopt("a\nb", 3..3, None);
+    assert_eq!((text.get(), e.selection()), ("a b".into(), 3..3));
+}
+
+#[test]
 fn undo_takes_back_runs_of_typing() {
     let text = State::new(String::new());
     let (_, e) = typing(text, plain);

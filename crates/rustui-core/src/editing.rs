@@ -522,6 +522,33 @@ impl Editor {
         let at = |i: usize| start + floor(&s, i);
         self.change(range, &s, (at(selected.start), at(selected.end)), Change::Composing);
     }
+    /// Takes all of the text from an input method that edits a copy of it, with its
+    /// selection and what it is composing. Only what differs counts as a change.
+    pub fn adopt(&self, new: &str, selection: Range<usize>, marked: Option<Range<usize>>) {
+        let old = self.text();
+        let same = |a: &mut dyn Iterator<Item = (char, char)>| a.take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum::<usize>();
+        let start = same(&mut old.chars().zip(new.chars()));
+        let end = same(&mut old[start..].chars().rev().zip(new[start..].chars().rev()));
+        let (range, typed) = (start..old.len() - end, self.accepted(&new[start..new.len() - end]));
+        let selection = self.within(new, selection);
+        let marked = marked.map(|m| self.within(new, m)).filter(|m| !m.is_empty());
+        let as_typed = typed == new[start..new.len() - end];
+        let ends = if as_typed { (selection.start, selection.end) } else { (start + typed.len(), start + typed.len()) };
+        let marked = marked.filter(|_| as_typed).map(|m| (m.start, m.end));
+        let was_marked = self.marked.replace(marked).is_some();
+        if range.is_empty() && typed.is_empty() {
+            return self.set_ends(ends.0, ends.1);
+        }
+        let kind = match () {
+            () if marked.is_some() || was_marked => Change::Composing,
+            () if typed.is_empty() => Change::Deleting,
+            () => Change::Typing,
+        };
+        self.change(range, &typed, ends, kind);
+        if marked.is_none() && (was_marked || typed.ends_with(['\n', ' '])) {
+            self.history.borrow_mut().last = None;
+        }
+    }
     /// Accepts what is being composed as it is.
     pub fn finish_composing(&self) {
         if self.marked.take().is_some() {

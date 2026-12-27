@@ -61,6 +61,11 @@ pub fn run_on_main(f: impl FnOnce() + Send + 'static) {
 
 fn enqueue(job: Job) {
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(job);
+    wake_main();
+}
+/// Has the main thread look for work. Callable from any thread.
+#[doc(hidden)]
+pub fn wake_main() {
     if let Some(wake) = WAKER.get() {
         wake();
     }

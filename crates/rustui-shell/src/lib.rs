@@ -8,7 +8,7 @@ mod crash;
 mod decode;
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod fetch;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(target_os = "ios"))]
 mod files;
 #[cfg(all(debug_assertions, not(any(target_os = "ios", target_os = "android"))))]
 mod headless;
@@ -38,7 +38,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use surface::Screen;
 use winit::application::ApplicationHandler;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use winit::dpi::LogicalPosition;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, StartCause, TouchPhase, WindowEvent};
@@ -51,13 +51,10 @@ use winit::window::{Theme, Window, WindowId};
 #[cfg(target_os = "android")]
 pub use winit::platform::android::activity::AndroidApp;
 
+#[cfg(target_os = "android")]
+pub use android::data_directory;
 #[cfg(target_os = "ios")]
 pub use ios::take_launch_notification;
-/// The app's own folder on the device.
-#[cfg(target_os = "android")]
-pub fn data_directory() -> Option<std::path::PathBuf> {
-    ANDROID.with_borrow(|app| app.as_ref().and_then(AndroidApp::internal_data_path))
-}
 
 /// Runs an app until its window closes. Does not return on iOS.
 pub fn run<V: View>(root: impl Fn() -> V + 'static) {
@@ -69,14 +66,9 @@ pub fn run<V: View>(root: impl Fn() -> V + 'static) {
 pub fn run_android<V: View>(app: AndroidApp, root: impl Fn() -> V + 'static) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
     let mut builder = EventLoop::builder();
-    ANDROID.set(Some(app.clone()));
+    android::prepare(&app);
     builder.with_android_app(app);
     start(builder, root);
-}
-
-#[cfg(target_os = "android")]
-thread_local! {
-    static ANDROID: std::cell::RefCell<Option<AndroidApp>> = const { std::cell::RefCell::new(None) };
 }
 
 fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: impl Fn() -> V + 'static) {
@@ -103,8 +95,6 @@ fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: im
     ios::storage::connect();
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     files::connect();
-    #[cfg(target_os = "android")]
-    eprintln!("rustui: #[app_storage] and #[scene_storage] do not outlive the app on Android yet");
     let events = builder.build().expect("the event loop starts once, on the main thread");
     let proxy = events.create_proxy();
     task::set_waker(move || {
@@ -119,6 +109,8 @@ fn start<V: View>(mut builder: winit::event_loop::EventLoopBuilder<()>, root: im
             let _ = proxy.send_event(());
         });
     }
+    #[cfg(target_os = "android")]
+    android::listen();
     let mut app = App::new(root);
     #[cfg(target_os = "ios")]
     ios::watch_scene(&app.host);
@@ -160,9 +152,8 @@ struct App {
     /// The mouse stands for two fingers.
     pinching: bool,
     modifiers: ModifiersState,
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     keyboard_shown: bool,
-    keyboard_height: f64,
     scheme_shown: Option<ColorScheme>,
     stats: Option<Stats>,
     #[cfg(debug_assertions)]
@@ -170,6 +161,13 @@ struct App {
     /// The app, while something shows that it panicked.
     #[cfg(debug_assertions)]
     broken: Option<Host>,
+}
+
+fn wants_stats() -> bool {
+    #[cfg(target_os = "android")]
+    return android::wants_stats();
+    #[cfg(not(target_os = "android"))]
+    std::env::var_os("RUSTUI_STATS").is_some()
 }
 
 /// Frame timings on the CPU, printed when `RUSTUI_STATS` is set. Drawing
@@ -212,11 +210,10 @@ impl App {
             cursor: Point::ZERO,
             pinching: false,
             modifiers: ModifiersState::empty(),
-            #[cfg(not(target_os = "ios"))]
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
             keyboard_shown: false,
-            keyboard_height: 0.0,
             scheme_shown: None,
-            stats: std::env::var_os("RUSTUI_STATS").map(|_| Stats::default()),
+            stats: wants_stats().then(Stats::default),
         }
     }
 
@@ -275,11 +272,6 @@ impl App {
         host.resize(logical, safe);
         host.set_display_scale(scale);
         host.set_keyboard_height(keyboard);
-        let hidden = keyboard == 0.0 && self.keyboard_height > 0.0;
-        self.keyboard_height = keyboard;
-        if hidden && cfg!(target_os = "android") {
-            host.resign_focus();
-        }
         #[cfg(target_os = "ios")]
         {
             let (classes, pad) = ios::size_classes(window);
@@ -288,7 +280,10 @@ impl App {
             host.set_accessibility_settings(ios::accessibility::settings());
         }
         #[cfg(target_os = "android")]
-        host.set_color_scheme(android_color_scheme(window));
+        {
+            host.set_color_scheme(android::color_scheme());
+            host.set_accessibility_settings(android::accessibility_settings());
+        }
         Some((size, scale))
     }
 
@@ -323,6 +318,8 @@ impl App {
                 ios::native::see_through(window, holes);
             }
         }
+        #[cfg(target_os = "android")]
+        android::native::place(scene, scale);
         self.screen.draw(scene, scale, size.into());
         drop(host);
         if let Some(stats) = &mut self.stats {
@@ -339,7 +336,14 @@ impl App {
             ios::input::sync(field);
             ios::accessibility::sync(self.next != NextFrame::Now);
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(target_os = "android")]
+        {
+            android::input::sync(field);
+            let mut host = self.host.borrow_mut();
+            android::set_goes_back(host.can_go_back());
+            android::accessibility::sync(&mut host, window.scale_factor(), self.next != NextFrame::Now);
+        }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             let field = field.filter(|f| f.traits().editable);
             if field.is_some() != self.keyboard_shown {
@@ -363,11 +367,7 @@ impl App {
                 ios::set_window_style(window, scheme);
             }
             #[cfg(target_os = "android")]
-            ANDROID.with_borrow(|app| {
-                if let Some(app) = app {
-                    android::set_bar_icons(app, scheme);
-                }
-            });
+            android::show_bars(scheme);
         }
     }
 
@@ -383,22 +383,31 @@ impl App {
         Point::new(size.width - self.cursor.x, size.height - self.cursor.y)
     }
 
-    fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
+    fn key(&mut self, event: KeyEvent) {
         if event.state != ElementState::Pressed {
             return;
         }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let plain = event.logical_key.clone();
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        let plain = event.key_without_modifiers();
+        self.press(&event.logical_key, &plain, event.text.as_deref(), self.modifiers);
+    }
+    /// A key goes down: what it is with the others that are held and without
+    /// them, and what it writes.
+    fn press(&mut self, key: &Key, plain: &Key, text: Option<&str>, held: ModifiersState) {
         let time = self.time();
+        #[cfg(target_os = "ios")]
+        let _ = plain;
         #[cfg(not(target_os = "ios"))]
-        if let Some(press) = key_press(&event, self.modifiers)
+        if let Some(press) = key_press(key, plain, held)
             && self.host.borrow_mut().key_press(press, time)
         {
             return;
         }
-        if matches!(event.logical_key, Key::Named(NamedKey::BrowserBack | NamedKey::GoBack | NamedKey::Escape)) {
-            if !self.host.borrow_mut().go_back(time) && cfg!(target_os = "android") {
-                event_loop.exit();
-            }
-        } else if let Some(e) = text_event(&event, self.modifiers) {
+        if matches!(key, Key::Named(NamedKey::BrowserBack | NamedKey::GoBack | NamedKey::Escape)) {
+            self.host.borrow_mut().go_back(time);
+        } else if let Some(e) = text_event(key, text, held) {
             self.host.borrow_mut().text_event(e, time);
         }
     }
@@ -414,7 +423,7 @@ impl App {
 /// A key as shortcuts know it. The command key is the one that the system has for
 /// that.
 #[cfg(not(target_os = "ios"))]
-fn key_press(event: &KeyEvent, held: ModifiersState) -> Option<KeyPress> {
+fn key_press(key: &Key, plain: &Key, held: ModifiersState) -> Option<KeyPress> {
     let mac = cfg!(target_os = "macos");
     let mut modifiers = Vec::new();
     modifiers.extend((if mac { held.super_key() } else { held.control_key() }).then_some(EventModifiers::COMMAND));
@@ -440,14 +449,10 @@ fn key_press(event: &KeyEvent, held: ModifiersState) -> Option<KeyPress> {
             _ => return None,
         })
     };
-    let (key, written) = match &event.logical_key {
+    let (key, written) = match key {
         Key::Named(key) => (named(key)?, None),
         Key::Character(text) => {
-            #[cfg(target_os = "android")]
-            let base = event.logical_key.clone();
-            #[cfg(not(target_os = "android"))]
-            let base = event.key_without_modifiers();
-            let Key::Character(base) = &base else { return None };
+            let Key::Character(base) = plain else { return None };
             (KeyEquivalent::from(base.as_str()), text.chars().next())
         }
         _ => return None,
@@ -456,12 +461,12 @@ fn key_press(event: &KeyEvent, held: ModifiersState) -> Option<KeyPress> {
 }
 
 /// What a key does to text, with the shortcuts of the platform.
-fn text_event(event: &KeyEvent, held: ModifiersState) -> Option<TextEvent> {
+fn text_event(key: &Key, text: Option<&str>, held: ModifiersState) -> Option<TextEvent> {
     let mac = cfg!(target_os = "macos");
     let command = if mac { held.super_key() } else { held.control_key() };
     let by_word = if mac { held.alt_key() } else { held.control_key() };
     let to_end = mac && command;
-    let motion = match &event.logical_key {
+    let motion = match key {
         Key::Named(NamedKey::ArrowLeft | NamedKey::Backspace) if to_end => Some(Motion::LineStart),
         Key::Named(NamedKey::ArrowRight | NamedKey::Delete) if to_end => Some(Motion::LineEnd),
         Key::Named(NamedKey::ArrowUp) if to_end => Some(Motion::Start),
@@ -475,13 +480,13 @@ fn text_event(event: &KeyEvent, held: ModifiersState) -> Option<TextEvent> {
         _ => None,
     };
     if let Some(motion) = motion {
-        return Some(match event.logical_key {
+        return Some(match key {
             Key::Named(NamedKey::Backspace | NamedKey::Delete) => TextEvent::Delete(motion),
             _ if held.shift_key() => TextEvent::Extend(motion),
             _ => TextEvent::Move(motion),
         });
     }
-    match &event.logical_key {
+    match key {
         Key::Named(NamedKey::Enter) => Some(TextEvent::Submit),
         Key::Named(NamedKey::Tab) => Some(TextEvent::Tab { back: held.shift_key() }),
         Key::Character(c) if command => {
@@ -497,8 +502,8 @@ fn text_event(event: &KeyEvent, held: ModifiersState) -> Option<TextEvent> {
             };
             Some(TextEvent::Command(command))
         }
-        Key::Character(c) => Some(TextEvent::Insert(event.text.as_ref().unwrap_or(c).to_string())),
-        _ => event.text.as_ref().map(|t| TextEvent::Insert(t.to_string())),
+        Key::Character(c) => Some(TextEvent::Insert(text.unwrap_or(c).to_string())),
+        _ => text.map(|t| TextEvent::Insert(t.to_string())),
     }
 }
 
@@ -513,15 +518,8 @@ fn system_ui(window: &Window, _: PhysicalSize<u32>, _: f64) -> (Insets, f64) {
     (ios::safe_area(window), ios::keyboard_height(window))
 }
 #[cfg(target_os = "android")]
-fn system_ui(window: &Window, size: PhysicalSize<u32>, scale: f64) -> (Insets, f64) {
-    use winit::platform::android::WindowExtAndroid;
-    let known = ANDROID.with_borrow(|app| app.as_ref().and_then(android::insets));
-    let insets = known.unwrap_or_else(|| {
-        let r = window.content_rect();
-        let valid = r.right > r.left && r.bottom > r.top;
-        let bars = if valid { [r.left, r.top, size.width as i32 - r.right, size.height as i32 - r.bottom] } else { [0; 4] };
-        android::SystemInsets { bars, keyboard: 0 }
-    });
+fn system_ui(_: &Window, _: PhysicalSize<u32>, scale: f64) -> (Insets, f64) {
+    let insets = android::insets();
     let [left, top, right, bottom] = insets.bars.map(|v| f64::from(v.max(0)) / scale);
     (Insets::new(left, top, right, bottom), f64::from(insets.keyboard) / scale)
 }
@@ -543,8 +541,7 @@ fn preferred_languages() -> Vec<Locale> {
 }
 #[cfg(target_os = "android")]
 fn preferred_languages() -> Vec<Locale> {
-    let tags = ANDROID.with_borrow(|app| app.as_ref().and_then(android::language_tags)).unwrap_or_default();
-    tags.split(',').filter(|t| !t.is_empty()).map(Locale).collect()
+    android::languages()
 }
 
 impl ApplicationHandler for App {
@@ -580,15 +577,9 @@ impl ApplicationHandler for App {
             ios::take_over_from_launch_screen(window);
         }
         self.next = NextFrame::Now;
-        if cfg!(target_os = "android") {
-            self.host.borrow_mut().set_scene_phase(ScenePhase::Active);
-        }
     }
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
-        if cfg!(target_os = "android") {
-            self.host.borrow_mut().set_scene_phase(ScenePhase::Background);
-        }
         self.host.borrow_mut().pointer_cancel();
         if cfg!(target_os = "android") {
             self.screen.detach();
@@ -601,7 +592,12 @@ impl ApplicationHandler for App {
 
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {}
 
-    fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {}
+    fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
+        #[cfg(target_os = "android")]
+        for event in android::take_events() {
+            guard(|| self.android(event));
+        }
+    }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         guard(|| self.handle(event_loop, event));
@@ -672,7 +668,7 @@ impl App {
                 };
                 self.host.borrow_mut().wheel(self.cursor, delta, time);
             }
-            WindowEvent::KeyboardInput { event, .. } => self.key(event_loop, event),
+            WindowEvent::KeyboardInput { event, .. } => self.key(event),
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::Ime(Ime::Commit(text)) => self.host.borrow_mut().text_event(TextEvent::Insert(text), time),
             WindowEvent::Ime(Ime::Preedit(text, selected)) => {
@@ -680,6 +676,58 @@ impl App {
                 self.host.borrow_mut().text_event(TextEvent::Compose(text, start..end), time);
             }
             _ => {}
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn android(&mut self, event: android::Event) {
+        use android::{Event, Touch};
+        let time = self.time();
+        let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+        let points = |(x, y): (f64, f64)| Point::new(x / scale, y / scale);
+        let mut host = self.host.borrow_mut();
+        match event {
+            Event::Touch { phase, finger, at, age } => {
+                let (at, time) = (points(at), time - age);
+                match phase {
+                    Touch::Down => host.touch_down(finger, at, time),
+                    Touch::Move => host.touch_move(finger, at, time),
+                    Touch::Up => host.touch_up(finger, at, time),
+                    Touch::Cancel => host.touch_cancel(finger),
+                }
+            }
+            Event::Hover(at) => host.hover(at.map(points), time),
+            Event::Wheel { at, by: (x, y) } => host.wheel(points(at), Vec2::new(x, y) * 64.0, time),
+            Event::Key(key) => {
+                drop(host);
+                if let Some((logical, plain)) = key.logical() {
+                    self.press(&logical, &plain, key.text().as_deref(), key.held());
+                }
+            }
+            Event::Edited(edit) => {
+                drop(host);
+                android::input::take(edit);
+            }
+            Event::Dismissed => host.resign_focus(),
+            Event::Submit => host.text_event(TextEvent::Submit, time),
+            Event::Command(command) => host.text_event(TextEvent::Command(command), time),
+            Event::Phase(phase) => {
+                host.set_scene_phase(phase);
+                if phase == ScenePhase::Active {
+                    drop(host);
+                    self.next = NextFrame::Now;
+                }
+            }
+            Event::Url(url) => rustui_core::platform::deliver_url(url),
+            Event::Back => _ = host.go_back(time),
+            Event::Changed => {
+                drop(host);
+                self.update_languages();
+                self.next = NextFrame::Now;
+            }
+            Event::Perform { node, action, argument } => android::accessibility::perform(&mut host, node, action, argument, time),
+            Event::Write(node, text) => android::accessibility::write(&mut host, node, &text),
+            Event::Choose { touch, at } => android::native::decide(touch, host.native_at(points(at)).is_some()),
         }
     }
 
@@ -703,12 +751,6 @@ impl App {
             event_loop.set_control_flow(ControlFlow::WaitUntil(due));
         }
     }
-}
-
-#[cfg(target_os = "android")]
-fn android_color_scheme(window: &Window) -> ColorScheme {
-    use winit::platform::android::{WindowExtAndroid, activity::ndk::configuration::UiModeNight};
-    if window.config().ui_mode_night() == UiModeNight::Yes { ColorScheme::Dark } else { ColorScheme::Light }
 }
 
 fn scheme_from(theme: Theme) -> ColorScheme {

@@ -44,8 +44,8 @@ Options of run, ios and android:
       --watch            Build and start it again whenever a file changes
       --hot              Put changes into the app while it runs (run, ios). It
                          keeps its state, unless the fields of a type changed
-      --logs             Show what the app prints, until it ends (iOS)
-      --stats            The same, with frame timings (iOS)
+      --logs             Show what the app prints, until it ends (ios, android)
+      --stats            The same, with frame timings (ios, android)
 
 Options of snapshot and preview, which take several values with commas:
       --size <sizes>     iphone, iphone-max, iphone-se, iphone-landscape, ipad,
